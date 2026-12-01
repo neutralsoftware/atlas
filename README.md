@@ -11,7 +11,9 @@
 ![GitHub Repo stars](https://img.shields.io/github/stars/neutralsoftware/atlas)
 [![](https://dcbadge.limes.pink/api/server/WKrxKtr7kW)](https://discord.gg/WKrxKtr7kW)
 
-Atlas is an open-source game engine built for creating real-time 3D experiences with a native editor, TypeScript scripting, and modern rendering backends. The engine is written in C++20 and brings rendering, physics, audio, terrain, environments, UI, tooling, and project packaging together in one repository.
+Atlas is an open-source game engine built for creating real-time 3D experiences with a native editor, TypeScript
+scripting, and modern rendering backends. The engine is written in C++20 and brings rendering, physics, audio, terrain,
+environments, UI, tooling, and project packaging together in one repository.
 
 <div align="center">
   <a href="https://atlasengine.org">Website</a> ·
@@ -22,14 +24,18 @@ Atlas is an open-source game engine built for creating real-time 3D experiences 
 </div>
 <br></br>
 
-![Atlas Screenshot](images/cornell-box-trim.png)
+![Atlas Screenshot](images/sponza.png)
 ![Editor Screenshot](images/editorExample.png)
 
 ## Overview
 
-Atlas provides both a visual editor and a standalone runtime. Projects are described with a `project.atlas` manifest, scenes are stored as `.ascene` files, and gameplay can be implemented with TypeScript components. The Atlas CLI handles the project lifecycle from creation through building and packaging.
+Atlas provides both a visual editor and a standalone runtime. Projects are described with a `project.atlas` manifest,
+scenes are stored as `.ascene` files, and gameplay can be implemented with TypeScript components. The Atlas CLI handles
+the project lifecycle from creation through building and packaging.
 
-The engine currently supports Metal, Vulkan, and OpenGL through the Opal rendering abstraction. macOS is the primary development platform; Windows and Linux support are part of the cross-platform design but may require additional platform-specific setup.
+The engine currently supports Metal, Vulkan, and OpenGL through the Opal rendering abstraction. macOS is the primary
+development platform; Windows and Linux support are part of the cross-platform design but may require additional
+platform-specific setup.
 
 ### Highlights
 
@@ -48,25 +54,27 @@ The engine currently supports Metal, Vulkan, and OpenGL through the Opal renderi
 
 Atlas is organized as a set of focused systems that are linked into the runtime and editor:
 
-| System | Responsibility |
-| --- | --- |
-| Atlas | Scene rendering, objects, input, windows, resources, and the frame loop |
-| Opal | Rendering abstraction across Metal, Vulkan, and OpenGL |
-| Photon | Path tracing and global illumination |
-| Bezel | Physics integration and simulation |
-| Finewave | Audio playback and processing |
-| Aurora | Terrain generation and rendering |
-| Hydra | Atmosphere, environments, weather, and fluids |
-| Graphite | Engine UI layout and rendering |
-| Tracer | Logging and debugging facilities |
-| Runtime | Project loading, scene execution, scripting, and the C API |
-| Atlas Editor | Qt desktop editor built on the same runtime |
+| System       | Responsibility                                                          |
+|--------------|-------------------------------------------------------------------------|
+| Atlas        | Scene rendering, objects, input, windows, resources, and the frame loop |
+| Opal         | Rendering abstraction across Metal, Vulkan, and OpenGL                  |
+| Photon       | Path tracing and global illumination                                    |
+| Bezel        | Physics integration and simulation                                      |
+| Finewave     | Audio playback and processing                                           |
+| Aurora       | Terrain generation and rendering                                        |
+| Hydra        | Atmosphere, environments, weather, and fluids                           |
+| Graphite     | Engine UI layout and rendering                                          |
+| Tracer       | Logging and debugging facilities                                        |
+| Runtime      | Project loading, scene execution, scripting, and the C API              |
+| Atlas Editor | Qt desktop editor built on the same runtime                             |
 
 For a deeper source-guided explanation, start with the [architecture guide](internals/README.md).
 
 ## Get Atlas
 
-The easiest way to use Atlas is to download a packaged build from [GitHub Releases](https://github.com/neutralsoftware/atlas/releases). Visit [atlasengine.org](https://atlasengine.org) for project news and the main Atlas entry point.
+The easiest way to use Atlas is to download a packaged build
+from [GitHub Releases](https://github.com/neutralsoftware/atlas/releases).
+Visit [atlasengine.org](https://atlasengine.org) for project news and the main Atlas entry point.
 
 To work on the engine itself, build it from source using the instructions below.
 
@@ -83,9 +91,12 @@ To work on the engine itself, build it from source using the instructions below.
 - Rust and Cargo for the Atlas CLI bundled with the editor
 - Internet access during the first configuration so CMake can fetch dependencies
 
-Atlas fetches SDL3, GLM, fmt, FreeType, Assimp, OpenAL Soft, and Jolt during configuration. Vulkan builds additionally require a Vulkan SDK or equivalent Vulkan loader and SPIRV-Cross development packages.
+Atlas fetches SDL3, GLM, fmt, FreeType, Assimp, OpenAL Soft, and Jolt during configuration. Vulkan builds additionally
+require a Vulkan SDK or equivalent Vulkan loader and SPIRV-Cross development packages.
 
-fTetWild softbody tetrahedralization is enabled by default on supported platforms and disabled on Windows. Use `-DENABLE_FTET_WILD=OFF` when configuring CMake to disable it, or `just config AUTO OFF OFF`. Cached tetrahedral meshes remain usable with fTetWild disabled; generating new meshes requires `-DENABLE_FTET_WILD=ON` on a supported platform.
+fTetWild softbody tetrahedralization is enabled by default on supported platforms and disabled on Windows. Use
+`-DENABLE_FTET_WILD=OFF` when configuring CMake to disable it, or `just config AUTO OFF OFF`. Cached tetrahedral meshes
+remain usable with fTetWild disabled; generating new meshes requires `-DENABLE_FTET_WILD=ON` on a supported platform.
 
 ### macOS
 
@@ -126,7 +137,8 @@ cmake --build build --target AtlasEditor --parallel
 
 ### Linux and Windows
 
-Install the requirements above using your platform's package manager, including Qt 6 Widgets and the development packages for your selected graphics backend. Clone with `--recurse-submodules`, then configure and build with CMake:
+Install the requirements above using your platform's package manager, including Qt 6 Widgets and the development
+packages for your selected graphics backend. Clone with `--recurse-submodules`, then configure and build with CMake:
 
 ```bash
 git clone --recurse-submodules https://github.com/neutralsoftware/atlas.git
@@ -224,17 +236,17 @@ atlas pack
 
 The main commands are:
 
-| Command | Purpose |
-| --- | --- |
-| `atlas create <name>` | Create a project and choose its platform and rendering backend |
-| `atlas build` | Configure and build the current project |
-| `atlas run` | Build and launch the current project |
-| `atlas pack` | Create a distributable app or executable under `dist/` |
+| Command                                                        | Purpose                                                             |
+|----------------------------------------------------------------|---------------------------------------------------------------------|
+| `atlas create <name>`                                          | Create a project and choose its platform and rendering backend      |
+| `atlas build`                                                  | Configure and build the current project                             |
+| `atlas run`                                                    | Build and launch the current project                                |
+| `atlas pack`                                                   | Create a distributable app or executable under `dist/`              |
 | `atlas register <version> --atlas <path> --runtime-lib <path>` | Register an Atlas CLI and runtime library in `~/.atlas/config.json` |
-| `atlas clangd` | Generate and expose `compile_commands.json` for editor tooling |
-| `atlas script init` | Initialize TypeScript support in a project |
-| `atlas script compile` | Compile the project's TypeScript bundle |
-| `atlas script new <name>` | Create a new script component |
+| `atlas clangd`                                                 | Generate and expose `compile_commands.json` for editor tooling      |
+| `atlas script init`                                            | Initialize TypeScript support in a project                          |
+| `atlas script compile`                                         | Compile the project's TypeScript bundle                             |
+| `atlas script new <name>`                                      | Create a new script component                                       |
 
 Override the manifest backend for an individual command when needed:
 
@@ -247,23 +259,23 @@ atlas clangd --backend METAL
 
 ## Repository Guide
 
-| Path | Contents |
-| --- | --- |
-| `atlas/` | Core engine implementation |
-| `include/atlas/` | Public engine headers |
-| `editor/` | Qt editor application |
-| `runtime/` | Project runtime, scripting host, executable, and runtime API |
-| `cli/` | Rust command-line tool |
-| `opal/` | Rendering backend abstraction |
-| `photon/` | Global illumination and path tracing |
-| `bezel/` | Physics layer |
-| `finewave/` | Audio layer |
-| `aurora/` | Terrain system |
-| `hydra/` | Environment and fluid systems |
-| `graphite/` | UI system |
-| `shaders/` | Backend-specific shaders |
-| `tests/` | Example and test projects |
-| `internals/` | Source-guided architecture documentation |
+| Path             | Contents                                                     |
+|------------------|--------------------------------------------------------------|
+| `atlas/`         | Core engine implementation                                   |
+| `include/atlas/` | Public engine headers                                        |
+| `editor/`        | Qt editor application                                        |
+| `runtime/`       | Project runtime, scripting host, executable, and runtime API |
+| `cli/`           | Rust command-line tool                                       |
+| `opal/`          | Rendering backend abstraction                                |
+| `photon/`        | Global illumination and path tracing                         |
+| `bezel/`         | Physics layer                                                |
+| `finewave/`      | Audio layer                                                  |
+| `aurora/`        | Terrain system                                               |
+| `hydra/`         | Environment and fluid systems                                |
+| `graphite/`      | UI system                                                    |
+| `shaders/`       | Backend-specific shaders                                     |
+| `tests/`         | Example and test projects                                    |
+| `internals/`     | Source-guided architecture documentation                     |
 
 ## Documentation and Community
 
@@ -275,7 +287,8 @@ atlas clangd --backend METAL
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for branch conventions and pull-request expectations, and follow the [Code of Conduct](CODE_OF_CONDUCT.md) when participating in the community.
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for branch conventions and pull-request expectations,
+and follow the [Code of Conduct](CODE_OF_CONDUCT.md) when participating in the community.
 
 ## License
 
@@ -311,6 +324,14 @@ Atlas Engine is available under the [MIT License](LICENSE.md).
   <tr>
     <td align="center"><b>Cornell Box with Glass Dragon</b></td>
     <td align="center"><b>Spectral rendering in a Prism</b></td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="images/sponza.png" alt="Sponza scene" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><b>Sponza scene</b></td>
   </tr>
 </table>
 
