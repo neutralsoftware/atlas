@@ -1,5 +1,44 @@
 # Atlas Roadmap
 
+## For Beta 4 - Where nature meets light
+
+Beta 4 delivers a playable landscape that combines editable terrain, dense vegetation, weather, and water. Upgrade Atlas's existing terrain, atmosphere, cloud, and water systems where possible. Keep open-world performance and memory budgets in view throughout implementation.
+
+### Atmosphere and lighting
+
+- Upgrade the existing sky with physically based atmospheric scattering and consistent lighting across PBR, DDGI, and Photon M1
+- Add shared weather controls for cloud cover, fog, and wind, with parameters available to scenes and the editor M2
+- Add volumetric clouds and efficient cloud shadows M3
+- Add height-dependent atmospheric fog M4
+
+### Terrain
+
+- Unify heightmap and procedural terrain creation around an editable terrain representation M5
+- Add terrain chunks with streaming, continuous LOD, and frustum and distance culling M6
+- Add editor sculpting tools M7
+- Add height- and slope-based material blending, including triplanar mapping where needed M8
+- Keep terrain collision aligned with the editable terrain and its LOD M9
+
+### Vegetation
+
+- Scatter foliage from terrain height, slope, and biome data with editable density controls M10
+- Render grass, trees, bushes, and flowers through GPU-driven instancing M11
+- Add distance-based LOD and frustum and distance culling for vegetation M12
+- Animate grass and branches with shared wind; support two-sided shading and leaf translucency M13
+
+### Water
+
+- Add lake and river surfaces with shoreline blending against terrain M14
+- Add procedural waves, reflection and refraction, and water absorption and scattering M15
+
+### Beta 4 release gate
+
+- Deliver a sample landscape that demonstrates terrain editing, collision, vegetation, weather, and water M16
+- Meet documented frame-time and memory budgets on target hardware in representative open-world scenes M17
+- Verify motion blur in the sample landscape and document any remaining limitations M18
+
+---
+
 ## For Beta 3 - Bringing a world to life
 
 ### Editor and User Experience

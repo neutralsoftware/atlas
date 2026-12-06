@@ -1,6 +1,6 @@
 <div align="center">
   <img src="images/logo.svg" width="60" alt="Atlas Engine">
-  <h1>Atlas Beta 3 Pictor</h1>
+  <h1>Atlas Engine</h1>
   <b>Build everything. Then go beyond.</b><br></br>
 </div>
 
