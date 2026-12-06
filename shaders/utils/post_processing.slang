@@ -62,7 +62,7 @@ float3 reconstructViewPos(float2  uv, float  depth)
 {
     float z = (depth * 2.0) - 1.0;
     float4 clipPos = float4((uv * 2.0) - float2(1.0), z, 1.0);
-#if defined(ATLAS_BACKEND_VULKAN)
+#if defined(ATLAS_BACKEND_VULKAN) || defined(ATLAS_BACKEND_METAL)
     clipPos.y = -clipPos.y;
     clipPos.z = depth;
 #endif
@@ -345,16 +345,17 @@ float4 composeSSR(float4  color, float2  uv)
 
 float4 composeLighting(float2  uv, float4  baseColor)
 {
-    float4 color = baseColor;
+    float4 color = composeSSR(baseColor, uv);
     if (parameters.hasBrightTexture == 1)
     {
-        color += sampleBright(uv) * 0.12;
+        color.xyz += sampleBright(uv).xyz * 0.12;
     }
     if (parameters.hasVolumetricLightTexture == 1)
     {
-        color += VolumetricLightTexture.Sample(uv);
+        float4 volume = VolumetricLightTexture.SampleLevel(uv, 0);
+        color.xyz = color.xyz * (1.0 - saturate(volume.w)) + volume.xyz;
     }
-    return composeSSR(color, uv);
+    return color;
 }
 
 float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4  color)

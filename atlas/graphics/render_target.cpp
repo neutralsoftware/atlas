@@ -933,6 +933,13 @@ void RenderTarget::render(float dt,
         renderTargetPipeline->setUniform1i("maxMipLevel", maxMipLevels);
 
         Scene *scene = Window::mainWindow->getCurrentScene();
+        renderTargetPipeline->setUniform1i("environment.orthographic", camera->useOrthographic);
+        renderTargetPipeline->setUniform1f("environment.fogBaseHeight",
+                                           scene->environment.fog.baseHeight);
+        renderTargetPipeline->setUniform1f("environment.fogHeightFalloff",
+                                           scene->environment.fog.heightFalloff);
+        renderTargetPipeline->setUniform1f("environment.fogMaxDistance",
+                                           scene->environment.fog.maxDistance);
         renderTargetPipeline->setUniform1f("environment.fogIntensity",
                                            scene->environment.fog.intensity);
         renderTargetPipeline->setUniform3f(

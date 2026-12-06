@@ -86,6 +86,9 @@ declare module "atlas" {
          * The effect intensity.
          */
         intensity: number;
+        baseHeight?: number;
+        heightFalloff?: number;
+        maxDistance?: number;
     };
 
     /**
@@ -112,6 +115,7 @@ declare module "atlas" {
          * The exposure.
          */
         exposure: number;
+        maxDistance?: number;
     };
 
     /**

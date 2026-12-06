@@ -5074,7 +5074,14 @@ void Window::renderLightsToShadowMaps(
                    light->shadowRenderTarget != nullptr;
         });
     };
-    const bool needsDepth = hasShadows(currentScene->directionalLights) ||
+    auto directionalLights = currentScene->directionalLights;
+    if (directionalLights.empty() && currentScene->atmosphere.isEnabled() &&
+        currentScene->isAtmosphereGlobalLightEnabled()) {
+        if (auto *sun = currentScene->atmosphere.getGlobalLight()) {
+            directionalLights.push_back(sun);
+        }
+    }
+    const bool needsDepth = hasShadows(directionalLights) ||
                             hasShadows(currentScene->spotlights) ||
                             hasShadows(currentScene->areaLights);
     const bool needsPointDepth = hasShadows(currentScene->pointLights);
@@ -5098,7 +5105,6 @@ void Window::renderLightsToShadowMaps(
     const float positionThreshold = 0.1f;
     const float directionThreshold = 0.02f;
 
-    const auto &directionalLights = this->currentScene->directionalLights;
     if (this->cachedDirectionalLightDirections.size() !=
         directionalLights.size()) {
         lightsChanged = true;
@@ -5262,8 +5268,8 @@ void Window::renderLightsToShadowMaps(
 
     std::shared_ptr<opal::Pipeline> depthPipeline = opal::Pipeline::create();
 
-    for (auto &light : this->currentScene->directionalLights) {
-        if (!light->doesCastShadows) {
+    for (auto *light : directionalLights) {
+        if (!light || !light->doesCastShadows) {
             continue;
         }
         RenderTarget *shadowRenderTarget = light->shadowRenderTarget;

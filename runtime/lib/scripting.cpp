@@ -1015,6 +1015,15 @@ bool parseEnvironmentValue(JSContext *ctx, ScriptHost &host, JSValueConst value,
         double number = out.fog.intensity;
         readNumberProperty(ctx, prop, "intensity", number);
         out.fog.intensity = static_cast<float>(number);
+        number = out.fog.baseHeight;
+        readNumberProperty(ctx, prop, "baseHeight", number);
+        out.fog.baseHeight = static_cast<float>(number);
+        number = out.fog.heightFalloff;
+        readNumberProperty(ctx, prop, "heightFalloff", number);
+        out.fog.heightFalloff = static_cast<float>(number);
+        number = out.fog.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        out.fog.maxDistance = static_cast<float>(number);
     }
     JS_FreeValue(ctx, prop);
 
@@ -1034,6 +1043,9 @@ bool parseEnvironmentValue(JSContext *ctx, ScriptHost &host, JSValueConst value,
         number = out.volumetricLighting.exposure;
         readNumberProperty(ctx, prop, "exposure", number);
         out.volumetricLighting.exposure = static_cast<float>(number);
+        number = out.volumetricLighting.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        out.volumetricLighting.maxDistance = static_cast<float>(number);
     }
     JS_FreeValue(ctx, prop);
 

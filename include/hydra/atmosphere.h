@@ -309,6 +309,7 @@ class Atmosphere {
     Magnitude3d getMoonAngle() const;
 
     AtmosphericDirectionalLight getDirectionalLight() const;
+    DirectionalLight *getGlobalLight() const { return mainLight.get(); }
 
     /**
      * @brief Computes global lighting intensity based on time of day.

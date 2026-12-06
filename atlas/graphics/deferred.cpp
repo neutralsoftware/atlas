@@ -703,11 +703,18 @@ void Window::deferredRendering(
                                 getCamera()->position.z);
 
     // Send directional lights using buffer binding
-    int dirLightCount = std::min((int)scene->directionalLights.size(), 256);
+    auto directionalLights = scene->directionalLights;
+    if (directionalLights.empty() && scene->atmosphere.isEnabled() &&
+        scene->isAtmosphereGlobalLightEnabled()) {
+        if (auto *sun = scene->atmosphere.getGlobalLight()) {
+            directionalLights.push_back(sun);
+        }
+    }
+    int dirLightCount = std::min((int)directionalLights.size(), 256);
     std::vector<GPUDirectionalLight> gpuDirLights;
     if (dirLightCount > 0) {
         gpuDirLights =
-            buildGPUDirectionalLights(scene->directionalLights, dirLightCount);
+            buildGPUDirectionalLights(directionalLights, dirLightCount);
     } else if (scene->atmosphere.isEnabled() &&
                scene->isAtmosphereGlobalLightEnabled()) {
         const auto light = scene->atmosphere.getDirectionalLight();
@@ -766,10 +773,10 @@ void Window::deferredRendering(
     gpuShadowParams.reserve(10);
 
     // Cycle though directional lights
-    for (size_t lightIndex = 0; lightIndex < scene->directionalLights.size();
+    for (size_t lightIndex = 0; lightIndex < directionalLights.size();
          ++lightIndex) {
-        auto *light = scene->directionalLights[lightIndex];
-        if (!light->doesCastShadows) {
+        auto *light = directionalLights[lightIndex];
+        if (!light || !light->doesCastShadows) {
             continue;
         }
         if (light->shadowRenderTarget == nullptr) {
@@ -957,18 +964,21 @@ void Window::deferredRendering(
     bool hasVolumetricTexture = false;
     bool hasSSRTexture = false;
     const auto &volumetricSettings = scene->environment.volumetricLighting;
-    bool useVolumetric = dirLightCount > 0 && volumetricSettings.enabled &&
-                         volumetricSettings.density > 0.0f &&
-                         volumetricSettings.weight > 0.0f &&
-                         volumetricSettings.exposure > 0.0f;
+    const auto &fog = scene->environment.fog;
+    const bool useLightShafts = dirLightCount > 0 && volumetricSettings.enabled &&
+                                volumetricSettings.density > 0.0f &&
+                                volumetricSettings.weight > 0.0f &&
+                                volumetricSettings.exposure > 0.0f;
 
-    if (useVolumetric) {
+    if (useLightShafts || (fog.intensity > 0.0f && fog.maxDistance > 0.0f)) {
         if (volumetricProgram.shader == nullptr)
             volumetricProgram = ShaderProgram::fromDefaultShaders(
                 AtlasVertexShader::Volumetric, AtlasFragmentShader::Volumetric);
         if (!volumetricBuffer) {
             volumetricBuffer =
-                std::make_shared<RenderTarget>(*this, RenderTargetType::Scene);
+                std::make_shared<RenderTarget>(
+                    *this, RenderTargetType::Scene, 1024,
+                    Size2d{static_cast<float>(targetWidth), static_cast<float>(targetHeight)});
         }
 
         if (targetPassActive) {
@@ -997,39 +1007,49 @@ void Window::deferredRendering(
         volumetricPipeline->enableBlending(false);
         volumetricPipeline->bind();
 
-        const GPUDirectionalLight &dirLight = gpuDirLights.front();
-
-        volumetricPipeline->bindTexture2D("sceneTexture", target->texture.id,
-                                          0);
-
-        volumetricPipeline->setUniform1f("density", volumetricSettings.density);
-        volumetricPipeline->setUniform1f("weight", volumetricSettings.weight);
-        volumetricPipeline->setUniform1f("decay", volumetricSettings.decay);
-        volumetricPipeline->setUniform1f("exposure",
-                                         volumetricSettings.exposure);
-        volumetricPipeline->setUniform3f("directionalLight.color",
-                                         dirLight.diffuse.r, dirLight.diffuse.g,
-                                         dirLight.diffuse.b);
-        volumetricPipeline->setUniform1f("directionalLight.intensity",
-                                         dirLight.intensity);
-        glm::vec3 lightPos = -dirLight.direction * 1000.f;
-        glm::vec4 clipSpace = calculateProjectionMatrix() *
-                              camera->calculateViewMatrix() *
-                              glm::vec4(lightPos, 1.0f);
-
-        if (clipSpace.w > 1e-6f) {
-            glm::vec3 ndc = glm::vec3(clipSpace) / clipSpace.w;
-            glm::vec2 sunUV = (glm::vec2(ndc.x, ndc.y) + 1.0f) * 0.5f;
-            if (std::isfinite(sunUV.x) && std::isfinite(sunUV.y) &&
-                target->texture.id != 0) {
-                volumetricPipeline->setUniform2f("sunPos", sunUV.x, sunUV.y);
-                commandBuffer->bindDrawingState(quadState);
-                commandBuffer->bindPipeline(volumetricPipeline);
-                commandBuffer->draw(6, 1, 0, 0);
-                commandBuffer->unbindDrawingState();
-                hasVolumetricTexture = true;
-            }
-        }
+        const auto dirLight = useLightShafts ? gpuDirLights.front() : GPUDirectionalLight{};
+        volumetricPipeline->setUniform1i("volume.orthographic", camera->useOrthographic);
+        volumetricPipeline->setUniform1f("volume.fogDensity", std::max(fog.intensity, 0.0f));
+        volumetricPipeline->setUniform1f("volume.fogMaxDistance", fog.intensity > 0.0f ? std::max(fog.maxDistance, 0.0f) : 0.0f);
+        volumetricPipeline->setUniform3f("volume.fogColor", fog.color.r, fog.color.g, fog.color.b);
+        const auto *sun = directionalLights.empty() ? nullptr : directionalLights.front();
+        const bool hasShadow = useLightShafts && sun && sun->doesCastShadows &&
+                               sun->shadowRenderTarget &&
+                               sun->shadowRenderTarget->texture.id != 0;
+        volumetricPipeline->bindTexture2D("sceneDepth", gBuffer->depthTexture.id, 0);
+        volumetricPipeline->bindTexture2D(
+            "sunShadow", hasShadow ? sun->shadowRenderTarget->texture.id
+                                   : gBuffer->depthTexture.id, 1);
+        volumetricPipeline->setUniformMat4f("volume.worldFromClip", glm::inverse(clipFromWorld));
+        volumetricPipeline->setUniformMat4f(
+            "volume.lightFromWorld",
+            hasShadow ? sun->lastShadowParams.lightProjection * sun->lastShadowParams.lightView
+                      : glm::mat4(1.0f));
+        volumetricPipeline->setUniform1i("volume.hasShadow", hasShadow);
+        volumetricPipeline->setUniform1f("volume.shadowBias",
+                                         hasShadow ? sun->lastShadowParams.bias : 0.0f);
+        volumetricPipeline->setUniform3f("volume.cameraPosition", camera->position.x,
+                                         camera->position.y, camera->position.z);
+        const glm::vec3 direction = useLightShafts && glm::dot(dirLight.direction, dirLight.direction) > 1e-8f
+                                        ? -glm::normalize(dirLight.direction)
+                                        : glm::vec3(0.0f, 1.0f, 0.0f);
+        volumetricPipeline->setUniform3f("volume.lightDirection", direction.x,
+                                         direction.y, direction.z);
+        const glm::vec3 color = dirLight.diffuse * std::max(dirLight.intensity, 0.0f);
+        volumetricPipeline->setUniform3f("volume.lightColor", color.r, color.g, color.b);
+        volumetricPipeline->setUniform1f("volume.density", useLightShafts ? volumetricSettings.density * 0.01f : 0.0f);
+        volumetricPipeline->setUniform1f("volume.scattering",
+                                         volumetricSettings.weight * volumetricSettings.exposure * 16.0f);
+        volumetricPipeline->setUniform1f("volume.anisotropy",
+                                         std::clamp(volumetricSettings.decay * 0.65f, 0.0f, 0.88f));
+        volumetricPipeline->setUniform1f("volume.maxDistance", useLightShafts ? std::max(volumetricSettings.maxDistance, 1.0f) : 0.0f);
+        volumetricPipeline->setUniform1f("volume.baseHeight", fog.baseHeight);
+        volumetricPipeline->setUniform1f("volume.heightFalloff", std::max(fog.heightFalloff, 0.0f));
+        commandBuffer->bindDrawingState(quadState);
+        commandBuffer->bindPipeline(volumetricPipeline);
+        commandBuffer->draw(6, 1, 0, 0);
+        commandBuffer->unbindDrawingState();
+        hasVolumetricTexture = true;
         commandBuffer->endPass();
     }
 

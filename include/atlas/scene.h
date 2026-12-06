@@ -36,6 +36,9 @@ struct Fog {
      * @brief Density of the fog; larger values cause quicker fade-out.
      */
     float intensity = 0.0f;
+    float baseHeight = 0.0f;
+    float heightFalloff = 0.05f;
+    float maxDistance = 4000.0f;
 };
 
 /**
@@ -59,6 +62,7 @@ struct VolumetricLighting {
      * @brief Exposure applied after integrating scattered light.
      */
     float exposure = 0.6f;
+    float maxDistance = 240.0f;
 };
 
 /**
