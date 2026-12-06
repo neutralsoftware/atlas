@@ -2220,6 +2220,12 @@ bool Window::stepFrame() {
             continue;
         }
         this->currentRenderTarget = target;
+        if (!this->usesDeferred || this->usePathTracing) {
+            target->volumetricLightTexture = Texture();
+            target->volumetricDepthTexture = Texture();
+            target->ssrTexture = Texture();
+            target->gPosition = Texture();
+        }
         const glm::mat4 targetView = this->camera->calculateViewMatrix();
         const glm::mat4 targetProjection = calculateProjectionMatrix();
         setViewportState(0, 0, target->getWidth(), target->getHeight());

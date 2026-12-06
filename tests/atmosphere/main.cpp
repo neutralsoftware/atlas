@@ -42,10 +42,12 @@ class MainScene : public Scene {
         atmosphere.cycle = true;
         atmosphere.useGlobalLight();
         atmosphere.castShadowsFromSunlight(1024);
+        Environment environment = getEnvironment();
         environment.globalClouds.enabled = true;
         environment.fog.intensity = 0.006f;
         environment.fog.color = Color(0.35f, 0.44f, 0.55f);
         environment.volumetricLighting.enabled = true;
+        setEnvironment(std::move(environment));
         atmosphere.secondsPerHour = 12.0f;
 
         sphere1 = createSphere(0.5f);
@@ -83,5 +85,6 @@ int main() {
     MainScene scene;
     window.setScene(&scene);
     window.useDeferredRendering();
+    window.enableGlobalIllumination();
     window.run();
 };
