@@ -206,6 +206,8 @@ class PathTracing {
     int cachedDirectionalLightCount = -1;
     uint64_t cachedSkyboxTextureId = 0;
     std::size_t cachedAtmosphericSkySignature = 0;
+    std::size_t cachedGlobalVolumeSignature = 0;
+    float globalCloudTime = 0.0f;
     std::weak_ptr<opal::Texture> cachedOutput;
     std::weak_ptr<opal::Texture> cachedBrightOutput;
     float cachedBloomThreshold = -1.0f;

@@ -946,7 +946,7 @@ void RenderTarget::render(float dt,
         renderTargetPipeline->setUniform1f("environment.fogMaxDistance",
                                            scene->environment.fog.maxDistance);
         renderTargetPipeline->setUniform1f("environment.fogIntensity",
-                                           scene->environment.fog.intensity);
+                                           usingPathTracing ? 0.0f : scene->environment.fog.intensity);
         renderTargetPipeline->setUniform3f(
             "environment.fogColor", scene->environment.fog.color.r,
             scene->environment.fog.color.g, scene->environment.fog.color.b);
