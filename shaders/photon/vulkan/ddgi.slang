@@ -1,3 +1,5 @@
+#include "utils/atmosphericSky.slang"
+
 struct ProbeSpace {
     float3 origin;
     float _pad0;
@@ -155,6 +157,8 @@ ConstantBuffer<SceneCounts> sc;
 ConstantBuffer<ProbeSpace> ps;
 [[vk::binding(5, 0)]]
 ConstantBuffer<RaytracingSettings> rt;
+[[vk::binding(6, 0)]]
+ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
 [[vk::binding(10, 2)]]
 Sampler2D materialTextures[48];
 [[vk::binding(60, 2)]]
@@ -176,7 +180,10 @@ float3 probePosition(uint index) {
     return ps.origin + float3(x, y, z) * ps.spacing;
 }
 
-float3 skyRadiance(float3 direction) {
+float3 skyRadiance(float3 origin, float3 direction) {
+    if (atmosphericSky.enabled != 0) {
+        return evaluateAtmosphericSkyLighting(origin, direction, atmosphericSky);
+    }
     if (rt.useSkybox != 0) {
         return max(skybox.SampleLevel(direction, 0.0).xyz, 0.0);
     }
@@ -292,7 +299,8 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
     query.TraceRayInline(sceneAS, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
     while (query.Proceed()) {
     }
-    float3 radiance = skyRadiance(direction);
+    float3 radiance = float3(0.0f);
+    bool shaded = false;
     float distance = rt.maxRayDistance;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         uint primitive = query.CommittedPrimitiveIndex();
@@ -304,7 +312,10 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                                       triangle.n1.xyz * weights.y +
                                       triangle.n2.xyz * weights.z);
             float3 position = origin + direction * query.CommittedRayT();
-            if (dot(normal, direction) >= 0.0) {
+            float3 geometric = cross(triangle.v1.xyz - triangle.v0.xyz,
+                                     triangle.v2.xyz - triangle.v0.xyz);
+            geometric = dot(geometric, normal) < 0.0 ? -geometric : geometric;
+            if (dot(geometric, direction) >= 0.0) {
                 probeRadianceOut[probeIndex * raysPerProbe + localRay] =
                     float4(0.0, 0.0, 0.0, -query.CommittedRayT());
                 return;
@@ -321,21 +332,26 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                         sampleMaterialTexture(material.albedoTextureIndex, uv)
                             .xyz;
                 }
+                normal = dot(normal, direction) > 0.0 ? -normal : normal;
                 float3 previous = rt.frameIndex >= max(rt.probeUpdateStride, 1u)
                     ? sampleDDGIIrradiance(previousIrradiance, previousDistance, ps,
-                                          position + normal * rt.normalBias, normal)
+                                          position, normal)
                     : float3(0.0);
                 float metallic = saturate(material.metallic);
                 if (material.metallicTextureIndex >= 0)
                     metallic *= sampleMaterialTexture(material.metallicTextureIndex, uv).x;
                 float3 diffuse = clamp(albedo, 0.0, 0.99) * (1.0 - metallic) *
                                  (1.0 - saturate(material.optical.y)) / 3.14159265359;
+                shaded = true;
                 radiance = material.emissiveColor * material.emissiveIntensity +
                            diffuse * (evaluateLights(position, normal,
                                hashValue(rayIndex)) + previous);
             }
             distance = query.CommittedRayT();
         }
+    }
+    if (!shaded) {
+        radiance = skyRadiance(origin, direction);
     }
     probeRadianceOut[probeIndex * raysPerProbe + localRay] =
         float4(max(radiance, 0.0), distance);

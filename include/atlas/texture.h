@@ -483,6 +483,7 @@ class RenderTarget : public Renderable {
      * @brief Texture for volumetric lighting.
      */
     Texture volumetricLightTexture;
+    Texture volumetricDepthTexture;
     Texture ssrTexture;
     Texture LUT;
     /**

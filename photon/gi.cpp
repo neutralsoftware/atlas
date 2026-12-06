@@ -8,6 +8,7 @@
 */
 
 #include "atlas/component.h"
+#include "atlas/core/atmospheric_sky.h"
 #include "atlas/core/shader.h"
 #include "atlas/light.h"
 #include "atlas/texture.h"
@@ -887,17 +888,12 @@ void photon::GlobalIllumination::render(
             }
         }
         if (directionalLights.empty() && scene->atmosphere.isEnabled()) {
+            const auto light = scene->atmosphere.getDirectionalLight();
             GPUDirectionalLight gpu{};
-            glm::vec3 sunDir = scene->atmosphere.getSunAngle().toGlm();
-            if (glm::length(sunDir) > 0.0001f) {
-                gpu.direction = -glm::normalize(sunDir);
-            } else {
-                gpu.direction = glm::vec3(0.0f, -1.0f, 0.0f);
-            }
-            Color skyLight = scene->atmosphere.getLightColor();
-            gpu.diffuse = glm::vec3(skyLight.r, skyLight.g, skyLight.b);
+            gpu.direction = light.direction.toGlm();
+            gpu.diffuse = glm::vec3(light.color.r, light.color.g, light.color.b);
             gpu.specular = gpu.diffuse;
-            gpu.intensity = scene->atmosphere.getLightIntensity() * 1.2f;
+            gpu.intensity = light.intensity;
             directionalLights.push_back(gpu);
         }
 
@@ -1113,6 +1109,7 @@ void photon::GlobalIllumination::render(
     giRaytracingPipeline->setUniform3f("rt.skyColor", skyColor.x, skyColor.y,
                                        skyColor.z);
     giRaytracingPipeline->setUniform1i("rt.useSkybox", useSkybox);
+    bindAtmosphericSky(*giRaytracingPipeline, scene);
 
     commandBuffer->bindPipeline(giRaytracingPipeline);
     commandBuffer->bindInstanceAccelerationStructure(sceneTLAS, 10);

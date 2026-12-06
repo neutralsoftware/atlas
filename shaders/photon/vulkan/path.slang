@@ -1,3 +1,6 @@
+#include "utils/atmosphericSky.slang"
+#include "photon/global_volume.slang"
+
 static const uint PHOTON_FEATURE_DIRECT_LIGHTING = 1u << 0;
 static const uint PHOTON_FEATURE_SHADOWS = 1u << 1;
 static const uint PHOTON_FEATURE_ENVIRONMENT_LIGHTING = 1u << 2;
@@ -220,6 +223,12 @@ ConstantBuffer<CameraUniforms> cam;
 ConstantBuffer<DirectionalLightData> dirLight;
 [[vk::binding(8, 0)]]
 ConstantBuffer<SceneData> sceneData;
+[[vk::binding(18, 0)]]
+ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
+[[vk::binding(19, 0)]]
+ConstantBuffer<GlobalCloudParameters> globalClouds;
+[[vk::binding(20, 0)]]
+ConstantBuffer<PhotonVolumeParameters> photonVolume;
 [[vk::binding(17, 0)]]
 ConstantBuffer<CausticSettings> caustics;
 [[vk::binding(2, 1)]]
@@ -287,6 +296,12 @@ uint hashValue(uint value) {
     value ^= value >> 15;
     value *= 0x846ca68bu;
     return value ^ (value >> 16);
+}
+
+float2 cameraSample(uint index, uint pixelHash) {
+    uint2 offset = uint2(pixelHash, hashValue(pixelHash ^ 0x9e3779b9u));
+    uint2 sequence = offset + index * uint2(0xc13fa9a9u, 0x91e10da5u);
+    return float2(sequence >> 8u) * (1.0 / 16777216.0);
 }
 
 float randomValue(inout uint state) {
@@ -849,7 +864,12 @@ SurfaceHit traceNonVolumeSurface(float3 origin, float3 direction) {
     return hit;
 }
 
-float3 environmentColor(float3 direction) {
+float3 environmentColor(float3 origin, float3 direction, bool primaryRay) {
+    if (atmosphericSky.enabled != 0) {
+        return primaryRay
+            ? evaluateAtmosphericSkyRadiance(origin, direction, atmosphericSky)
+            : evaluateAtmosphericSkyLighting(origin, direction, atmosphericSky);
+    }
     if (sceneData.environmentEnabled != 0) {
         float3 sampled = skybox.SampleLevel(direction, 0.0).xyz;
         if (dot(sampled, sampled) > 1e-8) {
@@ -862,15 +882,6 @@ float3 environmentColor(float3 direction) {
                             sceneData.atmosphereSunIntensity * 0.025,
                         horizon);
     float3 sky = lerp(horizon, zenith, skyAmount);
-    if (sceneData.atmosphereSkyEnabled != 0) {
-        float sunAmount =
-            pow(max(dot(direction, safeNormal(sceneData.atmosphereSunDirection,
-                                              float3(0.0, 1.0, 0.0))),
-                    0.0),
-                max(sceneData.atmosphereSunSize, 0.001));
-        sky += sceneData.atmosphereSunColor * sceneData.atmosphereSunIntensity *
-               sunAmount;
-    }
     if (sceneData.cloudsEnabled != 0 && direction.y > -0.1) {
         float2 cloudUv = direction.xz / max(direction.y + 0.35, 0.1);
         float2 cell = floor(cloudUv * sceneData.cloudSettings.x);
@@ -1180,8 +1191,32 @@ float3 volumeRadiance(Material material, float3 origin, float3 direction,
     return result;
 }
 
+float3 primaryAtmosphere(float3 origin, float3 direction, float3 centerDirection,
+                         inout float3 cachedSky, inout bool skyCached) {
+    float3 planetPosition = atmosphericPlanetPosition(origin, atmosphericSky);
+    float3 up = normalize(planetPosition);
+    float elevation = dot(direction, up);
+    float centerElevation = dot(centerDirection, up);
+    if (min(elevation, centerElevation) < 0.035 || abs(elevation - centerElevation) > 0.005 ||
+        length(planetPosition) >= atmosphericSky.planetParameters.x + atmosphericSky.planetParameters.y) {
+        return evaluateAtmosphericSkyRadiance(origin, direction, atmosphericSky);
+    }
+
+    if (!skyCached) {
+        cachedSky = atmosphericRadiance(origin, centerDirection, atmosphericSky,
+            atmosphericViewSampleCount(centerDirection, atmosphericSky), false);
+        skyCached = true;
+    }
+    float3 disc = atmosphericCelestialRadiance(direction, elevation, atmosphericSky);
+    if (any(disc > 0.0)) {
+        return cachedSky + disc * atmosphericTransmittance(planetPosition, direction, atmosphericSky);
+    }
+    return cachedSky;
+}
+
 float3 samplePath(float3 origin, float3 direction, inout uint state,
-                  bool guideRay, out SurfaceHit primaryHit) {
+                  bool guideRay, float3 centerDirection, inout float3 cachedSky,
+                  inout bool skyCached, out SurfaceHit primaryHit) {
     float3 radiance = 0.0;
     float3 throughput = 1.0;
     primaryHit = {};
@@ -1193,6 +1228,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
     float3 dielectricSigmaA = 0.0;
     uint spectralChannel = min(uint(randomValue(state) * 3.0), 2u);
     bool spectralChannelSelected = false;
+    bool reflectClouds = false;
     insideMedium = findContainingMedium(origin, mediumObjectId, mediumMaterial);
     float primaryTravel = 0.0;
     float minimumDistance = 0.001;
@@ -1201,16 +1237,23 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
         SurfaceHit hit = traceSurface(origin, direction, minimumDistance);
         minimumDistance = 0.001;
         if (!hit.valid) {
-            if ((sceneData.featureFlags &
-                 PHOTON_FEATURE_ENVIRONMENT_LIGHTING) != 0) {
-                radiance += throughput * environmentColor(direction);
+            if (!guideRay && (sceneData.featureFlags & PHOTON_FEATURE_ENVIRONMENT_LIGHTING) != 0) {
+                float3 sky = atmosphericSky.enabled != 0 && bounce == 0 && primaryTravel == 0.0
+                    ? primaryAtmosphere(origin, direction, centerDirection, cachedSky, skyCached)
+                    : environmentColor(origin, direction, bounce == 0);
+                if (reflectClouds && globalClouds.enabled != 0) {
+                    float4 cloud = photonReflectedClouds(origin, direction,
+                                                          photonVolume, globalClouds);
+                    sky = cloud.xyz + (1.0 - cloud.w) * sky;
+                }
+                radiance += throughput * sky;
             }
             break;
         }
         if (insideDielectric) {
             throughput *= exp(-dielectricSigmaA * max(hit.distance, 0.0));
         }
-        if (insideMedium && !insideDielectric &&
+        if (!guideRay && insideMedium && !insideDielectric &&
             (sceneData.featureFlags & PHOTON_FEATURE_VOLUMES) != 0) {
             float3 transmittance =
                 volumeTransmittance(mediumMaterial, hit.distance);
@@ -1299,25 +1342,39 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
                     dielectricSigmaA = 0.0;
                 }
             }
+            reflectClouds = hit.material.roughness <= 0.25;
             origin = offsetRayOrigin(hit, direction);
             ++bounce;
             continue;
         }
-        float3 diffuseDirection = cosineDirection(hit.normal, state);
-        float3 reflectedDirection = reflect(direction, hit.normal);
-        float specularProbability =
-            saturate(lerp(0.04, 1.0, hit.material.metallic) +
-                     (1.0 - hit.material.roughness) * 0.2);
+        float metallic = saturate(hit.material.metallic);
+        float ior = max(hit.material.ior, 1.0001);
+        float relativeIor = (ior - 1.0) / (ior + 1.0);
+        float3 f0 = lerp(float3(max(saturate(hit.material.reflectivity), relativeIor * relativeIor)),
+                         saturate(albedo), metallic);
+        float3 specular = fresnelSchlick(saturate(dot(view, hit.normal)), f0);
+        float3 diffuse = saturate(albedo) * (1.0 - specular) * (1.0 - metallic);
+        float specularEnergy = luminance(specular);
+        float diffuseEnergy = luminance(diffuse);
+        if (max(specularEnergy, diffuseEnergy) <= 1e-6) {
+            break;
+        }
+        float specularProbability = specularEnergy / (specularEnergy + diffuseEnergy);
+        reflectClouds = false;
         if (randomValue(state) < specularProbability) {
-            direction = safeNormal(
-                lerp(reflectedDirection, diffuseDirection,
-                     hit.material.roughness * hit.material.roughness),
-                reflectedDirection);
-            throughput *= lerp(float3(0.04), albedo, hit.material.metallic) /
-                          max(specularProbability, 0.05);
+            float3 reflectedDirection = reflect(direction, hit.normal);
+            float roughness = saturate(hit.material.roughness);
+            reflectClouds = roughness <= 0.25;
+            if (roughness > 0.005) {
+                float3 spread = cosineDirection(hit.normal, state);
+                reflectedDirection = safeNormal(lerp(reflectedDirection, spread, roughness * roughness),
+                                                reflectedDirection);
+            }
+            direction = reflectedDirection;
+            throughput *= specular / max(specularProbability, 1e-6);
         } else {
-            direction = diffuseDirection;
-            throughput *= albedo / max(1.0 - specularProbability, 0.05);
+            direction = cosineDirection(hit.normal, state);
+            throughput *= diffuse / max(1.0 - specularProbability, 1e-6);
         }
         throughput *= bounce == 0 ? 1.0 : sceneData.indirectStrength;
         if (dot(direction, hit.geometricNormal) <= 0.0) {
@@ -1346,8 +1403,10 @@ computeMain(uint3 dispatchThreadID
     if (gid.x >= width || gid.y >= height) {
         return;
     }
-    uint state =
-        hashValue(gid.x + gid.y * width + sceneData.frameIndex * 1664525u);
+    uint pixelHash = hashValue(gid.x + gid.y * width);
+    uint state = hashValue(pixelHash + sceneData.frameIndex * 1664525u);
+    float3 cachedSky = float3(0.0);
+    bool skyCached = false;
     float3 color = 0.0;
     float2 sampleMoments = 0.0;
     SurfaceHit primaryHit = {};
@@ -1359,7 +1418,7 @@ computeMain(uint3 dispatchThreadID
         float2 jitter =
             sampleIndex == 0
                 ? 0.0
-                : float2(randomValue(state), randomValue(state)) - 0.5;
+                : cameraSample(sceneData.accumulatedSamples + sampleIndex - 1u, pixelHash) - 0.5;
         float2 uv = (float2(gid) + 0.5 + jitter) / float2(width, height);
         float2 ndc = uv * 2.0 - 1.0;
         ndc.y = -ndc.y;
@@ -1368,7 +1427,8 @@ computeMain(uint3 dispatchThreadID
             safeNormal(world.xyz / world.w - cam.camPos, float3(0.0, 0.0, 1.0));
         SurfaceHit sampleHit;
         float3 radiance =
-            samplePath(cam.camPos, direction, state, sampleIndex == 0, sampleHit);
+            samplePath(cam.camPos, direction, state, sampleIndex == 0, primaryDirection,
+                       cachedSky, skyCached, sampleHit);
         if (sampleIndex > 0) {
             radiance = all(isfinite(radiance)) ? max(radiance, 0.0) : 0.0;
             float brightness = luminance(radiance);
@@ -1386,6 +1446,14 @@ computeMain(uint3 dispatchThreadID
     float totalWeight = float(sceneData.accumulatedSamples + samples);
     float3 accumulated = color / float(samples);
     float2 moments = sampleMoments / float(samples);
+    if (globalClouds.enabled != 0 || photonVolume.fogRangeHeight.x > 0.0 || photonVolume.shaft.x > 0.0) {
+        float jitter = cameraSample(sceneData.accumulatedSamples, pixelHash ^ 0xa62b39f1u).x;
+        float4 volume = photonGlobalVolume(sceneAS, cam.camPos, primaryDirection,
+            primaryHit.valid ? primaryHit.distance : 0.0, jitter,
+            (sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0, photonVolume, globalClouds);
+        accumulated = volume.xyz + (1.0 - volume.w) * accumulated;
+        moments = volumeLuminanceMoments(moments, volume);
+    }
     if (sceneData.accumulatedSamples > 0) {
         float blend = float(samples) / totalWeight;
         accumulated = lerp(historyTex.Load(int3(gid, 0)).xyz, accumulated, blend);

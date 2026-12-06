@@ -36,6 +36,9 @@ struct Fog {
      * @brief Density of the fog; larger values cause quicker fade-out.
      */
     float intensity = 0.0f;
+    float baseHeight = 0.0f;
+    float heightFalloff = 0.05f;
+    float maxDistance = 4000.0f;
 };
 
 /**
@@ -59,6 +62,18 @@ struct VolumetricLighting {
      * @brief Exposure applied after integrating scattered light.
      */
     float exposure = 0.6f;
+    float maxDistance = 240.0f;
+};
+
+struct GlobalClouds {
+    bool enabled = false;
+    float coverage = 0.48f;
+    float baseHeight = 1150.0f;
+    float thickness = 700.0f;
+    float density = 1.0f;
+    float maxDistance = 15000.0f;
+    float shadowStrength = 0.55f;
+    Magnitude3d wind = {12.0f, 0.0f, 5.0f};
 };
 
 /**
@@ -104,6 +119,7 @@ class Environment {
      * @brief Controls for volumetric light scattering.
      */
     VolumetricLighting volumetricLighting;
+    GlobalClouds globalClouds;
     /**
      * @brief Configures bloom radii and blur passes.
      */

@@ -23,6 +23,7 @@ struct PushConstants
     int hasDepthTexture;
     int depthIsLinear;
     int hasVolumetricLightTexture;
+    int hasVolumetricDepthTexture;
     int hasPositionTexture;
     int hasLUTTexture;
     int hasSSRTexture;
@@ -51,6 +52,10 @@ struct Environment
 {
     float3 fogColor;
     float fogIntensity;
+    float fogBaseHeight;
+    float fogHeightFalloff;
+    float fogMaxDistance;
+    int orthographic;
 };
 
 static const float2 _165[9] = { float2(-0.00333333341, 0.00333333341), float2(0.0, 0.00333333341), float2(0.00333333341), float2(-0.00333333341, 0.0), float2(0.0), float2(0.00333333341, 0.0), float2(-0.00333333341), float2(0.0, -0.00333333341), float2(0.00333333341, -0.00333333341) };
@@ -83,6 +88,7 @@ struct FragmentInput
 [[vk::binding(0, 2)]] Sampler2D Texture;
 [[vk::binding(1, 2)]] Sampler2D BrightTexture;
 [[vk::binding(3, 2)]] Sampler2D VolumetricLightTexture;
+[[vk::binding(8, 2)]] Sampler2D VolumetricDepthTexture;
 [[vk::binding(6, 2)]] Sampler2D SSRTexture;
 [[vk::binding(4, 2)]] Sampler2D PositionTexture;
 [[vk::binding(5, 2)]] Sampler2D LUTTexture;
@@ -103,6 +109,7 @@ float resolveSceneDistance(float2 uv, float depth)
     return length(reconstructViewPos(uv, depth));
 }
 
+#include "utils/height_fog.slang"
 #include "utils/post_processing.slang"
 
 [shader("fragment")]
@@ -201,6 +208,20 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         float4 param_15 = color;
         hdrColor = composeLighting(param_14, param_15);
     }
+    if (parameters.hasDepthTexture == 1 && parameters.hasVolumetricLightTexture == 0 &&
+        environment.fogIntensity > 0.0)
+    {
+        float3 rayVS = environment.orthographic != 0 ? float3(0.0, 0.0, -1.0)
+                                                    : normalize(reconstructViewPos(input.TexCoord, 0.5));
+        float rayY = mul(float4(rayVS, 0.0), uniforms.invViewMatrix).y;
+        float cameraHeight = mul(float4(0.0, 0.0, 0.0, 1.0), uniforms.invViewMatrix).y;
+        float distance = environment.orthographic != 0 && parameters.depthIsLinear == 0
+            ? abs(viewPos.z) : _distance;
+        float fogDistance = min(distance, max(environment.fogMaxDistance, 0.0));
+        float opticalDepth = environment.fogIntensity * heightFogIntegral(
+            cameraHeight, rayY, fogDistance, environment.fogBaseHeight, max(environment.fogHeightFalloff, 0.0));
+        hdrColor.xyz = lerp(hdrColor.xyz, environment.fogColor, 1.0 - exp(-opticalDepth));
+    }
     float4 param_16 = hdrColor;
     hdrColor = mapToLUT(param_16);
     float3 param_17 = hdrColor.xyz;
@@ -208,11 +229,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     hdrColor.x = _2744.x;
     hdrColor.y = _2744.y;
     hdrColor.z = _2744.z;
-    float fogFactor = parameters.hasDepthTexture == 1
-        ? 1.0 - exp((-_distance) * max(environment.fogIntensity, 0.0))
-        : 0.0;
-    float3 finalColor = lerp(hdrColor.xyz, float3(environment.fogColor), float3(fogFactor));
-    output.FragColor = float4(finalColor, 1.0);
+    output.FragColor = float4(hdrColor.xyz, 1.0);
     return output;
 }
 #endif

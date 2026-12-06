@@ -140,6 +140,7 @@ kernel void main0(texture2d<float, access::write> outTexture [[texture(0)]],
     float distanceSum = 0.0f;
     float distanceSquaredSum = 0.0f;
     float nearHitCount = 0.0f;
+    float backfaceCount = 0.0f;
     float spacingScale =
         max(max(ps.spacing.x, max(ps.spacing.y, ps.spacing.z)), 1e-4f);
     float nearHitThreshold =
@@ -149,7 +150,8 @@ kernel void main0(texture2d<float, access::write> outTexture [[texture(0)]],
         sampledRayCount++;
         float4 raySample = probeRadiance[baseOffset + r];
         float hitDistance = raySample.w;
-        if (hitDistance > 0.0f && hitDistance < nearHitThreshold) {
+        backfaceCount += float(hitDistance < 0.0f);
+        if (abs(hitDistance) < nearHitThreshold) {
             nearHitCount += 1.0f;
         }
 
@@ -160,9 +162,7 @@ kernel void main0(texture2d<float, access::write> outTexture [[texture(0)]],
             if (all(isfinite(rad))) {
                 sum += rad * w;
                 weightSum += w;
-                float distance = hitDistance > 0.0f
-                                     ? min(hitDistance, rt.maxRayDistance)
-                                     : rt.maxRayDistance;
+                float distance = min(abs(hitDistance), rt.maxRayDistance);
                 const float distanceWeight = pow(w, 16.0f);
                 distanceWeightSum += distanceWeight;
                 distanceSum += distance * distanceWeight;
@@ -194,10 +194,13 @@ kernel void main0(texture2d<float, access::write> outTexture [[texture(0)]],
 
     float nearFraction = nearHitCount * invRayCount;
     float nearPenalty = smoothstep(0.82f, 0.995f, nearFraction);
-    float probeValidity = 1.0f - nearPenalty;
+    float probeValidity = (1.0f - nearPenalty) *
+        (1.0f - smoothstep(0.1f, 0.3f, backfaceCount * invRayCount));
     probeValidity = clamp(probeValidity, 0.0f, 1.0f);
 
     float h = clamp(rt.hysteresis, 0.0f, 0.995f);
+    if (probeValidity < prevValidity)
+        h = min(h, 0.35f);
     bool firstProbeUpdate = rt.frameIndex < updateStride;
     float3 blended = firstProbeUpdate ? irradiance : mix(irradiance, prevValue, h);
     float2 blendedDistance =

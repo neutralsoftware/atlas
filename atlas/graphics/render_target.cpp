@@ -881,6 +881,11 @@ void RenderTarget::render(float dt,
                                            volumetricLightTexture.id != 0 ? 1
                                                                           : 0);
 
+        renderTargetPipeline->bindTexture2D(
+            "VolumetricDepthTexture",
+            volumetricDepthTexture.id != 0 ? volumetricDepthTexture.id : texture.id, 7, obj->id);
+        renderTargetPipeline->setUniform1i("hasVolumetricDepthTexture",
+                                           volumetricDepthTexture.id != 0 ? 1 : 0);
         renderTargetPipeline->bindTexture2D("PositionTexture", gPosition.id, 4,
                                             obj->id);
         renderTargetPipeline->setUniform1i("hasPositionTexture",
@@ -933,8 +938,15 @@ void RenderTarget::render(float dt,
         renderTargetPipeline->setUniform1i("maxMipLevel", maxMipLevels);
 
         Scene *scene = Window::mainWindow->getCurrentScene();
+        renderTargetPipeline->setUniform1i("environment.orthographic", camera->useOrthographic);
+        renderTargetPipeline->setUniform1f("environment.fogBaseHeight",
+                                           scene->environment.fog.baseHeight);
+        renderTargetPipeline->setUniform1f("environment.fogHeightFalloff",
+                                           scene->environment.fog.heightFalloff);
+        renderTargetPipeline->setUniform1f("environment.fogMaxDistance",
+                                           scene->environment.fog.maxDistance);
         renderTargetPipeline->setUniform1f("environment.fogIntensity",
-                                           scene->environment.fog.intensity);
+                                           usingPathTracing ? 0.0f : scene->environment.fog.intensity);
         renderTargetPipeline->setUniform3f(
             "environment.fogColor", scene->environment.fog.color.r,
             scene->environment.fog.color.g, scene->environment.fog.color.b);

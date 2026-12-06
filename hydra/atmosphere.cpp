@@ -203,20 +203,16 @@ void Atmosphere::update(float dt) {
         this->lastWeather = state;
     }
 
-    if (!cycle)
-        return;
-
-    if (mainLight) {
-        float amplifiedIntensity = glm::mix(0.0f, 1.2f, getLightIntensity());
-        mainLight->direction = getSunAngle() * -1.0f;
-        mainLight->color = getLightColor();
-        mainLight->shineColor = getLightColor();
-        mainLight->intensity = amplifiedIntensity;
+    if (cycle && secondsPerHour > 0.0f) {
+        timeOfDay = std::fmod(timeOfDay + dt / secondsPerHour, 24.0f);
     }
 
-    timeOfDay += (dt / secondsPerHour);
-    if (timeOfDay >= 24.0f) {
-        timeOfDay -= 24.0f;
+    if (mainLight) {
+        const auto light = getDirectionalLight();
+        mainLight->direction = light.direction;
+        mainLight->color = light.color;
+        mainLight->shineColor = light.color;
+        mainLight->intensity = light.intensity;
     }
 }
 
@@ -231,10 +227,9 @@ void Atmosphere::castShadowsFromSunlight(int res) const {
 }
 
 void Atmosphere::useGlobalLight() {
-    float amplifiedIntensity = glm::mix(0.0f, 1.2f, getLightIntensity());
+    const auto light = getDirectionalLight();
     mainLight = std::make_shared<DirectionalLight>(
-        getSunAngle().y > 0.0 ? getSunAngle() * -1.0f : getSunAngle(),
-        getLightColor(), getLightColor(), amplifiedIntensity);
+        light.direction, light.color, light.color, light.intensity);
     Window::mainWindow->getCurrentScene()->setAtmosphereGlobalLightEnabled(
         true);
 }
@@ -262,6 +257,22 @@ Magnitude3d Atmosphere::getMoonAngle() const {
     Magnitude3d moonDir = Magnitude3d(std::cos(glm::radians(moonAngle)),
                                       std::sin(glm::radians(moonAngle)), 0.0f);
     return moonDir * -1.0f;
+}
+
+AtmosphericDirectionalLight Atmosphere::getDirectionalLight() const {
+    const auto sun = getSunAngle();
+    const float elevation = static_cast<float>(sun.y);
+    if (elevation > 0.0f) {
+        const float visibility = glm::smoothstep(0.0f, 0.22f, elevation);
+        const float colorBlend = glm::smoothstep(0.0f, 0.50f, elevation);
+        const Color color = Color::mix(Color(1.0, 0.55, 0.26, 1.0), sunColor,
+                                       colorBlend);
+        return {sun * -1.0f, color, std::max(sky.solarIrradiance, 0.0f) * visibility};
+    }
+
+    const auto moon = getMoonAngle();
+    const float visibility = glm::smoothstep(0.0f, 0.3f, static_cast<float>(moon.y));
+    return {moon * -1.0f, moonColor, 0.055f * visibility};
 }
 
 float Atmosphere::getLightIntensity() const {
