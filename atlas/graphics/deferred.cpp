@@ -1034,8 +1034,9 @@ void Window::deferredRendering(
                                          direction.y, direction.z);
         const glm::vec3 color = dirLight.diffuse * std::max(dirLight.intensity, 0.0f);
         volumetricPipeline->setUniform3f("volume.lightColor", color.r, color.g, color.b);
+        const float sunElevation = static_cast<float>(scene->atmosphere.getSunAngle().y);
         const float daylight = useAtmosphericSky
-                                   ? std::clamp(direction.y * 5.0f + 0.22f, 0.0f, 1.0f)
+                                   ? std::clamp(sunElevation * 5.0f + 0.22f, 0.0f, 1.0f)
                                    : 1.0f;
         const glm::vec3 cloudAmbient = glm::mix(glm::vec3(0.012f, 0.019f, 0.035f),
                                                glm::vec3(0.48f, 0.57f, 0.71f), daylight);
