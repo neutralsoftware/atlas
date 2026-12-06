@@ -40,7 +40,7 @@ class MainScene : public Scene {
 
         atmosphere.enable();
         atmosphere.cycle = true;
-        // atmosphere.useGlobalLight();
+        atmosphere.useGlobalLight();
         atmosphere.secondsPerHour = 12.0f;
 
         sphere1 = createSphere(0.5f);

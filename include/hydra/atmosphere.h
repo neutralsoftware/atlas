@@ -177,6 +177,25 @@ struct WeatherState {
  */
 typedef std::function<WeatherState(ViewInformation)> WeatherDelegate;
 
+struct SkyParameters {
+    float planetRadius = 6360.0f;    // Based on Earth's constants
+    float atmosphereHeight = 100.0f; // Based on Earth's constants
+    float observerAltitudeOffset = 0.0f;
+    float worldUnitsToKilometers = 0.001f;
+
+    float rayleighScaleHeight = 8.0f;
+    float mieScaleHeight = 1.2f;
+    float mieAnisotropy = 0.8f;
+    float ozoneMultiplier = 1.0f;
+
+    Vector3 rayleighScattering = Vector3(0.005802f, 0.013558f, 0.033100f);
+    Vector3 mieScattering = Vector3(0.003996f, 0.003996f, 0.003996f);
+    Vector3 mieAbsorption = Vector3(0.000444f, 0.000444f, 0.000444f);
+    Vector3 ozoneAbsorption = Vector3(0.000650f, 0.001881f, 0.000085f);
+
+    Color groundAlbedo = Color(0.3f, 0.3f, 0.3f);
+};
+
 /**
  * @brief Manages day-night cycle, sky colors, lights, and volumetric weather.
  *
@@ -225,6 +244,8 @@ class Atmosphere {
      * @brief Number of simulated seconds per in-game hour.
      */
     float secondsPerHour = 3600.0f;
+
+    SkyParameters sky = SkyParameters{};
 
     /**
      * @brief Global wind vector affecting particles and clouds.
