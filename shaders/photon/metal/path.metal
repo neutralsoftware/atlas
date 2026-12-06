@@ -41,6 +41,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
                   device const CausticPhoton *photons [[buffer(15)]],
                   device const uint *photonSlots [[buffer(16)]],
                   constant CausticSettings &caustics [[buffer(17)]],
+                  constant AtmosphericSkyParameters &atmosphericSky [[buffer(18)]],
                   PT_MATERIAL_TEXTURE_BINDINGS,
                   constant uint *blasPrimitiveOffsets [[buffer(13)]],
                   texturecube<float> skybox [[texture(60)]],
@@ -74,6 +75,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     uint primaryObjectId = 0xFFFFFFFFu;
     DirectReservoir directReservoir = emptyDirectReservoir();
 
+    AtmosphericSkyParameters sky = copyAtmosphericSky(atmosphericSky);
     uint spp = max(sceneData.raysPerPixel, 1u);
     uint iterations = spp + 1u;
     for (uint s = 0; s < iterations; ++s) {
@@ -109,7 +111,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
             blasPrimitiveOffsets, vertices, indices, instanceData, dirLight,
             sceneData, pointLights, spotLights, areaLights,
             emissiveTriangles, photons, photonSlots, caustics,
-            PT_MATERIAL_TEXTURE_ARGS, skybox, directReservoir,
+            PT_MATERIAL_TEXTURE_ARGS, skybox, sky, directReservoir,
             directReservoirSampleTex, directReservoirStatsTex,
             historyGuideTex, sampleAlbedo,
             sampleNormal, samplePosition, sampleDepth, sampleRoughness,

@@ -14,6 +14,7 @@
 #include "atlas/texture.h"
 #include "atlas/units.h"
 #include "opal/opal.h"
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -204,6 +205,7 @@ class PathTracing {
     float cachedAmbientIntensity = -1.0f;
     int cachedDirectionalLightCount = -1;
     uint64_t cachedSkyboxTextureId = 0;
+    std::size_t cachedAtmosphericSkySignature = 0;
     std::weak_ptr<opal::Texture> cachedOutput;
     std::weak_ptr<opal::Texture> cachedBrightOutput;
     float cachedBloomThreshold = -1.0f;

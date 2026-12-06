@@ -230,9 +230,9 @@ struct FragmentInput {
 [[vk::binding(16, 6)]] Texture2D<float4> irradianceMap;
 [[vk::binding(17, 6)]] Texture2D<float4> ddgiDistanceMap;
 [[vk::binding(21, 2)]] Texture2D<float4> rayShadowMap;
-float3 sampleSkyRadiance(float3 position, float3 direction) {
+float3 sampleSkyLighting(float3 position, float3 direction) {
     if (atmosphericSky.enabled != 0) {
-        return evaluateAtmosphericSkyRadiance(position, direction, atmosphericSky);
+        return evaluateAtmosphericSkyLighting(position, direction, atmosphericSky);
     }
     return sampleEnvironmentRadiance(direction, skybox);
 }
@@ -323,8 +323,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
             backgroundDir = normalize(farPoint.xyz * nearPoint.w -
                                       nearPoint.xyz * farPoint.w);
         }
-        float3 backgroundColor = sampleSkyRadiance(uniforms.cameraPosition,
-                                                   backgroundDir);
+        float3 backgroundColor = atmosphericSky.enabled != 0
+            ? evaluateAtmosphericSkyRadiance(uniforms.cameraPosition, backgroundDir, atmosphericSky)
+            : sampleEnvironmentRadiance(backgroundDir, skybox);
         output.FragColor = float4(backgroundColor, 1.0);
         output.BrightColor = float4(0.0, 0.0, 0.0, 1.0);
         return output;
@@ -476,8 +477,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
          rimResult);
     float3 ambientColor = ambientLight.color.xyz;
     if (uniforms.useAutomaticAtmosphericAmbient != 0) {
-        ambientColor = evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) *
-                       INV_PI;
+        ambientColor = environmentEnabled
+            ? float3(0.0f)
+            : evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI;
     }
     float3 ambientBase =
         ((ambientColor * ambientLight.intensity) * albedo) *
@@ -532,7 +534,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
             : sampleEnvironmentRadiance(N, skybox);
         float3 diffuseIBL = irradiance * albedo;
         float3 reflection = reflect(-V, N);
-        float3 specularEnv = sampleSkyRadiance(FragPos, reflection);
+        float3 specularEnv = atmosphericSky.enabled != 0
+            ? evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky)
+            : sampleEnvironmentRadiance(reflection, skybox);
         float specularLuminance =
             dot(specularEnv, float3(0.2126, 0.7152, 0.0722));
         float3 ambientSpecular = ambientLight.color.xyz *
@@ -579,9 +583,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                            ? ddgiIrradiance
                                            : float3(0.0f);
             float3 environmentTransmission = environmentEnabled
-                ? float3(sampleSkyRadiance(FragPos, redDirection).x,
-                         sampleSkyRadiance(FragPos, greenDirection).y,
-                         sampleSkyRadiance(FragPos, blueDirection).z)
+                ? float3(sampleSkyLighting(FragPos, redDirection).x,
+                         sampleSkyLighting(FragPos, greenDirection).y,
+                         sampleSkyLighting(FragPos, blueDirection).z)
                 : float3(0.0f);
             float probeEnergy = dot(probeTransmission,
                                     float3(0.2126, 0.7152, 0.0722));

@@ -182,7 +182,7 @@ float3 probePosition(uint index) {
 
 float3 skyRadiance(float3 origin, float3 direction) {
     if (atmosphericSky.enabled != 0) {
-        return evaluateAtmosphericSkyRadiance(origin, direction, atmosphericSky);
+        return evaluateAtmosphericSkyLighting(origin, direction, atmosphericSky);
     }
     if (rt.useSkybox != 0) {
         return max(skybox.SampleLevel(direction, 0.0).xyz, 0.0);
@@ -299,7 +299,8 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
     query.TraceRayInline(sceneAS, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
     while (query.Proceed()) {
     }
-    float3 radiance = skyRadiance(origin, direction);
+    float3 radiance = float3(0.0f);
+    bool shaded = false;
     float distance = rt.maxRayDistance;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         uint primitive = query.CommittedPrimitiveIndex();
@@ -337,12 +338,16 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                     metallic *= sampleMaterialTexture(material.metallicTextureIndex, uv).x;
                 float3 diffuse = clamp(albedo, 0.0, 0.99) * (1.0 - metallic) *
                                  (1.0 - saturate(material.optical.y)) / 3.14159265359;
+                shaded = true;
                 radiance = material.emissiveColor * material.emissiveIntensity +
                            diffuse * (evaluateLights(position, normal,
                                hashValue(rayIndex)) + previous);
             }
             distance = query.CommittedRayT();
         }
+    }
+    if (!shaded) {
+        radiance = skyRadiance(origin, direction);
     }
     probeRadianceOut[probeIndex * raysPerProbe + localRay] =
         float4(max(radiance, 0.0), distance);

@@ -710,17 +710,12 @@ void Window::deferredRendering(
             buildGPUDirectionalLights(scene->directionalLights, dirLightCount);
     } else if (scene->atmosphere.isEnabled() &&
                scene->isAtmosphereGlobalLightEnabled()) {
+        const auto light = scene->atmosphere.getDirectionalLight();
         GPUDirectionalLight gpu{};
-        glm::vec3 sunDir = scene->atmosphere.getSunAngle().toGlm();
-        if (glm::length(sunDir) > 0.0001f) {
-            gpu.direction = -glm::normalize(sunDir);
-        } else {
-            gpu.direction = glm::vec3(0.0f, -1.0f, 0.0f);
-        }
-        Color skyLight = scene->atmosphere.getLightColor();
-        gpu.diffuse = glm::vec3(skyLight.r, skyLight.g, skyLight.b);
+        gpu.direction = light.direction.toGlm();
+        gpu.diffuse = glm::vec3(light.color.r, light.color.g, light.color.b);
         gpu.specular = gpu.diffuse;
-        gpu.intensity = scene->atmosphere.getLightIntensity() * 1.2f;
+        gpu.intensity = light.intensity;
         gpuDirLights.push_back(gpu);
         dirLightCount = 1;
     }
