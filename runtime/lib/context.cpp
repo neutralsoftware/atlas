@@ -1075,6 +1075,12 @@ loadEnvironmentDefinition(const json &sceneData, const std::string &baseDir) {
         tryReadColorAny(*fogNode, {"color"}, loaded.environment.fog.color);
         tryReadFloatAny(*fogNode, {"intensity"},
                         loaded.environment.fog.intensity);
+        tryReadFloatAny(*fogNode, {"maxDistance"},
+                        loaded.environment.fog.maxDistance);
+        tryReadFloatAny(*fogNode, {"heightFalloff"},
+                        loaded.environment.fog.heightFalloff);
+        tryReadFloatAny(*fogNode, {"baseHeight"},
+                        loaded.environment.fog.baseHeight);
     }
 
     if (const json *volumetricNode =
@@ -1094,6 +1100,8 @@ loadEnvironmentDefinition(const json &sceneData, const std::string &baseDir) {
                         loaded.environment.volumetricLighting.decay);
         tryReadFloatAny(*volumetricNode, {"exposure"},
                         loaded.environment.volumetricLighting.exposure);
+        tryReadFloatAny(*volumetricNode, {"maxDistance"},
+                        loaded.environment.volumetricLighting.maxDistance);
     }
 
     if (const json *bloomNode =
