@@ -157,7 +157,7 @@ float3 sampleRadiance(
                 previousEventWasDelta
                     ? 1.0
                     : powerHeuristic(previousBsdfPdf, previousEnvironmentPdf);
-            if (sceneData.environmentEnabled != 0) {
+            if (sampleIndex != 0 && sceneData.environmentEnabled != 0) {
                 spectralPath.radiance += spectralPath.throughput * misWeight *
                                          skyColor(surfaceRay.origin, surfaceRay.direction,
                                                   skybox, sceneData, sky,
@@ -426,6 +426,9 @@ float3 sampleRadiance(
                     instanceData, PT_MATERIAL_TEXTURE_ARGS);
             }
             spectralPath.radiance += spectralPath.throughput * direct;
+        }
+        if (sampleIndex == 0) {
+            break;
         }
         if (!(sceneData.causticsEnabled != 0 && causticConnection) &&
             (depth == 0 || previousEventWasDelta ||
