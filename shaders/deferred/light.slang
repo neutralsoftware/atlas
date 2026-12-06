@@ -5,6 +5,8 @@
 #if defined(ATLAS_FRAGMENT)
 #include "utils/matrix.slang"
 #include "utils/image.slang"
+#include "utils/atmosphericSky.slang"
+#include "utils/global_clouds.slang"
 
 struct ShadowParameters {
     row_major float4x4 lightView;
@@ -60,6 +62,8 @@ struct UBO {
     uint useIBL;
     int useContactOcclusion;
     int useRayTracedShadows;
+    int useAutomaticAtmosphericAmbient;
+    row_major float4x4 worldFromClip;
 };
 
 struct Environment {
@@ -82,6 +86,7 @@ static const uint FEATURE_SHADOWS = 1u << 1;
 static const uint FEATURE_ENVIRONMENT_LIGHTING = 1u << 2;
 static const uint FEATURE_INDIRECT_LIGHTING = 1u << 4;
 static const uint FEATURE_TRANSMISSION = 1u << 5;
+static const float INV_PI = 0.318309886f;
 static const uint FEATURE_DISPERSION = 1u << 6;
 static const uint FEATURE_EMISSION = 1u << 3;
 static const uint FEATURE_VOLUMES = 1u << 9;
@@ -203,6 +208,8 @@ struct FragmentInput {
 [[vk::binding(3, 4)]] StructuredBuffer<AreaLight> AreaLights;
 [[vk::binding(2, 1)]] ConstantBuffer<AmbientLight> ambientLight;
 [[vk::binding(9, 1)]] ConstantBuffer<ProbeSpace> ps;
+[[vk::binding(10, 1)]] ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
+[[vk::binding(11, 1)]] ConstantBuffer<GlobalCloudParameters> globalClouds;
 [[vk::binding(5, 2)]] Sampler2D texture1;
 [[vk::binding(6, 2)]] Sampler2D texture2;
 [[vk::binding(7, 2)]] Sampler2D texture3;
@@ -225,6 +232,13 @@ struct FragmentInput {
 [[vk::binding(16, 6)]] Texture2D<float4> irradianceMap;
 [[vk::binding(17, 6)]] Texture2D<float4> ddgiDistanceMap;
 [[vk::binding(21, 2)]] Texture2D<float4> rayShadowMap;
+float3 sampleSkyLighting(float3 position, float3 direction) {
+    if (atmosphericSky.enabled != 0) {
+        return evaluateAtmosphericSkyLighting(position, direction, atmosphericSky);
+    }
+    return sampleEnvironmentRadiance(direction, skybox);
+}
+
 float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, float3 normal, float2 rayShadowUV) {
     if ((parameters.featureFlags & FEATURE_SHADOWS) == 0u) return 1.0;
     if (uniforms.useRayTracedShadows != 0) {
@@ -304,8 +318,16 @@ FragmentOutput fragmentMain(FragmentInput input) {
     if (!hasGeometry) {
         float2 ndc = input.TexCoord * 2.0f - 1.0f;
         float3 backgroundDir = normalize(float3(ndc.x, -ndc.y, 1.0f));
-        float3 backgroundColor =
-            sampleEnvironmentRadiance(backgroundDir, skybox);
+        if (atmosphericSky.enabled != 0) {
+            ndc.y = -ndc.y;
+            float4 nearPoint = mul(float4(ndc, 0.0f, 1.0f), uniforms.worldFromClip);
+            float4 farPoint = mul(float4(ndc, 1.0f, 1.0f), uniforms.worldFromClip);
+            backgroundDir = normalize(farPoint.xyz * nearPoint.w -
+                                      nearPoint.xyz * farPoint.w);
+        }
+        float3 backgroundColor = atmosphericSky.enabled != 0
+            ? evaluateAtmosphericSkyRadiance(uniforms.cameraPosition, backgroundDir, atmosphericSky)
+            : sampleEnvironmentRadiance(backgroundDir, skybox);
         output.FragColor = float4(backgroundColor, 1.0);
         output.BrightColor = float4(0.0, 0.0, 0.0, 1.0);
         return output;
@@ -405,10 +427,14 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 spotResult = 0.0;
     float3 areaResult = 0.0;
     if (directLightingEnabled) {
-        for (int i = 0; i < parameters.directionalLightCount; ++i)
+        for (int i = 0; i < parameters.directionalLightCount; ++i) {
+            float cloudVisibility = i == 0 && globalClouds.enabled != 0
+                ? globalCloudShadow(FragPos, normalize(-DirectionalLights[i].direction), globalClouds)
+                : 1.0;
             directionalResult += calcDirectionalLight(DirectionalLights[i], N, V, F0,
                 albedo, metallic, roughness, transmission) *
-                shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord);
+                shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
+        }
         for (int i = 0; i < parameters.pointLightCount; ++i)
             pointResult += calcPointLight(PointLights[i], FragPos, N, V, F0,
                 albedo, metallic, roughness, transmission) *
@@ -455,20 +481,23 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 lighting =
         ((((directionalResult + pointResult) + spotResult) + areaResult) +
          rimResult);
+    float3 ambientColor = ambientLight.color.xyz;
+    if (uniforms.useAutomaticAtmosphericAmbient != 0) {
+        ambientColor = environmentEnabled
+            ? float3(0.0f)
+            : evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI;
+    }
     float3 ambientBase =
-        ((ambientLight.color.xyz * ambientLight.intensity) * albedo) *
+        ((ambientColor * ambientLight.intensity) * albedo) *
         occlusion * (1.0 - metallic) * (1.0 - transmission);
     bool ddgiEnabled = ps.atlasParams.w > 0.0f && indirectEnabled;
-    float3 ambient = ddgiEnabled ? float3(0.0) : ambientBase;
-
-    float ddgiSampleBias =
-        max(min(ps.spacing.x, min(ps.spacing.y, ps.spacing.z)) * 0.02f, 0.001f);
-    float3 ddgiSamplePos = FragPos + ddgiNormal * ddgiSampleBias;
+    float ddgiCoverage = 0.0f;
     float3 ddgiIrradiance = float3(0.0f);
     if (ddgiEnabled) {
         ddgiIrradiance = sampleDDGIIrradiance(
-            irradianceMap, ddgiDistanceMap, ps, ddgiSamplePos, ddgiNormal);
+            irradianceMap, ddgiDistanceMap, ps, FragPos, ddgiNormal, ddgiCoverage);
     }
+    float3 ambient = ambientBase * (1.0f - ddgiCoverage);
     if (!all(isfinite(ddgiIrradiance))) {
         ddgiIrradiance = float3(0.0f);
     }
@@ -480,42 +509,28 @@ FragmentOutput fragmentMain(FragmentInput input) {
         ddgiGain = float3(1.0f);
     }
 
-    const float INV_PI = 0.318309886;
     float3 ddgiDiffuse = ddgiIrradiance * albedo * INV_PI *
                          (1.0f - metallic) * (1.0f - transmission) *
-                         occlusion * ddgiGain;
+                         occlusion * ddgiGain * ddgiCoverage;
     ambient += ddgiDiffuse;
 
-    float3 reflectionDirection = reflect(-V, N);
-    reflectionDirection = normalize(lerp(
-        reflectionDirection, N, roughness * roughness * 0.25));
-    float3 ddgiReflection = float3(0.0f);
-    bool needsDdgiSpecular = ddgiEnabled && roughness < 0.65 &&
-                             max(metallic, reflectivity) > 0.02;
-    if (needsDdgiSpecular) {
-        ddgiReflection = sampleDDGIDirectionalRadiance(
-            irradianceMap, ddgiDistanceMap, ps, ddgiSamplePos, ddgiNormal,
-            reflectionDirection);
-    }
     float3 viewFresnel = fresnelSchlick(max(dot(N, V), 0.0), F0);
-    float reflectionRoughness = lerp(1.0, 0.12, roughness);
-    float3 ddgiSpecular = ddgiReflection * INV_PI * viewFresnel *
-                          reflectionRoughness * occlusion * ddgiGain;
 
     float3 iblContribution = float3(0.0);
     if (environmentEnabled) {
-        float3 param_43 = N;
-        float3 irradiance =
-            sampleEnvironmentRadiance(param_43, skybox);
+        float3 irradiance = atmosphericSky.enabled != 0
+            ? evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI
+            : sampleEnvironmentRadiance(N, skybox);
         float3 diffuseIBL = irradiance * albedo;
         float3 reflection = reflect(-V, N);
-        float3 param_44 = reflection;
-        float3 specularEnv = sampleEnvironmentRadiance(param_44, skybox);
+        float3 specularEnv = atmosphericSky.enabled != 0
+            ? evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky)
+            : sampleEnvironmentRadiance(reflection, skybox);
         float specularLuminance =
             dot(specularEnv, float3(0.2126, 0.7152, 0.0722));
         float3 ambientSpecular = ambientLight.color.xyz *
                                  ambientLight.intensity;
-        specularEnv = specularLuminance > 0.0001
+        specularEnv = atmosphericSky.enabled != 0 || specularLuminance > 0.0001
                           ? specularEnv
                           : ambientSpecular;
         float param_45 = max(dot(N, V), 0.0);
@@ -528,10 +543,10 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                          clamp(roughness, 0.0, 1.0));
         float3 specularIBL = specularEnv * roughnessAttenuation;
         iblContribution =
-            ((ddgiEnabled ? float3(0.0) : kD * diffuseIBL) + (kS * specularIBL)) *
+            ((1.0f - ddgiCoverage) * kD * diffuseIBL + kS * specularIBL) *
             occlusion;
     }
-    float3 finalColor = (ambient + lighting + ddgiSpecular) + iblContribution;
+    float3 finalColor = ambient + lighting + iblContribution;
 
     if (transmission > 0.0001 && metallic < 0.999) {
         float dispersionSpread = abbeNumber > 0.0
@@ -554,12 +569,12 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                 ? normalize(blueDirection)
                                 : greenDirection;
             float3 probeTransmission = ddgiEnabled
-                                           ? ddgiIrradiance
+                                           ? ddgiIrradiance * ddgiCoverage
                                            : float3(0.0f);
             float3 environmentTransmission = environmentEnabled
-                ? float3(skybox.Sample(redDirection).x,
-                         skybox.Sample(greenDirection).y,
-                         skybox.Sample(blueDirection).z)
+                ? float3(sampleSkyLighting(FragPos, redDirection).x,
+                         sampleSkyLighting(FragPos, greenDirection).y,
+                         sampleSkyLighting(FragPos, blueDirection).z)
                 : float3(0.0f);
             float probeEnergy = dot(probeTransmission,
                                     float3(0.2126, 0.7152, 0.0722));
@@ -579,7 +594,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
             float volumeTransmission =
                 exp(-mediumExtinction * opticalThickness);
             float3 mediumScatter =
-                ddgiIrradiance * attenuationColor *
+                ddgiIrradiance * ddgiCoverage * attenuationColor *
                 (1.0 - volumeTransmission) * INV_PI;
             transmittedRadiance = transmittedRadiance * absorption *
                                       volumeTransmission +
@@ -593,9 +608,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
         finalColor = float3(ssaoFactor);
     } else if (ddgiDebugMode >= 39.5f) {
         finalColor =
-            max(ddgiDiffuse * 3.0f + ddgiSpecular * 2.0f, float3(0.0f));
+            max(ddgiDiffuse * 3.0f, float3(0.0f));
     } else if (ddgiDebugMode >= 29.5f) {
-        finalColor = ddgiIrradiance * ddgiGain * 4.0f;
+        finalColor = ddgiIrradiance * ddgiGain * ddgiCoverage * 4.0f;
     } else if (ddgiDebugMode >= 19.5f) {
         finalColor = ddgiDiffuse * 3.0f;
     }

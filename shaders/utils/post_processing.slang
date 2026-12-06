@@ -62,7 +62,7 @@ float3 reconstructViewPos(float2  uv, float  depth)
 {
     float z = (depth * 2.0) - 1.0;
     float4 clipPos = float4((uv * 2.0) - float2(1.0), z, 1.0);
-#if defined(ATLAS_BACKEND_VULKAN)
+#if defined(ATLAS_BACKEND_VULKAN) || defined(ATLAS_BACKEND_METAL)
     clipPos.y = -clipPos.y;
     clipPos.z = depth;
 #endif
@@ -339,22 +339,61 @@ float4 composeSSR(float4  color, float2  uv)
     float reflectionWeight = clamp(ssr.w, 0.0, 1.0);
     float baseWeight = 1.0 - reflectionWeight;
     float4 result = color;
-    result.xyz = (result.xyz * baseWeight) + (ssr.xyz * reflectionWeight);
+    result.xyz = max(result.xyz * baseWeight + ssr.xyz, 0.0);
     return result;
+}
+
+float4 resolveVolume(float2 uv)
+{
+    if (parameters.hasVolumetricDepthTexture == 0 || parameters.hasPositionTexture == 0)
+        return VolumetricLightTexture.SampleLevel(uv, 0);
+
+    uint width, height;
+    VolumetricDepthTexture.GetDimensions(width, height);
+    float2 dimensions = float2(width, height);
+    float2 texel = uv * dimensions - 0.5;
+    float2 base = floor(texel);
+    float2 f = frac(texel);
+    float4 position = PositionTexture.SampleLevel(uv, 0);
+    bool geometry = position.w < 1.0;
+    float3 viewPosition = mul(float4(position.xyz, 1.0), uniforms.viewMatrix).xyz;
+    float distance = environment.orthographic != 0
+        ? max(-viewPosition.z - uniforms.nearPlane, 0.0) : length(viewPosition);
+    float guide = log2(1.0 + distance);
+    float4 result = float4(0.0);
+    float totalWeight = 0.0;
+    [unroll]
+    for (int y = 0; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = 0; x < 2; ++x)
+        {
+            float2 tap = (clamp(base + float2(x, y), 0.0, dimensions - 1.0) + 0.5) / dimensions;
+            float2 sampleGuide = VolumetricDepthTexture.SampleLevel(tap, 0).xy;
+            if ((sampleGuide.y > 0.5) != geometry)
+                continue;
+            float distanceWeight = geometry ? exp2(-36.0 * abs(sampleGuide.x - guide)) : 1.0;
+            float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) * distanceWeight;
+            result += VolumetricLightTexture.SampleLevel(tap, 0) * weight;
+            totalWeight += weight;
+        }
+    }
+    return totalWeight > 0.0001 ? result / totalWeight : float4(0.0);
 }
 
 float4 composeLighting(float2  uv, float4  baseColor)
 {
-    float4 color = baseColor;
+    float4 color = composeSSR(baseColor, uv);
     if (parameters.hasBrightTexture == 1)
     {
-        color += sampleBright(uv) * 0.12;
+        color.xyz += sampleBright(uv).xyz * 0.12;
     }
     if (parameters.hasVolumetricLightTexture == 1)
     {
-        color += VolumetricLightTexture.Sample(uv);
+        float4 volume = resolveVolume(uv);
+        color.xyz = color.xyz * (1.0 - saturate(volume.w)) + volume.xyz;
     }
-    return composeSSR(color, uv);
+    return color;
 }
 
 float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4  color)
@@ -411,7 +450,7 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
     }
     if (parameters.hasSSRTexture == 1)
     {
-        float mirrorWeight = clamp(SSRTexture.Sample(texCoord).w, 0.0, 1.0);
+        float mirrorWeight = saturate(abs(SSRTexture.Sample(texCoord).w));
         float blurDamp = lerp(1.0, 0.200000003, mirrorWeight);
         velocity *= blurDamp;
         velocityLength *= blurDamp;

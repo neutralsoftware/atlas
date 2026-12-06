@@ -2220,6 +2220,12 @@ bool Window::stepFrame() {
             continue;
         }
         this->currentRenderTarget = target;
+        if (!this->usesDeferred || this->usePathTracing) {
+            target->volumetricLightTexture = Texture();
+            target->volumetricDepthTexture = Texture();
+            target->ssrTexture = Texture();
+            target->gPosition = Texture();
+        }
         const glm::mat4 targetView = this->camera->calculateViewMatrix();
         const glm::mat4 targetProjection = calculateProjectionMatrix();
         setViewportState(0, 0, target->getWidth(), target->getHeight());
@@ -2684,9 +2690,9 @@ void Window::resize(int width, int height, float scale) {
             target->resize(*this);
         }
     }
-    const std::array<std::shared_ptr<RenderTarget> *, 7> internalTargets = {
+    const std::array<std::shared_ptr<RenderTarget> *, 6> internalTargets = {
         &gBuffer,     &ssaoBuffer,     &ssaoBlurBuffer,       &volumetricBuffer,
-        &lightBuffer, &ssrFramebuffer, &ssrHistoryFramebuffer};
+        &lightBuffer, &ssrFramebuffer};
     for (auto *target : internalTargets) {
         if (target != nullptr && *target != nullptr) {
             (*target)->resize(*this);
@@ -5074,7 +5080,14 @@ void Window::renderLightsToShadowMaps(
                    light->shadowRenderTarget != nullptr;
         });
     };
-    const bool needsDepth = hasShadows(currentScene->directionalLights) ||
+    auto directionalLights = currentScene->directionalLights;
+    if (directionalLights.empty() && currentScene->atmosphere.isEnabled() &&
+        currentScene->isAtmosphereGlobalLightEnabled()) {
+        if (auto *sun = currentScene->atmosphere.getGlobalLight()) {
+            directionalLights.push_back(sun);
+        }
+    }
+    const bool needsDepth = hasShadows(directionalLights) ||
                             hasShadows(currentScene->spotlights) ||
                             hasShadows(currentScene->areaLights);
     const bool needsPointDepth = hasShadows(currentScene->pointLights);
@@ -5098,7 +5111,6 @@ void Window::renderLightsToShadowMaps(
     const float positionThreshold = 0.1f;
     const float directionThreshold = 0.02f;
 
-    const auto &directionalLights = this->currentScene->directionalLights;
     if (this->cachedDirectionalLightDirections.size() !=
         directionalLights.size()) {
         lightsChanged = true;
@@ -5262,8 +5274,8 @@ void Window::renderLightsToShadowMaps(
 
     std::shared_ptr<opal::Pipeline> depthPipeline = opal::Pipeline::create();
 
-    for (auto &light : this->currentScene->directionalLights) {
-        if (!light->doesCastShadows) {
+    for (auto *light : directionalLights) {
+        if (!light || !light->doesCastShadows) {
             continue;
         }
         RenderTarget *shadowRenderTarget = light->shadowRenderTarget;

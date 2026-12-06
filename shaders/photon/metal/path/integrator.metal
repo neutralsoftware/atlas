@@ -16,6 +16,7 @@ using namespace raytracing;
 #include "lighting.metal"
 #include "caustics.metal"
 #include "volumes.metal"
+#include "../../global_volume.slang"
 
 float3 sampleRadiance(
     uint2 gid, uint sampleIndex, uint w, intersector<triangle_data> isect,
@@ -29,7 +30,9 @@ float3 sampleRadiance(
     constant EmissiveTriangle *emissiveTriangles,
     device const CausticPhoton *photons, device const uint *photonSlots,
     constant CausticSettings &caustics, PT_MATERIAL_TEXTURE_PARAMS,
-    texturecube<float> skybox, thread DirectReservoir &directReservoir,
+    texturecube<float> skybox, AtmosphericSkyParameters sky,
+    PhotonVolumeParameters globalVolume, GlobalCloudParameters globalClouds,
+    thread DirectReservoir &directReservoir,
     texture2d<float, access::read> directReservoirSampleTexture,
     texture2d<float, access::read> directReservoirStatsTexture,
     texture2d<float, access::read> historyGuideTexture,
@@ -47,6 +50,7 @@ float3 sampleRadiance(
     float previousEnvironmentPdf = 0.0;
     bool previousEventWasDelta = true;
     bool previousEventWasDiffuse = false;
+    bool reflectClouds = false;
     bool wavelengthSelected = false;
     bool causticConnection = false;
     bool hasNonDeltaVertex = false;
@@ -156,11 +160,18 @@ float3 sampleRadiance(
                 previousEventWasDelta
                     ? 1.0
                     : powerHeuristic(previousBsdfPdf, previousEnvironmentPdf);
-            if (sceneData.environmentEnabled != 0) {
-                spectralPath.radiance += spectralPath.throughput * misWeight *
-                                         skyColor(surfaceRay.direction, 0.0,
-                                                  skybox, sceneData,
-                                                  spectralPath);
+            if (sampleIndex != 0 && sceneData.environmentEnabled != 0) {
+                float4 skySample = skyColor(surfaceRay.origin, surfaceRay.direction,
+                                            skybox, sceneData, sky, depth == 0u, spectralPath);
+                if (reflectClouds && globalClouds.enabled != 0) {
+                    float4 cloud = photonReflectedClouds(surfaceRay.origin, surfaceRay.direction,
+                                                          globalVolume, globalClouds);
+                    float4 cloudRadiance = float4(0.0);
+                    for (uint lane = 0; lane < PHOTON_SPECTRAL_LANE_COUNT; ++lane)
+                        cloudRadiance[lane] = rgbToEmissionAtWavelength(cloud.xyz, spectralPath.wavelengthNm[lane]);
+                    skySample = cloudRadiance + (1.0f - cloud.w) * skySample;
+                }
+                spectralPath.radiance += spectralPath.throughput * misWeight * skySample;
             }
             break;
         }
@@ -426,6 +437,9 @@ float3 sampleRadiance(
             }
             spectralPath.radiance += spectralPath.throughput * direct;
         }
+        if (sampleIndex == 0) {
+            break;
+        }
         if (!(sceneData.causticsEnabled != 0 && causticConnection) &&
             (depth == 0 || previousEventWasDelta ||
              sceneData.numEmissiveTriangles == 0)) {
@@ -570,7 +584,8 @@ float3 sampleRadiance(
                 float misWeight =
                     powerHeuristic(environmentPdf, competingBsdfPdf);
                 float4 environmentRadiance = skyColor(
-                    environmentDirection, 0.0, skybox, sceneData, spectralPath);
+                    P, environmentDirection, skybox, sceneData, sky,
+                    false, spectralPath);
                 spectralPath.radiance += spectralPath.throughput *
                                          reflectionBsdf * environmentRadiance *
                                          visibility * NdotEnvironment *
@@ -796,6 +811,7 @@ float3 sampleRadiance(
         previousEnvironmentPdf = sampledEnvironmentPdf;
         previousEventWasDelta = sampledEventWasDelta;
         previousEventWasDiffuse = sampledEventWasDiffuse;
+        reflectClouds = !sampledEventWasDiffuse && roughness <= 0.25f;
 
         surfaceRay.origin = offsetRayOrigin(P, Ng, nextDirection);
         surfaceRay.direction = normalizeOr(nextDirection, N);

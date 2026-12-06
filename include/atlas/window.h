@@ -779,7 +779,6 @@ class Window {
         if (this->ssrQuality != clamped) {
             this->ssrQuality = clamped;
             this->ssrFramebuffer.reset();
-            this->ssrHistoryFramebuffer.reset();
         }
     }
 
@@ -901,7 +900,6 @@ class Window {
     std::shared_ptr<RenderTarget> volumetricBuffer;
     std::shared_ptr<RenderTarget> lightBuffer;
     std::shared_ptr<RenderTarget> ssrFramebuffer;
-    std::shared_ptr<RenderTarget> ssrHistoryFramebuffer;
     std::shared_ptr<BloomRenderTarget> bloomBuffer;
 
     bool waitForTracer = false;

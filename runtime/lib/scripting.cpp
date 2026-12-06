@@ -1015,6 +1015,15 @@ bool parseEnvironmentValue(JSContext *ctx, ScriptHost &host, JSValueConst value,
         double number = out.fog.intensity;
         readNumberProperty(ctx, prop, "intensity", number);
         out.fog.intensity = static_cast<float>(number);
+        number = out.fog.baseHeight;
+        readNumberProperty(ctx, prop, "baseHeight", number);
+        out.fog.baseHeight = static_cast<float>(number);
+        number = out.fog.heightFalloff;
+        readNumberProperty(ctx, prop, "heightFalloff", number);
+        out.fog.heightFalloff = static_cast<float>(number);
+        number = out.fog.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        out.fog.maxDistance = static_cast<float>(number);
     }
     JS_FreeValue(ctx, prop);
 
@@ -1034,6 +1043,38 @@ bool parseEnvironmentValue(JSContext *ctx, ScriptHost &host, JSValueConst value,
         number = out.volumetricLighting.exposure;
         readNumberProperty(ctx, prop, "exposure", number);
         out.volumetricLighting.exposure = static_cast<float>(number);
+        number = out.volumetricLighting.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        out.volumetricLighting.maxDistance = static_cast<float>(number);
+    }
+    JS_FreeValue(ctx, prop);
+
+    prop = JS_GetPropertyStr(ctx, value, "globalClouds");
+    if (JS_IsObject(prop) && !JS_IsNull(prop)) {
+        auto &clouds = out.globalClouds;
+        readBoolProperty(ctx, prop, "enabled", clouds.enabled);
+        double number;
+        number = clouds.coverage;
+        readNumberProperty(ctx, prop, "coverage", number);
+        clouds.coverage = static_cast<float>(number);
+        number = clouds.baseHeight;
+        readNumberProperty(ctx, prop, "baseHeight", number);
+        clouds.baseHeight = static_cast<float>(number);
+        number = clouds.thickness;
+        readNumberProperty(ctx, prop, "thickness", number);
+        clouds.thickness = static_cast<float>(number);
+        number = clouds.density;
+        readNumberProperty(ctx, prop, "density", number);
+        clouds.density = static_cast<float>(number);
+        number = clouds.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        clouds.maxDistance = static_cast<float>(number);
+        number = clouds.shadowStrength;
+        readNumberProperty(ctx, prop, "shadowStrength", number);
+        clouds.shadowStrength = static_cast<float>(number);
+        JSValue wind = JS_GetPropertyStr(ctx, prop, "wind");
+        parsePosition3d(ctx, wind, clouds.wind);
+        JS_FreeValue(ctx, wind);
     }
     JS_FreeValue(ctx, prop);
 
