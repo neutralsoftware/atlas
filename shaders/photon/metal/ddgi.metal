@@ -3,6 +3,8 @@
 using namespace metal;
 using namespace raytracing;
 
+#include "../../utils/atmosphericSky.slang"
+
 struct ProbeSpace {
     float3 origin;
     float _pad0;
@@ -675,20 +677,25 @@ static inline float3 samplePreviousIrradiance(texture2d<float> previous,
     return all(isfinite(history)) ? max(history, float3(0.0f)) : float3(0.0f);
 }
 
-static inline float3 sampleSky(float3 d, texturecube<float> skybox,
-                               float3 skyColor, uint useSkybox) {
-    if (useSkybox != 0u) {
-        return max(skybox.sample(ddgiLinearSampler, d).xyz, float3(0.0f));
+static inline float3 sampleSky(float3 position, float3 direction,
+                               texturecube<float> skybox,
+                               constant RaytracingSettings &rt,
+                               AtmosphericSkyParameters sky) {
+    if (sky.enabled != 0u) {
+        return evaluateAtmosphericSkyRadiance(position, direction, sky);
     }
-    float t = clamp(d.y * 0.5f + 0.5f, 0.0f, 1.0f);
-    return mix(skyColor * 0.08f, skyColor, t);
+    if (rt.useSkybox != 0u) {
+        return max(skybox.sample(ddgiLinearSampler, direction).xyz, float3(0.0f));
+    }
+    float t = clamp(direction.y * 0.5f + 0.5f, 0.0f, 1.0f);
+    return mix(rt.skyColor * 0.08f, rt.skyColor, t);
 }
 
 static inline float3 sampleTransportRadiance(
     float3 direction, float3 position, texture2d<float> previousIrradiance,
     texturecube<float> skybox, constant ProbeSpace &ps,
-    constant RaytracingSettings &rt) {
-    float3 sky = sampleSky(direction, skybox, rt.skyColor, rt.useSkybox);
+    constant RaytracingSettings &rt, AtmosphericSkyParameters atmosphere) {
+    float3 sky = sampleSky(position, direction, skybox, rt, atmosphere);
     if (rt.frameIndex < max(rt.probeUpdateStride, 1u)) {
         return sky;
     }
@@ -917,6 +924,7 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
                   device const SpotLight *spotLights [[buffer(8)]],
                   device const AreaLight *areaLights [[buffer(9)]],
                   instance_acceleration_structure sceneAS [[buffer(10)]],
+                  constant AtmosphericSkyParameters &atmosphericSky [[buffer(11)]],
                   texture2d<float> materialTexture0 [[texture(10)]],
                   texture2d<float> materialTexture1 [[texture(11)]],
                   texture2d<float> materialTexture2 [[texture(12)]],
@@ -968,6 +976,9 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
                   texturecube<float> skybox [[texture(60)]],
                   texture2d<float> previousIrradiance [[texture(61)]],
                   uint tid [[thread_position_in_grid]]) {
+    AtmosphericSkyParameters atmosphere = {atmosphericSky.sunDirectionIntensity,
+                                            atmosphericSky.sunColorSize,
+                                            atmosphericSky.enabled};
     const float PI = 3.14159265359f;
     uint totalProbes = (uint)ps.atlasParams.w;
     uint raysPerProbe = max(rt.raysPerProbe, 1u);
@@ -1022,7 +1033,7 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
 
     float3 radiance = float3(0.0f);
     if (h.hit == 0u || h.t > maxDistance) {
-        radiance = sampleSky(rayDir, skybox, rt.skyColor, rt.useSkybox);
+        radiance = sampleSky(ro, rayDir, skybox, rt, atmosphere);
     } else {
         float3 hitPos = ro + rayDir * h.t;
         float3 albedo;
@@ -1138,7 +1149,7 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
             idealReflection);
         float3 reflectedRadiance = sampleTransportRadiance(
             reflectionDirection, hitPos + hitNormal * bias,
-            previousIrradiance, skybox, ps, rt);
+            previousIrradiance, skybox, ps, rt, atmosphere);
         radiance += reflectedRadiance * fresnel *
                     mix(float3(1.0f), albedo, metallic);
 
@@ -1176,13 +1187,13 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
                     exp(-sigmaA * mediumDistance);
                 float3 redRadiance = sampleTransportRadiance(
                     redDirection, hitPos + redDirection * bias,
-                    previousIrradiance, skybox, ps, rt);
+                    previousIrradiance, skybox, ps, rt, atmosphere);
                 float3 greenRadiance = sampleTransportRadiance(
                     greenDirection, hitPos + greenDirection * bias,
-                    previousIrradiance, skybox, ps, rt);
+                    previousIrradiance, skybox, ps, rt, atmosphere);
                 float3 blueRadiance = sampleTransportRadiance(
                     blueDirection, hitPos + blueDirection * bias,
-                    previousIrradiance, skybox, ps, rt);
+                    previousIrradiance, skybox, ps, rt, atmosphere);
                 float3 transmittedRadiance =
                     float3(redRadiance.x, greenRadiance.y, blueRadiance.z) *
                     mediumTransmittance;

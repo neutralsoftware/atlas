@@ -8,6 +8,7 @@
 */
 
 #include "atlas/component.h"
+#include "atlas/core/atmospheric_sky.h"
 #include "atlas/core/shader.h"
 #include "atlas/light.h"
 #include "atlas/texture.h"
@@ -1113,6 +1114,7 @@ void photon::GlobalIllumination::render(
     giRaytracingPipeline->setUniform3f("rt.skyColor", skyColor.x, skyColor.y,
                                        skyColor.z);
     giRaytracingPipeline->setUniform1i("rt.useSkybox", useSkybox);
+    bindAtmosphericSky(*giRaytracingPipeline, scene);
 
     commandBuffer->bindPipeline(giRaytracingPipeline);
     commandBuffer->bindInstanceAccelerationStructure(sceneTLAS, 10);

@@ -7,6 +7,7 @@
 // Copyright (c) 2025 Max Van den Eynde
 //
 
+#include "atlas/core/atmospheric_sky.h"
 #include "atlas/light.h"
 #include "atlas/window.h"
 #include "opal/opal.h"
@@ -672,6 +673,14 @@ void Window::deferredRendering(
     int boundCubemaps = 0;
 
     Scene *scene = this->currentScene;
+    const bool useAtmosphericSky = scene->isUsingAtmosphereSkybox();
+    bindAtmosphericSky(*lightPipeline, scene);
+    lightPipeline->setUniformMat4f("uniforms.worldFromClip",
+                                   glm::inverse(clipFromWorld));
+    lightPipeline->setUniform1i("uniforms.useAutomaticAtmosphericAmbient",
+                                useAtmosphericSky &&
+                                    scene->isAutomaticAmbientEnabled());
+
 
     lightPipeline->setUniform3f("cameraPosition", getCamera()->position.x,
                                 getCamera()->position.y,
@@ -928,7 +937,7 @@ void Window::deferredRendering(
     } else {
         lightPipeline->bindTextureCubemap(
             "skybox", fallbackSkyboxTexture->textureID, boundTextures);
-        lightPipeline->setUniform1i("useIBL", 0);
+        lightPipeline->setUniform1i("useIBL", useAtmosphericSky ? 1 : 0);
     }
     boundTextures++;
 
@@ -1084,6 +1093,8 @@ void Window::deferredRendering(
             ssrPipeline->bindTextureCubemap(
                 "skybox", fallbackSkyboxTexture->textureID, 6);
         }
+
+        bindAtmosphericSky(*ssrPipeline, scene);
 
         const glm::mat4 projectionMatrix =
             Window::mainWindow->calculateProjectionMatrix();

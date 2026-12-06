@@ -1,3 +1,5 @@
+#include "utils/atmosphericSky.slang"
+
 struct ProbeSpace {
     float3 origin;
     float _pad0;
@@ -155,6 +157,8 @@ ConstantBuffer<SceneCounts> sc;
 ConstantBuffer<ProbeSpace> ps;
 [[vk::binding(5, 0)]]
 ConstantBuffer<RaytracingSettings> rt;
+[[vk::binding(6, 0)]]
+ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
 [[vk::binding(10, 2)]]
 Sampler2D materialTextures[48];
 [[vk::binding(60, 2)]]
@@ -176,7 +180,10 @@ float3 probePosition(uint index) {
     return ps.origin + float3(x, y, z) * ps.spacing;
 }
 
-float3 skyRadiance(float3 direction) {
+float3 skyRadiance(float3 origin, float3 direction) {
+    if (atmosphericSky.enabled != 0) {
+        return evaluateAtmosphericSkyRadiance(origin, direction, atmosphericSky);
+    }
     if (rt.useSkybox != 0) {
         return max(skybox.SampleLevel(direction, 0.0).xyz, 0.0);
     }
@@ -292,7 +299,7 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
     query.TraceRayInline(sceneAS, RAY_FLAG_FORCE_OPAQUE, 0xFF, ray);
     while (query.Proceed()) {
     }
-    float3 radiance = skyRadiance(direction);
+    float3 radiance = skyRadiance(origin, direction);
     float distance = rt.maxRayDistance;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         uint primitive = query.CommittedPrimitiveIndex();

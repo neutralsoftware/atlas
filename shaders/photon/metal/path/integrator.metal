@@ -158,7 +158,7 @@ float3 sampleRadiance(
                     : powerHeuristic(previousBsdfPdf, previousEnvironmentPdf);
             if (sceneData.environmentEnabled != 0) {
                 spectralPath.radiance += spectralPath.throughput * misWeight *
-                                         skyColor(surfaceRay.direction, 0.0,
+                                         skyColor(surfaceRay.origin, surfaceRay.direction,
                                                   skybox, sceneData,
                                                   spectralPath);
             }
@@ -570,7 +570,7 @@ float3 sampleRadiance(
                 float misWeight =
                     powerHeuristic(environmentPdf, competingBsdfPdf);
                 float4 environmentRadiance = skyColor(
-                    environmentDirection, 0.0, skybox, sceneData, spectralPath);
+                    P, environmentDirection, skybox, sceneData, spectralPath);
                 spectralPath.radiance += spectralPath.throughput *
                                          reflectionBsdf * environmentRadiance *
                                          visibility * NdotEnvironment *
