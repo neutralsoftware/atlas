@@ -5,29 +5,28 @@
 
 struct Uniforms
 {
-    row_major float4x4 inverseProjection;
-    row_major float4x4 inverseView;
     row_major float4x4 projection;
     row_major float4x4 view;
     float3 cameraPosition;
+    float nearPlane;
+    int orthographic;
+    float3 ambientSpecular;
 };
 
 struct SSRParameters
 {
     float maxDistance;
-    float resolution;
     int steps;
     int binarySteps;
-    int maxDepthMip;
     float thickness;
     float maxRoughness;
-    float historyWeight;
     int debugMode;
     int reflectionsEnabled;
     int transmissionEnabled;
     int dispersionEnabled;
     int volumesEnabled;
-    int ddgiEnabled;
+    int environmentEnabled;
+    int ssaoEnabled;
 };
 
 struct FragmentOutput
@@ -43,38 +42,6 @@ struct FragmentInput
 float3 fresnelSchlick(float  cosTheta, float3  F0)
 {
     return F0 + ((float3(1.0) - F0) * powr(1.0 - cosTheta, 5.0));
-}
-
-float3 reconstructViewPosition(float2 uv, float depth,
-                               row_major float4x4 inverseProjection)
-{
-    float4 clip = float4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-#if defined(ATLAS_BACKEND_VULKAN)
-    clip.y = -clip.y;
-    clip.z = depth;
-#endif
-    float4 position = mul(clip, inverseProjection);
-    return position.xyz / max(abs(position.w), 0.000001);
-}
-
-float3 sampleSkyReflection(float3 position, float3 normal, float3 viewDir,
-                           float3 albedo, float metallic, float roughness, SamplerCube skybox)
-{
-    float3 reflected = reflect(-normalize(viewDir), normalize(normal));
-    float3 skyColor = atmosphericSky.enabled != 0
-        ? evaluateAtmosphericSkyReflection(position, reflected, normal, roughness, atmosphericSky)
-        : skybox.Sample(reflected).xyz;
-    float skyLuma = dot(skyColor, float3(0.212599993, 0.715200007, 0.0722000003));
-    if (atmosphericSky.enabled == 0 && skyLuma < 0.00100000005)
-    {
-        float t = clamp((reflected.y * 0.5) + 0.5, 0.0, 1.0);
-        float3 horizon = float3(0.74000001, 0.790000021, 0.879999995);
-        float3 zenith = float3(0.5, 0.639999986, 0.839999974);
-        skyColor = lerp(horizon, zenith, float3(t));
-    }
-    float tintStrength = metallic * 0.349999994;
-    float3 tint = lerp(float3(1.0), albedo, float3(tintStrength));
-    return skyColor * tint;
 }
 
 float3 sampleScreenTransmission(float2 uv, float3 normal, float3 viewDir,
@@ -99,7 +66,6 @@ float3 sampleScreenTransmission(float2 uv, float3 normal, float3 viewDir,
     float distortion = lerp(0.012, 0.045,
                             clamp((ior - 1.0) / 1.5, 0.0, 1.0));
     distortion *= lerp(1.0, 0.55, roughness);
-    distortion *= parameters.ddgiEnabled != 0 ? 1.15 : 1.0;
     float2 refractedUV = clamp(uv + clamp(screenDirection, float2(-1.0),
                                           float2(1.0)) * distortion,
                                 float2(0.002), float2(0.998));
@@ -136,344 +102,216 @@ float3 sampleScreenTransmission(float2 uv, float3 normal, float3 viewDir,
     return transmitted * absorption * volumeTransmission;
 }
 
-float4 SSR(float3  worldPos, float3  normal, float3  viewDir, float  roughness, float  metallic, float  reflectivity, float3  albedo, Uniforms  uniforms, SSRParameters  sSRParameters, inout float4  gl_FragCoord, Sampler2D sceneColor, Sampler2D gNormal, Sampler2D gDepth, SamplerCube skybox)
-{
-    float3 viewPos = (mul(float4(worldPos, 1.0), uniforms.view)).xyz;
-    float3 viewNormal = normalize((mul(float4(normal, 0.0), uniforms.view)).xyz);
-    float mirrorFactor = clamp(max(metallic, reflectivity) * (1.0 - roughness), 0.0, 1.0);
-    float3 skyReflection = sampleSkyReflection(worldPos, normal, viewDir, albedo,
-                                          metallic, roughness, skybox);
-    float3 viewDirection = normalize(viewPos);
-    float3 viewReflect = normalize(reflect(viewDirection, viewNormal));
-    if (viewReflect.z > 0.0)
-    {
-        return float4(0.0);
-    }
-    float3 rayOrigin = viewPos + (viewNormal * 0.00999999978);
-    float3 rayDir = viewReflect;
-    float stepSize = sSRParameters.maxDistance / float(sSRParameters.steps);
-    float3 currentPos = rayOrigin;
-    float jitter = frac(sin(dot(gl_FragCoord.xy, float2(12.9898005, 78.2330017))) * 43758.546875) * roughness * 0.25;
-    currentPos += ((rayDir * stepSize) * jitter);
-    float2 hitUV = float2(-1.0);
-    float hitDepth = 0.0;
-    bool hit = false;
-    float2 fallbackUV = float2(0.0);
-    bool hasFallbackUV = false;
-    float3 lastPos = currentPos;
-    for (int i = 0; i < sSRParameters.steps; i++)
-    {
-        float t = float(i) / float(sSRParameters.steps);
-        float adaptiveStep = lerp(0.300000012, 1.0, t);
-        currentPos += ((rayDir * stepSize) * adaptiveStep);
-        float4 projectedPos = mul(float4(currentPos, 1.0), uniforms.projection);
-        float _186 = projectedPos.w;
-        float4 _187 = projectedPos;
-        float3 _190 = _187.xyz / float3(_186);
-        projectedPos.x = _190.x;
-        projectedPos.y = _190.y;
-        projectedPos.z = _190.z;
-        float2 screenUV = (projectedPos.xy * 0.5) + float2(0.5);
-#if defined(ATLAS_BACKEND_VULKAN)
-        screenUV.y = 1.0 - screenUV.y;
-#endif
-        bool _208 = screenUV.x < 0.0;
-        bool _215;
-        if (!_208)
-        {
-            _215 = screenUV.x > 1.0;
-        }
-        else
-        {
-            _215 = _208;
-        }
-        bool _222;
-        if (!_215)
-        {
-            _222 = screenUV.y < 0.0;
-        }
-        else
-        {
-            _222 = _215;
-        }
-        bool _229;
-        if (!_222)
-        {
-            _229 = screenUV.y > 1.0;
-        }
-        else
-        {
-            _229 = _222;
-        }
-        if (!_229)
-        {
-            fallbackUV = screenUV;
-            hasFallbackUV = true;
-        }
-        else
-        {
-            break;
-        }
-        float hierarchyLevel = clamp(floor(log2(1.0 + float(i) * 0.25)),
-                                           0.0, float(sSRParameters.maxDepthMip));
-        float rawDepth = gDepth.SampleLevel(screenUV,
-                                       hierarchyLevel).x;
-        if (rawDepth >= 0.999899983)
-        {
-            currentPos += rayDir * stepSize * (exp2(hierarchyLevel) - 1.0);
-            lastPos = currentPos;
-            continue;
-        }
-        float3 sampleViewPos = reconstructViewPosition(
-            screenUV, rawDepth, uniforms.inverseProjection);
-        if (length(sampleViewPos - viewPos) < 0.0799999982)
-        {
-            lastPos = currentPos;
-            continue;
-        }
-        float sampleDepth = -sampleViewPos.z;
-        float currentDepth = -currentPos.z;
-        float depthDiff = sampleDepth - currentDepth;
-        bool _265 = depthDiff > 0.0;
-        bool _272;
-        if (_265)
-        {
-            _272 = depthDiff < sSRParameters.thickness;
-        }
-        else
-        {
-            _272 = _265;
-        }
-        if (_272)
-        {
-            float3 binarySearchStart = lastPos;
-            float3 binarySearchEnd = currentPos;
-            for (int j = 0; j < sSRParameters.binarySteps; j++)
-            {
-                float3 midPoint = (binarySearchStart + binarySearchEnd) * 0.5;
-                float4 midProj = mul(float4(midPoint, 1.0), uniforms.projection);
-                float _303 = midProj.w;
-                float4 _304 = midProj;
-                float3 _307 = _304.xyz / float3(_303);
-                midProj.x = _307.x;
-                midProj.y = _307.y;
-                midProj.z = _307.z;
-                float2 midUV = (midProj.xy * 0.5) + float2(0.5);
-#if defined(ATLAS_BACKEND_VULKAN)
-                midUV.y = 1.0 - midUV.y;
-#endif
-                bool _321 = midUV.x < 0.0;
-                bool _328;
-                if (!_321)
-                {
-                    _328 = midUV.x > 1.0;
-                }
-                else
-                {
-                    _328 = _321;
-                }
-                bool _335;
-                if (!_328)
-                {
-                    _335 = midUV.y < 0.0;
-                }
-                else
-                {
-                    _335 = _328;
-                }
-                bool _342;
-                if (!_335)
-                {
-                    _342 = midUV.y > 1.0;
-                }
-                else
-                {
-                    _342 = _335;
-                }
-                if (_342)
-                {
-                    break;
-                }
-                float midRawDepth = gDepth.Sample(midUV).x;
-                if (midRawDepth >= 0.999899983)
-                {
-                    binarySearchStart = midPoint;
-                    continue;
-                }
-                float3 midSampleViewPos = reconstructViewPosition(
-                    midUV, midRawDepth, uniforms.inverseProjection);
-                float midSampleDepth = -midSampleViewPos.z;
-                float midCurrentDepth = -midPoint.z;
-                if (midCurrentDepth < midSampleDepth)
-                {
-                    binarySearchStart = midPoint;
-                }
-                else
-                {
-                    binarySearchEnd = midPoint;
-                }
-            }
-            float4 finalProj = mul(float4(binarySearchEnd, 1.0), uniforms.projection);
-            float _364 = finalProj.w;
-            float4 _365 = finalProj;
-            float3 _368 = _365.xyz / float3(_364);
-            finalProj.x = _368.x;
-            finalProj.y = _368.y;
-            finalProj.z = _368.z;
-            hitUV = (finalProj.xy * 0.5) + float2(0.5);
-#if defined(ATLAS_BACKEND_VULKAN)
-            hitUV.y = 1.0 - hitUV.y;
-#endif
-            hitDepth = length(currentPos - rayOrigin);
-            hit = true;
-            break;
-        }
-        lastPos = currentPos;
-    }
-    if (!hit)
-    {
-        return float4(0.0);
-    }
-    float3 hitColor = sceneColor.Sample(hitUV).xyz;
-    float tintStrength = metallic * 0.349999994;
-    float3 metalTint = lerp(float3(1.0), albedo, float3(tintStrength));
-    hitColor *= metalTint;
-    float hitDepthRaw = gDepth.Sample(hitUV).x;
-    float3 hitNormalSample = gNormal.Sample(hitUV).xyz;
-    float hitNormalLenSq = dot(hitNormalSample, hitNormalSample);
-    float3 hitNormalDir = (hitNormalLenSq > 9.99999975e-06) ? (hitNormalSample * rsqrt(hitNormalLenSq)) : (-rayDir);
-    float geometryValidity = 1.0 - smoothstep(0.998000026, 1.0, hitDepthRaw);
-    geometryValidity *= smoothstep(0.00999999978, 0.100000001, hitNormalLenSq);
-    float normalFacing = max(dot(hitNormalDir, -rayDir), 0.0);
-    geometryValidity *= smoothstep(0.0500000007, 0.25, normalFacing);
-    float hitLuma = dot(hitColor, float3(0.212599993, 0.715200007, 0.0722000003));
-    float skyLuma = dot(skyReflection, float3(0.212599993, 0.715200007, 0.0722000003));
-    float luminanceValidity = smoothstep(0.00200000009, 0.0299999993, hitLuma + (skyLuma * 0.100000001));
-    float2 edgeFade = smoothstep(float2(0.0), float2(0.150000006), hitUV) * (float2(1.0) - smoothstep(float2(0.850000024), float2(1.0), hitUV));
-    float edgeFactor = edgeFade.x * edgeFade.y;
-    float distanceFade = 1.0 - smoothstep(sSRParameters.maxDistance * 0.5, sSRParameters.maxDistance, hitDepth);
-    float roughnessFade = 1.0 - smoothstep(0.0, sSRParameters.maxRoughness, roughness);
-    float hitConfidence = (edgeFactor * distanceFade) * roughnessFade;
-    hitConfidence *= geometryValidity * luminanceValidity;
-    float3 F0 = lerp(float3(0.0399999991), albedo, float3(metallic));
-    float3 V = normalize(viewDir);
-    float cosTheta = max(dot(normal, V), 0.0);
-    float param = cosTheta;
-    float3 param_1 = F0;
-    float3 fresnel = fresnelSchlick(param, param_1);
-    float fresnelFactor = ((fresnel.x + fresnel.y) + fresnel.z) / 3.0;
-    float fresnelWeight = lerp(fresnelFactor, 1.0, mirrorFactor);
-    float3 reflectionColor = lerp(skyReflection, hitColor, float3(hitConfidence));
-    float finalFade = lerp(hitConfidence * fresnelWeight, 1.0, mirrorFactor);
-    finalFade = clamp(finalFade, 0.0, 1.0);
-    return float4(reflectionColor, finalFade);
-}
-
 [[vk::binding(0, 1)]] ConstantBuffer<Uniforms> uniforms;
 [[vk::binding(1, 1)]] ConstantBuffer<SSRParameters> sSRParameters;
 [[vk::binding(0, 2)]] Sampler2D gPosition;
-[[vk::binding(4, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D gNormal;
 [[vk::binding(2, 2)]] Sampler2D gAlbedoSpec;
 [[vk::binding(3, 2)]] Sampler2D gMaterial;
-[[vk::binding(5, 2)]] Sampler2D gDepth;
-[[vk::binding(0, 3)]] SamplerCube skybox;
-[[vk::binding(6, 2)]] Sampler2D historyTexture;
+[[vk::binding(4, 2)]] Sampler2D sceneColor;
+[[vk::binding(5, 2)]] Sampler2D ssao;
 [[vk::binding(7, 2)]] Sampler2D gOptical;
 [[vk::binding(8, 2)]] Sampler2D gMedium;
+[[vk::binding(0, 3)]] SamplerCube skybox;
+
+struct ReflectionRay
+{
+    float2 uvStart;
+    float2 uvDelta;
+    float3 viewStart;
+    float3 viewEnd;
+    float invWStart;
+    float invWEnd;
+};
+
+float2 projectScreen(float4 clip)
+{
+    return clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+}
+
+float3 viewAt(ReflectionRay ray, float t)
+{
+    return lerp(ray.viewStart * ray.invWStart, ray.viewEnd * ray.invWEnd, t) /
+           lerp(ray.invWStart, ray.invWEnd, t);
+}
+
+float depthGap(ReflectionRay ray, float t)
+{
+    float4 surface = gPosition.SampleLevel(ray.uvStart + ray.uvDelta * t, 0);
+    if (surface.w >= 1.0 || !all(isfinite(surface)))
+        return -1e20;
+    float surfaceZ = mul(float4(surface.xyz, 1.0), uniforms.view).z;
+    return surfaceZ - viewAt(ray, t).z;
+}
+
+float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
+                       float3 direction, float roughness)
+{
+    float3 origin = mul(float4(worldPosition, 1.0), uniforms.view).xyz;
+    float3 rayDirection = normalize(mul(float4(direction, 0.0), uniforms.view).xyz);
+    float3 viewNormal = normalize(mul(float4(normal, 0.0), uniforms.view).xyz);
+    float originBias = max(0.012, -origin.z * 0.0014);
+    origin += viewNormal * originBias + rayDirection * originBias;
+    float nearZ = -max(uniforms.nearPlane * 1.01, 0.001);
+    if (origin.z >= nearZ)
+        return float4(0.0);
+    float maxDistance = sSRParameters.maxDistance;
+    if (rayDirection.z > 0.0001)
+        maxDistance = min(maxDistance, (nearZ - origin.z) / rayDirection.z);
+
+    ReflectionRay ray;
+    ray.viewStart = origin;
+    ray.viewEnd = origin + rayDirection * maxDistance;
+    float4 clipStart = mul(float4(ray.viewStart, 1.0), uniforms.projection);
+    float4 clipEnd = mul(float4(ray.viewEnd, 1.0), uniforms.projection);
+    ray.invWStart = rcp(clipStart.w);
+    ray.invWEnd = rcp(clipEnd.w);
+    ray.uvStart = projectScreen(clipStart);
+    ray.uvDelta = projectScreen(clipEnd) - ray.uvStart;
+    if (any(ray.uvStart <= 0.0) || any(ray.uvStart >= 1.0))
+        return float4(0.0);
+    float2 edgeDistance = float2(ray.uvDelta.x > 0.0 ? 1.0 - ray.uvStart.x : ray.uvStart.x,
+                                 ray.uvDelta.y > 0.0 ? 1.0 - ray.uvStart.y : ray.uvStart.y);
+    float2 toEdge = edgeDistance / max(abs(ray.uvDelta), 1e-6);
+    float tMax = min(1.0, min(toEdge.x, toEdge.y) * 0.999);
+
+    uint width, height;
+    gPosition.GetDimensions(width, height);
+    float2 dimensions = float2(width, height);
+    float2 sourcePixel = floor(sourceUV * dimensions);
+    float2 extent = abs(ray.uvDelta) * dimensions;
+    float pixels = max(extent.x, extent.y) * tMax;
+    int steps = clamp(int(ceil(pixels)), 1, sSRParameters.steps);
+    float previousT = 0.0;
+    float previousGap = -1e20;
+    for (int step = 1; step <= steps; ++step)
+    {
+        float t = tMax * float(step) / float(steps);
+        float2 uv = ray.uvStart + ray.uvDelta * t;
+        if (all(floor(uv * dimensions) == sourcePixel))
+            continue;
+
+        float gap = depthGap(ray, t);
+        if (previousGap <= 0.0 && gap > 0.0)
+        {
+            float lo = previousT;
+            float hi = t;
+            for (int iteration = 0; iteration < sSRParameters.binarySteps; ++iteration)
+            {
+                float midpoint = 0.5 * (lo + hi);
+                if (depthGap(ray, midpoint) > 0.0)
+                    hi = midpoint;
+                else
+                    lo = midpoint;
+            }
+            float2 hitUV = ray.uvStart + ray.uvDelta * hi;
+            float3 hitPosition = viewAt(ray, hi);
+            float hitGap = depthGap(ray, hi);
+            float thickness = sSRParameters.thickness + abs(hitPosition.z) * 0.003;
+            float3 hitNormal = gNormal.SampleLevel(hitUV, 0).xyz;
+            float normalSq = dot(hitNormal, hitNormal);
+            if (hitGap > 0.0 && hitGap <= thickness && normalSq > 0.01 &&
+                any(floor(hitUV * dimensions) != sourcePixel))
+            {
+                float facing = dot(hitNormal * rsqrt(normalSq), -direction);
+                float2 edge = min(hitUV, 1.0 - hitUV);
+                float edgeFade = smoothstep(0.0, 0.09, min(edge.x, edge.y));
+                float travelled = length(hitPosition - origin);
+                float distanceFade = 1.0 - smoothstep(sSRParameters.maxDistance * 0.72,
+                                                      sSRParameters.maxDistance, travelled);
+                float roughnessFade = 1.0 - smoothstep(sSRParameters.maxRoughness * 0.45,
+                                                       sSRParameters.maxRoughness, roughness);
+                float confidence = smoothstep(0.02, 0.24, facing) * edgeFade *
+                                   distanceFade * roughnessFade *
+                                   (1.0 - smoothstep(thickness * 0.55, thickness, hitGap));
+                if (confidence > 0.001)
+                    return float4(sceneColor.SampleLevel(hitUV, 0).xyz, confidence);
+            }
+        }
+        previousT = t;
+        previousGap = gap;
+    }
+    return float4(0.0);
+}
+
+float3 environmentReflection(float3 position, float3 direction, float3 normal, float roughness)
+{
+    if (sSRParameters.environmentEnabled == 0)
+        return float3(0.0);
+    float3 radiance = atmosphericSky.enabled != 0
+        ? evaluateAtmosphericSkyReflection(position, direction, normal, roughness, atmosphericSky)
+        : max(skybox.SampleLevel(direction, 0).xyz, 0.0);
+    if (atmosphericSky.enabled == 0 && dot(radiance, float3(0.2126, 0.7152, 0.0722)) <= 0.0001)
+        radiance = uniforms.ambientSpecular;
+    return radiance * lerp(1.0, 0.15, roughness);
+}
+
 [shader("fragment")]
-FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position)
+FragmentOutput fragmentMain(FragmentInput input)
 {
     FragmentOutput output = {};
-    float3 sampledNormal = gNormal.Sample(input.TexCoord).xyz;
-    float normalLengthSquared = dot(sampledNormal, sampledNormal);
-    if (!all(isfinite(sampledNormal)) || normalLengthSquared < 0.000001)
-    {
-        output.FragColor = float4(0.0);
+    float2 uv = input.TexCoord;
+    float4 position = gPosition.SampleLevel(uv, 0);
+    float3 normal = gNormal.SampleLevel(uv, 0).xyz;
+    float normalSq = dot(normal, normal);
+    if (position.w >= 1.0 || !all(isfinite(position)) || !isfinite(normalSq) || normalSq <= 0.000001)
         return output;
-    }
-    float3 normal = sampledNormal * rsqrt(normalLengthSquared);
-    float4 material = gMaterial.Sample(input.TexCoord);
-    float metallic = material.x;
-    float roughness = material.y;
-    float reflectivity = material.w;
-    float4 optical = float4(0.0, 1.5, 0.0, 1.0);
-    float transmission = 0.0;
-    if (sSRParameters.transmissionEnabled != 0)
+    normal *= rsqrt(normalSq);
+    float4 material = gMaterial.SampleLevel(uv, 0);
+    float metallic = saturate(material.x);
+    float roughness = saturate(material.y);
+    float reflectivity = saturate(material.w);
+    float4 optical = gOptical.SampleLevel(uv, 0);
+    float ior = sSRParameters.transmissionEnabled != 0 && optical.y > 1.001 ? optical.y : 1.5;
+    float transmission = sSRParameters.transmissionEnabled != 0 ? saturate(optical.x) : 0.0;
+    float3 viewDirection = uniforms.orthographic != 0
+        ? normalize(float3(uniforms.view[0][2], uniforms.view[1][2], uniforms.view[2][2]))
+        : normalize(uniforms.cameraPosition - position.xyz);
+    float dielectricF0 = powr((ior - 1.0) / (ior + 1.0), 2.0);
+    float confidence = 0.0;
+    float3 correction = float3(0.0);
+    if (sSRParameters.reflectionsEnabled != 0 && roughness < sSRParameters.maxRoughness)
     {
-        optical = gOptical.Sample(input.TexCoord);
-        transmission = clamp(optical.x, 0.0, 1.0);
-    }
-    bool needsReflection = sSRParameters.reflectionsEnabled != 0 &&
-                           roughness <= sSRParameters.maxRoughness &&
-                           max(metallic, reflectivity) >= 0.02;
-    bool needsTransmission = sSRParameters.transmissionEnabled != 0 &&
-                             transmission > 0.0001 && metallic < 0.999;
-    if (!needsReflection && !needsTransmission)
-    {
-        output.FragColor = float4(0.0);
-        return output;
-    }
-    float3 worldPos = gPosition.Sample(input.TexCoord).xyz;
-    float3 viewDir = normalize(uniforms.cameraPosition - worldPos);
-    float3 albedo = needsReflection
-                        ? gAlbedoSpec.Sample(input.TexCoord).xyz
-                        : float3(1.0);
-    float3 param = worldPos;
-    float3 param_1 = normal;
-    float3 param_2 = viewDir;
-    float param_3 = roughness;
-    float param_4 = metallic;
-    float param_5 = reflectivity;
-    float3 param_6 = albedo;
-    float4 reflection = needsReflection
-        ? SSR(param, param_1, param_2, param_3, param_4, param_5, param_6,
-              uniforms, sSRParameters, gl_FragCoord, sceneColor,
-              gNormal, gDepth, skybox)
-        : float4(0.0);
-    if (needsTransmission)
-    {
-        float ior = optical.y > 1.001 ? optical.y : 1.5;
-        float abbeNumber = max(optical.z, 0.0);
-        float attenuationDistance = max(optical.w, 0.0001);
-        float4 medium = gMedium.Sample(input.TexCoord);
-        float3 transmitted = sampleScreenTransmission(
-            input.TexCoord, normal, viewDir, roughness, ior, abbeNumber,
-            attenuationDistance, medium.xyz, medium.w, sSRParameters,
-            uniforms, sceneColor);
-        float dielectricF0 = powr((ior - 1.0) / (ior + 1.0), 2.0);
-        float3 transmissionFresnel = fresnelSchlick(
-            max(dot(normal, viewDir), 0.0), float3(dielectricF0));
-        float transmissionWeight = transmission *
-            (1.0 - dot(transmissionFresnel,
-                       float3(0.333333333))) *
-            lerp(0.92, 0.55, roughness);
-        transmissionWeight = clamp(transmissionWeight, 0.0, 0.96);
-        float reflectionWeight = clamp(reflection.w, 0.0, 1.0);
-        float remainingWeight = 1.0 - reflectionWeight;
-        float combinedWeight = reflectionWeight +
-                               transmissionWeight * remainingWeight;
-        if (combinedWeight > 0.0001)
+        float3 direction = reflect(-viewDirection, normal);
+        float4 hit = traceReflection(uv, position.xyz, normal, direction, roughness);
+        confidence = hit.w;
+        if (confidence > 0.0)
         {
-            reflection.xyz =
-                (reflection.xyz * reflectionWeight +
-                 transmitted * transmissionWeight * remainingWeight) /
-                combinedWeight;
-            reflection.w = combinedWeight;
+            float4 albedoAO = gAlbedoSpec.SampleLevel(uv, 0);
+            float3 f0 = lerp(float3(max(dielectricF0, reflectivity)), saturate(albedoAO.xyz), metallic);
+            float3 fresnel = fresnelSchlick(saturate(dot(normal, viewDirection)), f0);
+            float occlusion = sSRParameters.ssaoEnabled != 0
+                ? lerp(0.05, 1.0, pow(saturate(ssao.SampleLevel(uv, 0).x), 1.1))
+                : 1.0;
+            occlusion *= saturate(material.z);
+            float3 fallback = environmentReflection(position.xyz, direction, normal, roughness);
+            correction = (hit.xyz - fallback) * fresnel * (confidence * occlusion);
         }
     }
+
     if (sSRParameters.debugMode != 0)
     {
-        output.FragColor = float4(1.0 - reflection.w, reflection.w, 0.0, 1.0);
+        output.FragColor = float4(1.0 - confidence, confidence, 0.0, 1.0);
         return output;
     }
-    if (reflection.w > 0.0 && sSRParameters.historyWeight > 0.0)
+
+    if (transmission > 0.0001 && metallic < 0.999)
     {
-        float4 history = historyTexture.Sample(input.TexCoord);
-        float validHistory = step(0.001, history.w);
-        reflection = lerp(reflection, history, sSRParameters.historyWeight * validHistory * reflection.w);
+        float4 medium = gMedium.SampleLevel(uv, 0);
+        float3 transmitted = sampleScreenTransmission(
+            uv, normal, viewDirection, roughness, ior, max(optical.z, 0.0),
+            max(optical.w, 0.0001), medium.xyz, medium.w, sSRParameters,
+            uniforms, sceneColor);
+        float transmissionFresnel = fresnelSchlick(saturate(dot(normal, viewDirection)),
+                                                    float3(dielectricF0)).x;
+        float weight = clamp(transmission * (1.0 - transmissionFresnel) *
+                             lerp(0.92, 0.55, roughness), 0.0, 0.96);
+        output.FragColor = float4(lerp(correction, transmitted, weight), weight);
     }
-    output.FragColor = reflection;
+    else
+    {
+        output.FragColor = float4(correction, -confidence);
+    }
     return output;
 }
 #endif

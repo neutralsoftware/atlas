@@ -244,24 +244,6 @@ void Window::deferredRendering(
         this->ssaoMapsDirty = true;
     }
     const auto drawableSize = getSize();
-    static constexpr float ssrScales[] = {0.67f, 0.85f, 1.0f};
-    const float ssrScale =
-        getRenderScale() * ssrScales[std::clamp(this->ssrQuality, 0, 2)];
-    const int ssrWidth =
-        std::max(1, static_cast<int>(drawableSize.width * ssrScale));
-    const int ssrHeight =
-        std::max(1, static_cast<int>(drawableSize.height * ssrScale));
-    if (this->ssrFramebuffer != nullptr &&
-        (this->ssrFramebuffer->getWidth() != ssrWidth ||
-         this->ssrFramebuffer->getHeight() != ssrHeight ||
-         this->ssrHistoryFramebuffer == nullptr ||
-         this->ssrHistoryFramebuffer->getWidth() != ssrWidth ||
-         this->ssrHistoryFramebuffer->getHeight() != ssrHeight)) {
-        this->ssrFramebuffer = std::make_shared<RenderTarget>(
-            RenderTarget(*this, RenderTargetType::SSR, this->ssrQuality));
-        this->ssrHistoryFramebuffer = std::make_shared<RenderTarget>(
-            RenderTarget(*this, RenderTargetType::SSR, this->ssrQuality));
-    }
     const int ssaoWidth = std::max(
         1, static_cast<int>(drawableSize.width * getSSAORenderScale()));
     const int ssaoHeight = std::max(
@@ -460,12 +442,6 @@ void Window::deferredRendering(
     this->gBuffer->unbind();
     renderMeshDecals(commandBuffer, deferredView, deferredProjection,
                      gBuffer->getWidth(), gBuffer->getHeight(), true);
-
-#ifndef VULKAN
-    if (this->useSSR) {
-        commandBuffer->generateMipmaps(this->gBuffer->depthTexture.texture);
-    }
-#endif
 
     if (usesGlobalIllumination) {
         if (this->ddgiSystem == nullptr) {
@@ -1083,15 +1059,14 @@ void Window::deferredRendering(
 
     const bool useRealtimeTransmission =
         (this->realtimePBRFeatureFlags & photon::Transmission) != 0;
-    if ((useSSR || useRealtimeTransmission) &&
-        this->ssrFramebuffer == nullptr) {
-        this->ssrFramebuffer = std::make_shared<RenderTarget>(
-            RenderTarget(*this, RenderTargetType::SSR, this->ssrQuality));
-        this->ssrHistoryFramebuffer = std::make_shared<RenderTarget>(
-            RenderTarget(*this, RenderTargetType::SSR, this->ssrQuality));
-    }
-    if (this->ssrFramebuffer != nullptr &&
-        (useSSR || useRealtimeTransmission)) {
+    if (useSSR || useRealtimeTransmission) {
+        const int quality = std::clamp(this->ssrQuality, 0, 2);
+        if (!ssrFramebuffer || ssrFramebuffer->getWidth() != targetWidth ||
+            ssrFramebuffer->getHeight() != targetHeight) {
+            ssrFramebuffer = std::make_shared<RenderTarget>(
+                *this, RenderTargetType::SSR, quality,
+                Size2d{static_cast<float>(targetWidth), static_cast<float>(targetHeight)});
+        }
         if (ssrProgram.shader == nullptr)
             ssrProgram = ShaderProgram::fromDefaultShaders(
                 AtlasVertexShader::Light, AtlasFragmentShader::SSR);
@@ -1124,9 +1099,10 @@ void Window::deferredRendering(
         ssrPipeline->bindTexture2D("gAlbedoSpec", gBuffer->gAlbedoSpec.id, 2);
         ssrPipeline->bindTexture2D("gMaterial", gBuffer->gMaterial.id, 3);
         ssrPipeline->bindTexture2D("sceneColor", target->texture.id, 4);
-        ssrPipeline->bindTexture2D("gDepth", gBuffer->depthTexture.id, 5);
-        ssrPipeline->bindTexture2D("historyTexture",
-                                   ssrHistoryFramebuffer->texture.id, 7);
+        const bool hasSSAO = !this->ssaoCompatibilityFallback && this->ssaoBlurBuffer &&
+                             this->ssaoBlurBuffer->texture.id != 0;
+        ssrPipeline->bindTexture2D("ssao", hasSSAO ? this->ssaoBlurBuffer->texture.id
+                                                  : fallbackSSAOTexture->textureID, 5);
         ssrPipeline->bindTexture2D("gOptical", gBuffer->gOptical.id, 8);
         ssrPipeline->bindTexture2D("gMedium", gBuffer->gMedium.id, 9);
         if (scene->skybox != nullptr && scene->skybox->cubemap.id != 0) {
@@ -1139,41 +1115,28 @@ void Window::deferredRendering(
 
         bindAtmosphericSky(*ssrPipeline, scene);
 
-        const glm::mat4 projectionMatrix =
-            Window::mainWindow->calculateProjectionMatrix();
-        const glm::mat4 viewMatrix =
-            Window::mainWindow->getCamera()->calculateViewMatrix();
-        ssrPipeline->setUniformMat4f("projection", projectionMatrix);
-        ssrPipeline->setUniformMat4f("view", viewMatrix);
-        ssrPipeline->setUniformMat4f("inverseView", glm::inverse(viewMatrix));
-        ssrPipeline->setUniformMat4f("inverseProjection",
-                                     glm::inverse(projectionMatrix));
+        ssrPipeline->setUniformMat4f("projection", deferredProjection);
+        ssrPipeline->setUniformMat4f("view", deferredView);
         ssrPipeline->setUniform3f("cameraPosition", camera->position.x,
                                   camera->position.y, camera->position.z);
-        static constexpr float maxDistances[] = {20.0f, 32.0f, 48.0f};
-        static constexpr int stepCounts[] = {12, 20, 32};
-        static constexpr int binaryStepCounts[] = {3, 4, 5};
-        static constexpr float thicknesses[] = {1.5f, 1.0f, 0.65f};
-        static constexpr float roughnessLimits[] = {0.3f, 0.45f, 0.6f};
-        const int quality = std::clamp(this->ssrQuality, 0, 2);
+        ssrPipeline->setUniform1f("nearPlane", camera->nearClip);
+        ssrPipeline->setUniform1i("orthographic", camera->useOrthographic);
+        ssrPipeline->setUniform3f("ambientSpecular", ambientColor.r * ambientIntensity,
+                                  ambientColor.g * ambientIntensity, ambientColor.b * ambientIntensity);
+        const bool useEnvironment = (realtimePBRFeatureFlags & photon::EnvironmentLighting) != 0 &&
+                                    (useAtmosphericSky || (scene->skybox && scene->skybox->cubemap.id != 0));
+        ssrPipeline->setUniform1i("environmentEnabled", useEnvironment);
+        ssrPipeline->setUniform1i("ssaoEnabled", hasSSAO);
+        static constexpr float maxDistances[] = {20.0f, 35.0f, 60.0f};
+        static constexpr int stepCounts[] = {24, 48, 80};
+        static constexpr int binaryStepCounts[] = {4, 5, 6};
+        static constexpr float thicknesses[] = {0.17f, 0.13f, 0.1f};
+        static constexpr float roughnessLimits[] = {0.28f, 0.43f, 0.58f};
         ssrPipeline->setUniform1f("maxDistance", maxDistances[quality]);
-        ssrPipeline->setUniform1f("resolution", ssrScales[quality]);
         ssrPipeline->setUniform1i("steps", stepCounts[quality]);
         ssrPipeline->setUniform1i("binarySteps", binaryStepCounts[quality]);
-#ifdef VULKAN
-        ssrPipeline->setUniform1i("maxDepthMip", 0);
-#else
-        ssrPipeline->setUniform1i("maxDepthMip", 5);
-#endif
         ssrPipeline->setUniform1f("thickness", thicknesses[quality]);
         ssrPipeline->setUniform1f("maxRoughness", roughnessLimits[quality]);
-        float viewDelta = 0.0f;
-        for (int column = 0; column < 4; ++column) {
-            viewDelta +=
-                glm::length(viewMatrix[column] - this->lastViewMatrix[column]);
-        }
-        ssrPipeline->setUniform1f("historyWeight",
-                                  viewDelta < 0.001f ? 0.85f : 0.0f);
         ssrPipeline->setUniform1i("debugMode", this->ssrDebugMode ? 1 : 0);
         ssrPipeline->setUniform1i("reflectionsEnabled", useSSR ? 1 : 0);
         ssrPipeline->setUniform1i("transmissionEnabled",
@@ -1184,8 +1147,6 @@ void Window::deferredRendering(
         ssrPipeline->setUniform1i(
             "volumesEnabled",
             (this->realtimePBRFeatureFlags & photon::Volumes) != 0 ? 1 : 0);
-        ssrPipeline->setUniform1i("ddgiEnabled",
-                                  this->usesGlobalIllumination ? 1 : 0);
 
         commandBuffer->bindDrawingState(quadState);
         commandBuffer->bindPipeline(ssrPipeline);
@@ -1206,7 +1167,6 @@ void Window::deferredRendering(
     }
     if (hasSSRTexture && ssrFramebuffer != nullptr) {
         target->ssrTexture = ssrFramebuffer->texture;
-        std::swap(ssrFramebuffer, ssrHistoryFramebuffer);
     }
     target->gPosition = gBuffer->gPosition;
 
