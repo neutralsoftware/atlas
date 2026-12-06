@@ -11,6 +11,7 @@ inline void bindAtmosphericSky(opal::Pipeline &pipeline, const Scene *scene) {
         const auto sky = atmosphere.sky;
         const auto direction = atmosphere.getSunAngle();
         const auto color = atmosphere.sunColor;
+        pipeline.setUniform1i("atmosphericSky.viewSamples", sky.viewSamples);
         pipeline.setUniform4f("atmosphericSky.sunDirectionIntensity",
                               direction.x, direction.y, direction.z,
                               atmosphere.getLightIntensity());
