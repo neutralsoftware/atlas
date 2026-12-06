@@ -1,3 +1,5 @@
+#include "utils/atmosphericSky.slang"
+
 static const uint PHOTON_FEATURE_DIRECT_LIGHTING = 1u << 0;
 static const uint PHOTON_FEATURE_SHADOWS = 1u << 1;
 static const uint PHOTON_FEATURE_ENVIRONMENT_LIGHTING = 1u << 2;
@@ -849,7 +851,15 @@ SurfaceHit traceNonVolumeSurface(float3 origin, float3 direction) {
     return hit;
 }
 
-float3 environmentColor(float3 direction) {
+float3 environmentColor(float3 origin, float3 direction) {
+    if (sceneData.atmosphereSkyEnabled != 0) {
+        AtmosphericSkyParameters sky = {
+            float4(sceneData.atmosphereSunDirection, sceneData.atmosphereSunIntensity),
+            float4(sceneData.atmosphereSunColor, sceneData.atmosphereSunSize),
+            sceneData.atmosphereSkyEnabled
+        };
+        return evaluateAtmosphericSkyRadiance(origin, direction, sky);
+    }
     if (sceneData.environmentEnabled != 0) {
         float3 sampled = skybox.SampleLevel(direction, 0.0).xyz;
         if (dot(sampled, sampled) > 1e-8) {
@@ -862,15 +872,6 @@ float3 environmentColor(float3 direction) {
                             sceneData.atmosphereSunIntensity * 0.025,
                         horizon);
     float3 sky = lerp(horizon, zenith, skyAmount);
-    if (sceneData.atmosphereSkyEnabled != 0) {
-        float sunAmount =
-            pow(max(dot(direction, safeNormal(sceneData.atmosphereSunDirection,
-                                              float3(0.0, 1.0, 0.0))),
-                    0.0),
-                max(sceneData.atmosphereSunSize, 0.001));
-        sky += sceneData.atmosphereSunColor * sceneData.atmosphereSunIntensity *
-               sunAmount;
-    }
     if (sceneData.cloudsEnabled != 0 && direction.y > -0.1) {
         float2 cloudUv = direction.xz / max(direction.y + 0.35, 0.1);
         float2 cell = floor(cloudUv * sceneData.cloudSettings.x);
@@ -1203,7 +1204,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
         if (!hit.valid) {
             if ((sceneData.featureFlags &
                  PHOTON_FEATURE_ENVIRONMENT_LIGHTING) != 0) {
-                radiance += throughput * environmentColor(direction);
+                radiance += throughput * environmentColor(origin, direction);
             }
             break;
         }

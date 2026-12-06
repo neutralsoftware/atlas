@@ -8,6 +8,7 @@
 */
 
 #include "atlas/texture.h"
+#include "atlas/core/atmospheric_sky.h"
 #include "atlas/core/shader.h"
 #include "atlas/object.h"
 #include "atlas/tracer/data.h"
@@ -748,9 +749,9 @@ void Skybox::show() const {
 }
 
 void Skybox::setViewMatrix(const glm::mat4& newView) {
-    this->view = glm::mat4(glm::mat3(newView));
+    this->view = newView;
     if (object != nullptr) {
-        object->setViewMatrix(this->view);
+        object->setViewMatrix(glm::mat4(glm::mat3(newView)));
     }
 }
 
@@ -764,6 +765,17 @@ void Skybox::setProjectionMatrix(const glm::mat4& newProjection) {
 void Skybox::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
                     bool) {
     if (!object || !object->isVisible) {
+        return;
+    }
+    Scene *scene = Window::mainWindow != nullptr
+                       ? Window::mainWindow->getCurrentScene()
+                       : nullptr;
+    if (scene == nullptr) {
+        throw std::runtime_error(
+            "Skybox rendering requires a valid main window and scene");
+    }
+    if (scene->getAtmosphereSkybox().get() == this &&
+        !scene->isUsingAtmosphereSkybox()) {
         return;
     }
     if (commandBuffer == nullptr) {
@@ -809,67 +821,10 @@ void Skybox::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     pipeline->setUniformMat4f("projection", projection);
     pipeline->bindTextureCubemap("skybox", cubemap.id, 0, obj->id);
 
-    if (!Window::mainWindow || !Window::mainWindow->getCurrentScene()) {
-        throw std::runtime_error(
-            "Skybox rendering requires a valid main window and scene");
-    }
-    if (Window::mainWindow->getCurrentScene()->atmosphere.isEnabled() &&
-        Window::mainWindow->getCurrentScene()->isUsingAtmosphereSkybox()) {
-        Magnitude3d sunDirection =
-            Window::mainWindow->getCurrentScene()->atmosphere.getSunAngle();
-        Magnitude3d moonDirection =
-            Window::mainWindow->getCurrentScene()->atmosphere.getMoonAngle();
-        pipeline->setUniform3f("sunDirection", sunDirection.x, sunDirection.y,
-                               sunDirection.z);
-        pipeline->setUniform3f("moonDirection", moonDirection.x,
-                               moonDirection.y, moonDirection.z);
-
-        Color sunColor =
-            Window::mainWindow->getCurrentScene()->atmosphere.sunColor;
-        pipeline->setUniform4f("sunColor", sunColor.r, sunColor.g, sunColor.b,
-                               sunColor.a);
-        Color moonColor =
-            Window::mainWindow->getCurrentScene()->atmosphere.moonColor;
-        pipeline->setUniform4f("moonColor", moonColor.r, moonColor.g,
-                               moonColor.b, moonColor.a);
-
-        pipeline->setUniform1f(
-            "sunTintStrength",
-            Window::mainWindow->getCurrentScene()->atmosphere.sunTintStrength);
-        pipeline->setUniform1f(
-            "moonTintStrength",
-            Window::mainWindow->getCurrentScene()->atmosphere.moonTintStrength);
-        pipeline->setUniform1f(
-            "sunSizeMultiplier",
-            Window::mainWindow->getCurrentScene()->atmosphere.sunSize);
-        pipeline->setUniform1f(
-            "moonSizeMultiplier",
-            Window::mainWindow->getCurrentScene()->atmosphere.moonSize);
-        pipeline->setUniform1f(
-            "starDensity",
-            Window::mainWindow->getCurrentScene()->atmosphere.starIntensity);
-        const auto &clouds =
-            Window::mainWindow->getCurrentScene()->atmosphere.clouds;
-        pipeline->setUniform1i("cloudsEnabled", clouds != nullptr ? 1 : 0);
-        if (clouds != nullptr) {
-            pipeline->setUniform1f("cloudScale", clouds->scale);
-            pipeline->setUniform1f("cloudDensity", clouds->density);
-            pipeline->setUniform1f("cloudDensityMultiplier",
-                                    clouds->densityMultiplier);
-            pipeline->setUniform1f("cloudAbsorption", clouds->absorption);
-            pipeline->setUniform1f("cloudScattering", clouds->scattering);
-            pipeline->setUniform1f("cloudPhase", clouds->phase);
-            pipeline->setUniform3f(
-                "cloudOffset", static_cast<float>(clouds->offset.x),
-                static_cast<float>(clouds->offset.y),
-                static_cast<float>(clouds->offset.z));
-        }
-        pipeline->setUniform1i("hasDayNight", 1);
-    }
-    else {
-        pipeline->setUniform1i("hasDayNight", 0);
-        pipeline->setUniform1i("cloudsEnabled", 0);
-    }
+    bindAtmosphericSky(*pipeline, scene);
+    const glm::vec4 cameraPosition = glm::inverse(view)[3];
+    pipeline->setUniform3f("skyboxCameraPosition", cameraPosition.x,
+                           cameraPosition.y, cameraPosition.z);
 
     commandBuffer->bindDrawingState(obj->vao);
     commandBuffer->bindPipeline(pipeline); // Required for Vulkan

@@ -1500,10 +1500,12 @@ bool photon::PathTracing::render(
                                           static_cast<float>(clouds.offset.z));
             }
         }
-        ambientIntensity = scene->isAutomaticAmbientEnabled()
-                               ? scene->getAutomaticAmbientIntensity() *
-                                     (atmosphereSkyEnabled != 0 ? 0.3f : 1.0f)
-                               : scene->getAmbientIntensity();
+        ambientIntensity = scene->getAmbientIntensity();
+        if (scene->isAutomaticAmbientEnabled()) {
+            ambientIntensity = atmosphereSkyEnabled != 0
+                                   ? 0.0f
+                                   : scene->getAutomaticAmbientIntensity();
+        }
         Color sceneAmbientColor = scene->isAutomaticAmbientEnabled()
                                       ? scene->getAutomaticAmbientColor()
                                       : scene->getAmbientColor();
