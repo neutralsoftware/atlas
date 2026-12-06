@@ -1753,6 +1753,72 @@ bool photon::PathTracing::render(
         cachedFireflyClamp = sampleClamp;
         cachedIndirectStrength = indirectStrength;
     }
+    const Environment defaultEnvironment;
+    const auto &environment = scene ? scene->getEnvironment() : defaultEnvironment;
+    const auto &clouds = environment.globalClouds;
+    const auto &fog = environment.fog;
+    const auto &shafts = environment.volumetricLighting;
+    const bool volumesEnabled = (featureFlags & Volumes) != 0;
+    const bool useClouds = volumesEnabled && clouds.enabled && clouds.coverage > 0.0f &&
+                           clouds.thickness > 0.0f && clouds.density > 0.0f &&
+                           clouds.maxDistance > 0.0f;
+    glm::vec3 volumeLightDirection = -directionalLightDirection;
+    glm::vec3 volumeLightColor = directionalLightColor * std::max(directionalLightIntensity, 0.0f);
+    if (directionalLightCount == 0 && scene && atmosphereSkyEnabled) {
+        const auto sun = scene->atmosphere.getDirectionalLight();
+        volumeLightDirection = -sun.direction.toGlm();
+        volumeLightColor = glm::vec3(sun.color.r, sun.color.g, sun.color.b) * std::max(sun.intensity, 0.0f);
+    }
+    const bool useShafts = volumesEnabled && shafts.enabled && shafts.density > 0.0f &&
+                           shafts.weight > 0.0f && shafts.exposure > 0.0f &&
+                           glm::dot(volumeLightColor, volumeLightColor) > 0.0f;
+    const bool useFog = volumesEnabled && fog.intensity > 0.0f && fog.maxDistance > 0.0f;
+    const float daylight = scene && atmosphereSkyEnabled
+        ? std::clamp(static_cast<float>(scene->atmosphere.getSunAngle().y) * 5.0f + 0.22f, 0.0f, 1.0f)
+        : 1.0f;
+    const auto cloudAmbient = glm::mix(glm::vec3(0.012f, 0.019f, 0.035f),
+                                      glm::vec3(0.48f, 0.57f, 0.71f), daylight);
+
+    std::size_t volumeSignature = useClouds ? 1u : 0u;
+    auto bindVolume = [&](const char *name, const glm::vec4 &value) {
+        pathTracingPipeline->setUniform4f(name, value.x, value.y, value.z, value.w);
+        for (const float v : {value.x, value.y, value.z, value.w}) {
+            volumeSignature ^= std::hash<float>{}(v) + 0x9e3779b9u +
+                               (volumeSignature << 6) + (volumeSignature >> 2);
+        }
+    };
+    pathTracingPipeline->setUniform1i("globalClouds.enabled", useClouds);
+    bindVolume("globalClouds.layer", useClouds
+        ? glm::vec4(clouds.baseHeight, clouds.thickness, clouds.density, clouds.maxDistance) : glm::vec4(0.0f));
+    bindVolume("globalClouds.weather", useClouds
+        ? glm::vec4(std::clamp(clouds.coverage, 0.0f, 1.0f), std::clamp(clouds.shadowStrength, 0.0f, 1.0f),
+                    0.0f, 0.0f) : glm::vec4(0.0f));
+    bindVolume("photonVolume.fogColorDensity", useFog
+        ? glm::vec4(fog.color.r, fog.color.g, fog.color.b, fog.intensity) : glm::vec4(0.0f));
+    bindVolume("photonVolume.fogRangeHeight", glm::vec4(useFog ? fog.maxDistance : 0.0f,
+        fog.baseHeight, std::max(fog.heightFalloff, 0.0f), 0.0f));
+    bindVolume("photonVolume.shaft", useShafts
+        ? glm::vec4(std::max(shafts.maxDistance, 1.0f), shafts.density * 0.01f,
+                    shafts.weight * shafts.exposure * 16.0f, std::clamp(shafts.decay * 0.65f, 0.0f, 0.88f))
+        : glm::vec4(0.0f));
+    bindVolume("photonVolume.lightDirection", glm::vec4(volumeLightDirection, 0.0f));
+    bindVolume("photonVolume.lightColor", glm::vec4(volumeLightColor, 0.0f));
+    bindVolume("photonVolume.cloudAmbient", glm::vec4(cloudAmbient, 0.0f));
+    const auto cloudWind = useClouds ? clouds.wind.toGlm() : glm::vec3(0.0f);
+    for (const float speed : {cloudWind.x, cloudWind.y, cloudWind.z}) {
+        volumeSignature ^= std::hash<float>{}(speed) + 0x9e3779b9u +
+                           (volumeSignature << 6) + (volumeSignature >> 2);
+    }
+    if (cachedGlobalVolumeSignature != volumeSignature) {
+        cachedGlobalVolumeSignature = volumeSignature;
+        frameIndex = 0;
+    }
+    if (frameIndex == 0) {
+        globalCloudTime = Window::mainWindow->getTime();
+    }
+    const auto cloudOffset = cloudWind * globalCloudTime;
+    pathTracingPipeline->setUniform3f("globalClouds.windOffset", cloudOffset.x, cloudOffset.y, cloudOffset.z);
+
     if (frameIndex == 0) {
         accumulatedSamples = 0;
     }

@@ -42,6 +42,8 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
                   device const uint *photonSlots [[buffer(16)]],
                   constant CausticSettings &caustics [[buffer(17)]],
                   constant AtmosphericSkyParameters &atmosphericSky [[buffer(18)]],
+                  constant GlobalCloudParameters &globalClouds [[buffer(19)]],
+                  constant PhotonVolumeParameters &photonVolume [[buffer(20)]],
                   PT_MATERIAL_TEXTURE_BINDINGS,
                   constant uint *blasPrimitiveOffsets [[buffer(13)]],
                   texturecube<float> skybox [[texture(60)]],
@@ -69,6 +71,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     float3 primaryAlbedo = float3(0.0);
     float3 primaryNormal = float3(0.0);
     float3 primaryPosition = float3(0.0);
+    float3 primaryDirection = float3(0.0, 0.0, 1.0);
     float primaryDepth = 0.0;
     float primaryRoughness = 1.0;
     float primaryHitDistance = 0.0;
@@ -76,6 +79,11 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     DirectReservoir directReservoir = emptyDirectReservoir();
 
     AtmosphericSkyParameters sky = copyAtmosphericSky(atmosphericSky);
+    GlobalCloudParameters clouds = {globalClouds.layer, globalClouds.weather,
+                                    globalClouds.windOffset, globalClouds.enabled};
+    PhotonVolumeParameters medium = {photonVolume.fogColorDensity, photonVolume.fogRangeHeight,
+                                     photonVolume.shaft, photonVolume.lightDirection,
+                                     photonVolume.lightColor, photonVolume.cloudAmbient};
     uint spp = max(sceneData.raysPerPixel, 1u);
     uint iterations = spp + 1u;
     uint2 jitterOffset = uint2(seedBase(gid, w, 0u, 0xc13fa9a9u),
@@ -111,7 +119,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
             blasPrimitiveOffsets, vertices, indices, instanceData, dirLight,
             sceneData, pointLights, spotLights, areaLights,
             emissiveTriangles, photons, photonSlots, caustics,
-            PT_MATERIAL_TEXTURE_ARGS, skybox, sky, directReservoir,
+            PT_MATERIAL_TEXTURE_ARGS, skybox, sky, medium, clouds, directReservoir,
             directReservoirSampleTex, directReservoirStatsTex,
             historyGuideTex, sampleAlbedo,
             sampleNormal, samplePosition, sampleDepth, sampleRoughness,
@@ -127,6 +135,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
             primaryAlbedo = sampleAlbedo;
             primaryNormal = sampleNormal;
             primaryPosition = samplePosition;
+            primaryDirection = primaryRay.direction;
             primaryDepth = sampleDepth;
             primaryRoughness = sampleRoughness;
             primaryHitDistance = sampleHitDistance;
@@ -151,6 +160,15 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     float totalWeight = float(sceneData.accumulatedSamples + spp);
     float3 accum = color / float(spp);
     float2 moments = sampleMoments / float(spp);
+    if (globalClouds.enabled != 0 || photonVolume.fogRangeHeight.x > 0.0 || photonVolume.shaft.x > 0.0) {
+        uint jitterBits = (jitterOffset.x ^ 0xa62b39f1u) + sceneData.accumulatedSamples * 0xc13fa9a9u;
+        float jitter = float(jitterBits >> 8u) * (1.0 / 16777216.0);
+        float4 volume = photonGlobalVolume(sceneAS, ro, primaryDirection,
+            primaryObjectId != 0xFFFFFFFFu ? length(primaryPosition - ro) : 0.0, jitter,
+            (sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0, medium, clouds);
+        accum = volume.xyz + (1.0 - volume.w) * accum;
+        moments = volumeLuminanceMoments(moments, volume);
+    }
     if (sceneData.accumulatedSamples > 0) {
         float blend = float(spp) / totalWeight;
         accum = mix(historyTex.read(gid).xyz, accum, blend);

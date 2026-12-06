@@ -116,67 +116,6 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
     return float4(scattered, 1.0 - transmittance);
 }
 
-float2 cloudInterval(float3 origin, float3 direction, float rayLength)
-{
-    float maxDistance = globalClouds.layer.w;
-    float low = globalClouds.layer.x;
-    float high = low + globalClouds.layer.y;
-    if (abs(direction.y) < 0.00001)
-        return origin.y > low && origin.y < high ? float2(0.0, min(rayLength, maxDistance))
-                                                 : float2(0.0);
-    float2 t = (float2(low, high) - origin.y) / direction.y;
-    return float2(max(min(t.x, t.y), 0.0), min(max(t.x, t.y), min(rayLength, maxDistance)));
-}
-
-float cloudPhase(float mu, float g)
-{
-    return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 0.001), 1.5);
-}
-
-float4 marchClouds(float3 origin, float3 direction, float2 interval, float jitter)
-{
-    float thickness = globalClouds.layer.y;
-    float distance = interval.y - interval.x;
-    int steps = clamp(int(ceil(distance / (thickness / 14.0))), 4, 16);
-    float stepLength = distance / float(steps);
-    float3 toSun = volume.lightDirection;
-    float mu = dot(direction, toSun);
-    float phase = 0.56 + cloudPhase(mu, 0.68) * 0.065 + cloudPhase(mu, -0.22) * 0.12;
-    float transmittance = 1.0;
-    float3 scattered = float3(0.0);
-    for (int step = 0; step < steps; ++step)
-    {
-        float t = interval.x + (float(step) + jitter) * stepLength;
-        float3 position = origin + direction * t;
-        float density = globalCloudDensity(position, globalClouds, true);
-        density *= 1.0 - smoothstep(globalClouds.layer.w * 0.72, globalClouds.layer.w, t);
-        if (density < 0.001)
-            continue;
-        float3 sun = float3(0.0);
-        if (toSun.y > 0.0)
-        {
-            float nearDensity = globalCloudDensity(position + toSun * (thickness * 0.12), globalClouds, false);
-            float farDensity = globalCloudDensity(position + toSun * (thickness * 0.46), globalClouds, false);
-            float opticalDepth = nearDensity * 1.1 + farDensity * 2.8;
-            float visibility = 0.76 * exp(-opticalDepth) + 0.24 * exp(-opticalDepth * 0.28);
-            sun = volume.lightColor * (phase * visibility);
-        }
-        float h = saturate((position.y - globalClouds.layer.x) / thickness);
-        float3 ambient = volume.cloudAmbient * lerp(0.46, 1.0, h);
-        float segmentT = exp(-density * stepLength * (4.5 / thickness));
-        scattered += transmittance * (1.0 - segmentT) * (ambient + sun);
-        transmittance *= segmentT;
-        if (transmittance < 0.015)
-            break;
-    }
-    return float4(scattered, 1.0 - transmittance);
-}
-
-float4 volumeOver(float4 front, float4 back)
-{
-    return front + (1.0 - front.w) * back;
-}
-
 [shader("fragment")]
 VolumeOutput fragmentMain(FragmentInput input, float4 pixel : SV_Position)
 {
@@ -193,10 +132,11 @@ VolumeOutput fragmentMain(FragmentInput input, float4 pixel : SV_Position)
                         globalClouds.enabled != 0 ? globalClouds.layer.w : 0.0);
     float jitter = frac(52.9829189 * frac(dot(floor(pixel.xy), float2(0.06711056, 0.00583715))));
     float4 result;
-    float2 interval = globalClouds.enabled != 0 ? cloudInterval(origin, direction, rayLength) : float2(0.0);
+    float2 interval = globalClouds.enabled != 0 ? cloudInterval(origin, direction, rayLength, globalClouds) : float2(0.0);
     if (interval.y > interval.x)
     {
-        float4 cloud = marchClouds(origin, direction, interval, jitter);
+        float4 cloud = marchClouds(origin, direction, interval, jitter, globalClouds,
+                                   volume.lightDirection, volume.lightColor, volume.cloudAmbient);
         float split = lerp(interval.x, interval.y, 0.3);
         float4 front = integrateMedium(origin, direction, jitter, 0.0, split, 14);
         float4 back = integrateMedium(origin, direction, jitter, split, rayLength, 6);

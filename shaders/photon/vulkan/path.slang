@@ -1,4 +1,5 @@
 #include "utils/atmosphericSky.slang"
+#include "photon/global_volume.slang"
 
 static const uint PHOTON_FEATURE_DIRECT_LIGHTING = 1u << 0;
 static const uint PHOTON_FEATURE_SHADOWS = 1u << 1;
@@ -224,6 +225,10 @@ ConstantBuffer<DirectionalLightData> dirLight;
 ConstantBuffer<SceneData> sceneData;
 [[vk::binding(18, 0)]]
 ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
+[[vk::binding(19, 0)]]
+ConstantBuffer<GlobalCloudParameters> globalClouds;
+[[vk::binding(20, 0)]]
+ConstantBuffer<PhotonVolumeParameters> photonVolume;
 [[vk::binding(17, 0)]]
 ConstantBuffer<CausticSettings> caustics;
 [[vk::binding(2, 1)]]
@@ -1223,6 +1228,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
     float3 dielectricSigmaA = 0.0;
     uint spectralChannel = min(uint(randomValue(state) * 3.0), 2u);
     bool spectralChannelSelected = false;
+    bool reflectClouds = false;
     insideMedium = findContainingMedium(origin, mediumObjectId, mediumMaterial);
     float primaryTravel = 0.0;
     float minimumDistance = 0.001;
@@ -1235,6 +1241,11 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
                 float3 sky = atmosphericSky.enabled != 0 && bounce == 0 && primaryTravel == 0.0
                     ? primaryAtmosphere(origin, direction, centerDirection, cachedSky, skyCached)
                     : environmentColor(origin, direction, bounce == 0);
+                if (reflectClouds && globalClouds.enabled != 0) {
+                    float4 cloud = photonReflectedClouds(origin, direction, randomValue(state),
+                                                          photonVolume, globalClouds);
+                    sky = cloud.xyz + (1.0 - cloud.w) * sky;
+                }
                 radiance += throughput * sky;
             }
             break;
@@ -1331,6 +1342,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
                     dielectricSigmaA = 0.0;
                 }
             }
+            reflectClouds = hit.material.roughness <= 0.25;
             origin = offsetRayOrigin(hit, direction);
             ++bounce;
             continue;
@@ -1348,9 +1360,11 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
             break;
         }
         float specularProbability = specularEnergy / (specularEnergy + diffuseEnergy);
+        reflectClouds = false;
         if (randomValue(state) < specularProbability) {
             float3 reflectedDirection = reflect(direction, hit.normal);
             float roughness = saturate(hit.material.roughness);
+            reflectClouds = roughness <= 0.25;
             if (roughness > 0.005) {
                 float3 spread = cosineDirection(hit.normal, state);
                 reflectedDirection = safeNormal(lerp(reflectedDirection, spread, roughness * roughness),
@@ -1432,6 +1446,14 @@ computeMain(uint3 dispatchThreadID
     float totalWeight = float(sceneData.accumulatedSamples + samples);
     float3 accumulated = color / float(samples);
     float2 moments = sampleMoments / float(samples);
+    if (globalClouds.enabled != 0 || photonVolume.fogRangeHeight.x > 0.0 || photonVolume.shaft.x > 0.0) {
+        float jitter = cameraSample(sceneData.accumulatedSamples, pixelHash ^ 0xa62b39f1u).x;
+        float4 volume = photonGlobalVolume(sceneAS, cam.camPos, primaryDirection,
+            primaryHit.valid ? primaryHit.distance : 0.0, jitter,
+            (sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0, photonVolume, globalClouds);
+        accumulated = volume.xyz + (1.0 - volume.w) * accumulated;
+        moments = volumeLuminanceMoments(moments, volume);
+    }
     if (sceneData.accumulatedSamples > 0) {
         float blend = float(samples) / totalWeight;
         accumulated = lerp(historyTex.Load(int3(gid, 0)).xyz, accumulated, blend);
