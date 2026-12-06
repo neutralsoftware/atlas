@@ -119,6 +119,9 @@ struct ReflectionRay
     float2 uvDelta;
     float3 viewStart;
     float3 viewEnd;
+    float3 viewDirection;
+    float3 worldStart;
+    float3 worldDirection;
     float invWStart;
     float invWEnd;
 };
@@ -134,17 +137,65 @@ float3 viewAt(ReflectionRay ray, float t)
            lerp(ray.invWStart, ray.invWEnd, t);
 }
 
+float3 reflectionViewDirection(float3 worldPosition)
+{
+    return uniforms.orthographic != 0
+        ? normalize(float3(uniforms.view[0][2], uniforms.view[1][2], uniforms.view[2][2]))
+        : normalize(uniforms.cameraPosition - worldPosition);
+}
+
 float depthGap(ReflectionRay ray, float t, float2 dimensions, float2 sourcePixel)
 {
     float2 uv = ray.uvStart + ray.uvDelta * t;
     float2 pixel = floor(uv * dimensions);
     if (all(pixel == sourcePixel))
         return -1e20;
-    float4 surface = gPosition.SampleLevel((pixel + 0.5) / dimensions, 0);
+    float2 center = (pixel + 0.5) / dimensions;
+    float4 surface = gPosition.SampleLevel(center, 0);
     if (surface.w >= 1.0 || !all(isfinite(surface)))
         return -1e20;
+
+    float3 viewPosition = viewAt(ray, t);
     float surfaceZ = mul(float4(surface.xyz, 1.0), uniforms.view).z;
-    return surfaceZ - viewAt(ray, t).z;
+    float depthDelta = surfaceZ - viewPosition.z;
+    if (abs(depthDelta) > max(0.06, abs(surfaceZ) * 0.035))
+        return depthDelta;
+
+    float3 normal = gNormal.SampleLevel(center, 0).xyz;
+    float facing = dot(normal, reflectionViewDirection(surface.xyz));
+    if (facing <= 0.05)
+        return depthDelta;
+    float distance = dot(viewPosition - ray.viewStart, ray.viewDirection);
+    float3 worldPosition = ray.worldStart + ray.worldDirection * distance;
+    return dot(surface.xyz - worldPosition, normal);
+}
+
+float3 reflectionHitColor(float2 hitUV, float2 dimensions, float2 center,
+                           float3 surface, float3 surfaceNormal)
+{
+    float2 texel = hitUV * dimensions - 0.5;
+    float2 base = floor(texel);
+    float2 f = frac(texel);
+    float3 color = float3(0.0);
+    float totalWeight = 0.0;
+    [unroll]
+    for (int y = 0; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = 0; x < 2; ++x)
+        {
+            float2 tap = (clamp(base + float2(x, y), 0.0, dimensions - 1.0) + 0.5) / dimensions;
+            float4 position = gPosition.SampleLevel(tap, 0);
+            float3 offset = position.xyz - surface;
+            float weight = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+            if (position.w < 1.0 && abs(dot(offset, surfaceNormal)) <= max(0.003, length(offset) * 0.18))
+            {
+                color += sceneColor.SampleLevel(tap, 0).xyz * weight;
+                totalWeight += weight;
+            }
+        }
+    }
+    return totalWeight > 0.001 ? color / totalWeight : sceneColor.SampleLevel(center, 0).xyz;
 }
 
 float4 validateReflectionHit(ReflectionRay ray, float3 origin, float3 direction,
@@ -164,7 +215,8 @@ float4 validateReflectionHit(ReflectionRay ray, float3 origin, float3 direction,
 
     normal *= rsqrt(normalSq);
     float facing = dot(normal, -direction);
-    if (facing <= 0.02)
+    float visibleFacing = dot(normal, reflectionViewDirection(surface.xyz));
+    if (facing <= 0.02 || visibleFacing <= 0.02)
         return float4(0.0);
     float distance = dot(origin - surface.xyz, normal) / facing;
     if (distance <= originBias || distance > maxDistance)
@@ -176,7 +228,7 @@ float4 validateReflectionHit(ReflectionRay ray, float3 origin, float3 direction,
         return float4(0.0);
     float2 pixelError = abs(hitUV * dimensions - (pixel + 0.5));
     float footprint = max(pixelError.x, pixelError.y);
-    if (footprint > 0.75)
+    if (footprint > 1.25)
         return float4(0.0);
     float2 rayPixels = ray.uvDelta * dimensions;
     bool useX = abs(rayPixels.x) > abs(rayPixels.y);
@@ -185,17 +237,17 @@ float4 validateReflectionHit(ReflectionRay ray, float3 origin, float3 direction,
         return float4(0.0);
     float axisPosition = useX ? hitUV.x - ray.uvStart.x : hitUV.y - ray.uvStart.y;
     float hitT = axisPosition * (useX ? dimensions.x : dimensions.y) / axisSpan;
-    float tolerance = 0.75 / abs(axisSpan);
+    float tolerance = 1.25 / abs(axisSpan);
     if (hitT < startT - tolerance || hitT > endT + tolerance)
         return float4(0.0);
 
     float2 edge = min(hitUV, 1.0 - hitUV);
     float confidence = smoothstep(0.02, 0.24, facing) *
+                       smoothstep(0.10, 0.32, visibleFacing) *
                        smoothstep(0.0, 0.09, min(edge.x, edge.y)) *
-                       (1.0 - smoothstep(0.50, 0.75, footprint)) *
                        (1.0 - smoothstep(sSRParameters.maxDistance * 0.72,
                                          sSRParameters.maxDistance, distance));
-    return float4(sceneColor.SampleLevel(center, 0).xyz, confidence);
+    return float4(reflectionHitColor(hitUV, dimensions, center, surface.xyz, normal), confidence);
 }
 
 float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
@@ -215,6 +267,9 @@ float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
 
     ReflectionRay ray;
     ray.viewStart = origin;
+    ray.viewDirection = rayDirection;
+    ray.worldStart = worldOrigin;
+    ray.worldDirection = direction;
     ray.viewEnd = origin + rayDirection * maxDistance;
     float4 clipStart = mul(float4(ray.viewStart, 1.0), uniforms.projection);
     float4 clipEnd = mul(float4(ray.viewEnd, 1.0), uniforms.projection);
@@ -314,9 +369,7 @@ FragmentOutput fragmentMain(FragmentInput input)
     float4 optical = gOptical.SampleLevel(uv, 0);
     float ior = sSRParameters.transmissionEnabled != 0 && optical.y > 1.001 ? optical.y : 1.5;
     float transmission = sSRParameters.transmissionEnabled != 0 ? saturate(optical.x) : 0.0;
-    float3 viewDirection = uniforms.orthographic != 0
-        ? normalize(float3(uniforms.view[0][2], uniforms.view[1][2], uniforms.view[2][2]))
-        : normalize(uniforms.cameraPosition - position.xyz);
+    float3 viewDirection = reflectionViewDirection(position.xyz);
     float dielectricF0 = powr((ior - 1.0) / (ior + 1.0), 2.0);
     float confidence = 0.0;
     float3 correction = float3(0.0);
