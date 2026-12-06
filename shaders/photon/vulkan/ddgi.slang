@@ -312,7 +312,10 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                                       triangle.n1.xyz * weights.y +
                                       triangle.n2.xyz * weights.z);
             float3 position = origin + direction * query.CommittedRayT();
-            if (dot(normal, direction) >= 0.0) {
+            float3 geometric = cross(triangle.v1.xyz - triangle.v0.xyz,
+                                     triangle.v2.xyz - triangle.v0.xyz);
+            geometric = dot(geometric, normal) < 0.0 ? -geometric : geometric;
+            if (dot(geometric, direction) >= 0.0) {
                 probeRadianceOut[probeIndex * raysPerProbe + localRay] =
                     float4(0.0, 0.0, 0.0, -query.CommittedRayT());
                 return;
@@ -329,9 +332,10 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                         sampleMaterialTexture(material.albedoTextureIndex, uv)
                             .xyz;
                 }
+                normal = dot(normal, direction) > 0.0 ? -normal : normal;
                 float3 previous = rt.frameIndex >= max(rt.probeUpdateStride, 1u)
                     ? sampleDDGIIrradiance(previousIrradiance, previousDistance, ps,
-                                          position + normal * rt.normalBias, normal)
+                                          position, normal)
                     : float3(0.0);
                 float metallic = saturate(material.metallic);
                 if (material.metallicTextureIndex >= 0)

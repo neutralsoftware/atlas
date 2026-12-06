@@ -94,17 +94,15 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
                                                  rt.frameIndex);
         float weight = max(dot(direction, rayDirection), 0.0);
         float4 sample = probeRadiance[probeIndex * raysPerProbe + rayIndex];
-        weightSum += weight;
-        if (sample.w < 0.0) {
-            backfaces++;
-            continue;
-        }
-        float distance = sample.w > 0.0
-                             ? min(sample.w, rt.maxRayDistance)
-                             : rt.maxRayDistance;
         if (!all(isfinite(sample)))
             continue;
-        radiance += max(sample.xyz, 0.0) * weight;
+        weightSum += weight;
+        float distance = clamp(abs(sample.w), 0.0, rt.maxRayDistance);
+        if (sample.w < 0.0) {
+            backfaces++;
+        } else {
+            radiance += max(sample.xyz, 0.0) * weight;
+        }
         float distanceWeight = pow(weight, 16.0);
         distanceSum += distance * distanceWeight;
         distanceSquaredSum += distance * distance * distanceWeight;
@@ -123,8 +121,10 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
                         ? 0.0 : min(clamp(rt.hysteresis, 0.0, 0.995),
                                     float(rt.frameIndex / stride) / float(rt.frameIndex / stride + 1u));
     float validity = 1.0 - smoothstep(0.1, 0.3, float(backfaces) / float(raysPerProbe));
+    if (validity < saturate(previous.w))
+        history = min(history, 0.35);
     validity = lerp(validity, saturate(previous.w), history);
-    float3 previousIrradiance = prevTexture.Load(int3(pixel, 0)).xyz;
+    float3 previousIrradiance = previous.xyz;
     float2 previousMoments = prevDistance.Load(int3(pixel, 0)).xy;
     if (!all(isfinite(previousIrradiance)))
         previousIrradiance = irradiance;
