@@ -181,7 +181,7 @@ float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
     float2 sourcePixel = floor(sourceUV * dimensions);
     float2 extent = abs(ray.uvDelta) * dimensions;
     float pixels = max(extent.x, extent.y) * tMax;
-    int steps = clamp(int(ceil(pixels)), 1, sSRParameters.steps);
+    int steps = clamp(int(ceil(pixels * 0.5)), 1, sSRParameters.steps);
     float previousT = 0.0;
     float previousGap = -1e20;
     for (int step = 1; step <= steps; ++step)
