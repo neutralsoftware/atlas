@@ -135,7 +135,7 @@ VolumeOutput fragmentMain(FragmentInput input, float4 pixel : SV_Position)
     float2 interval = globalClouds.enabled != 0 ? cloudInterval(origin, direction, rayLength, globalClouds) : float2(0.0);
     if (interval.y > interval.x)
     {
-        float4 cloud = marchClouds(origin, direction, interval, jitter, globalClouds,
+        float4 cloud = marchClouds(origin, direction, interval, globalClouds,
                                    volume.lightDirection, volume.lightColor, volume.cloudAmbient);
         float split = lerp(interval.x, interval.y, 0.3);
         float4 front = integrateMedium(origin, direction, jitter, 0.0, split, 14);

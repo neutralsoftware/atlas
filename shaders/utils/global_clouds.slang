@@ -42,7 +42,7 @@ float cloudCoverage(float2 position, GlobalCloudParameters clouds)
     return smoothstep(threshold - 0.05, threshold + 0.26, weather);
 }
 
-float globalCloudDensity(float3 position, GlobalCloudParameters clouds, bool detail)
+float globalCloudDensity(float3 position, GlobalCloudParameters clouds, float detailWeight)
 {
     float h = (position.y - clouds.layer.x) / clouds.layer.y;
     if (h <= 0.0 || h >= 1.0)
@@ -50,11 +50,13 @@ float globalCloudDensity(float3 position, GlobalCloudParameters clouds, bool det
     float cover = cloudCoverage(position.xz, clouds);
     float profile = smoothstep(0.0, 0.14, h) *
                     (1.0 - smoothstep(ATLAS_CLOUD_MIX(0.40, 0.82, cover), 1.0, h));
-    if (cover * profile < 0.01)
+    if (cover <= 0.0 || profile <= 0.0)
         return 0.0;
     float3 p = (position - clouds.windOffset) / clouds.layer.y;
     float billows = cloudNoise(p * 2.8);
-    float erosion = detail ? (1.0 - cloudNoise(p * 10.1 + 11.0)) * 0.16 : 0.08;
+    float erosion = 0.08;
+    if (detailWeight > 0.0)
+        erosion += (0.5 - cloudNoise(p * 10.1 + 11.0)) * 0.16 * detailWeight;
     return clamp((cover * 0.85 + billows * 0.55 - 0.43 - erosion) * 2.1, 0.0, 1.0) *
            profile * clouds.layer.z;
 }
@@ -65,7 +67,7 @@ float globalCloudShadow(float3 position, float3 direction, GlobalCloudParameters
         position.y >= clouds.layer.x + clouds.layer.y)
         return 1.0;
     float t = max(clouds.layer.x + clouds.layer.y * 0.45 - position.y, 0.0) / direction.y;
-    float density = globalCloudDensity(position + direction * t, clouds, false);
+    float density = globalCloudDensity(position + direction * t, clouds, 0.0);
     float fade = 1.0 - smoothstep(clouds.layer.w * 0.65, clouds.layer.w, t);
     return 1.0 - clouds.weather.y * fade * (1.0 - exp(-density * 2.4));
 }
@@ -87,31 +89,42 @@ float cloudPhase(float mu, float g)
     return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 0.001), 1.5);
 }
 
-float4 marchClouds(float3 origin, float3 direction, float2 interval, float jitter,
+float viewCloudDensity(float3 origin, float3 direction, float t,
+                       GlobalCloudParameters clouds, float detailWeight)
+{
+    float density = globalCloudDensity(origin + direction * t, clouds, detailWeight);
+    return density * (1.0 - smoothstep(clouds.layer.w * 0.72, clouds.layer.w, t));
+}
+
+float4 marchClouds(float3 origin, float3 direction, float2 interval,
                    GlobalCloudParameters globalClouds, float3 toSun,
                    float3 lightColor, float3 ambientColor)
 {
     float thickness = globalClouds.layer.y;
     float distance = interval.y - interval.x;
-    int steps = clamp(int(ceil(distance / (thickness / 14.0))), 4, 16);
+    const int steps = 16;
     float stepLength = distance / float(steps);
+    float detailWeight = 1.0 - smoothstep(0.045, 0.12, stepLength / thickness);
     float mu = dot(direction, toSun);
     float phase = 0.56 + cloudPhase(mu, 0.68) * 0.065 + cloudPhase(mu, -0.22) * 0.12;
     float transmittance = 1.0;
     float3 scattered = float3(0.0);
+    float startDensity = viewCloudDensity(origin, direction, interval.x, globalClouds, detailWeight);
     for (int step = 0; step < steps; ++step)
     {
-        float t = interval.x + (float(step) + jitter) * stepLength;
-        float3 position = origin + direction * t;
-        float density = globalCloudDensity(position, globalClouds, true);
-        density *= 1.0 - smoothstep(globalClouds.layer.w * 0.72, globalClouds.layer.w, t);
-        if (density < 0.001)
+        float end = min(interval.x + float(step + 1) * stepLength, interval.y);
+        float endDensity = viewCloudDensity(origin, direction, end, globalClouds, detailWeight);
+        float density = 0.5 * (startDensity + endDensity);
+        float sampleOffset = (2.0 * startDensity + endDensity) / max(6.0 * density, 1e-6);
+        startDensity = endDensity;
+        if (density <= 1e-6)
             continue;
+        float3 position = origin + direction * (end - sampleOffset * stepLength);
         float3 sun = float3(0.0);
         if (toSun.y > 0.0)
         {
-            float nearDensity = globalCloudDensity(position + toSun * (thickness * 0.12), globalClouds, false);
-            float farDensity = globalCloudDensity(position + toSun * (thickness * 0.46), globalClouds, false);
+            float nearDensity = globalCloudDensity(position + toSun * (thickness * 0.12), globalClouds, 0.0);
+            float farDensity = globalCloudDensity(position + toSun * (thickness * 0.46), globalClouds, 0.0);
             float opticalDepth = nearDensity * 1.1 + farDensity * 2.8;
             float visibility = 0.76 * exp(-opticalDepth) + 0.24 * exp(-opticalDepth * 0.28);
             sun = lightColor * (phase * visibility);
