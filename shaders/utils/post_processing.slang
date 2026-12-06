@@ -339,7 +339,7 @@ float4 composeSSR(float4  color, float2  uv)
     float reflectionWeight = clamp(ssr.w, 0.0, 1.0);
     float baseWeight = 1.0 - reflectionWeight;
     float4 result = color;
-    result.xyz = (result.xyz * baseWeight) + (ssr.xyz * reflectionWeight);
+    result.xyz = max(result.xyz * baseWeight + ssr.xyz, 0.0);
     return result;
 }
 
@@ -450,7 +450,7 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
     }
     if (parameters.hasSSRTexture == 1)
     {
-        float mirrorWeight = clamp(SSRTexture.Sample(texCoord).w, 0.0, 1.0);
+        float mirrorWeight = saturate(abs(SSRTexture.Sample(texCoord).w));
         float blurDamp = lerp(1.0, 0.200000003, mirrorWeight);
         velocity *= blurDamp;
         velocityLength *= blurDamp;

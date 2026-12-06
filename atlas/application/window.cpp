@@ -2684,9 +2684,9 @@ void Window::resize(int width, int height, float scale) {
             target->resize(*this);
         }
     }
-    const std::array<std::shared_ptr<RenderTarget> *, 7> internalTargets = {
+    const std::array<std::shared_ptr<RenderTarget> *, 6> internalTargets = {
         &gBuffer,     &ssaoBuffer,     &ssaoBlurBuffer,       &volumetricBuffer,
-        &lightBuffer, &ssrFramebuffer, &ssrHistoryFramebuffer};
+        &lightBuffer, &ssrFramebuffer};
     for (auto *target : internalTargets) {
         if (target != nullptr && *target != nullptr) {
             (*target)->resize(*this);
