@@ -194,6 +194,8 @@ struct SkyParameters {
     Vector3 ozoneAbsorption = Vector3(0.000650f, 0.001881f, 0.000085f);
 
     Color groundAlbedo = Color(0.3f, 0.3f, 0.3f);
+
+    unsigned int viewSamples = 64;
 };
 
 /**
