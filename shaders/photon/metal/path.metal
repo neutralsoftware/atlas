@@ -78,13 +78,13 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     AtmosphericSkyParameters sky = copyAtmosphericSky(atmosphericSky);
     uint spp = max(sceneData.raysPerPixel, 1u);
     uint iterations = spp + 1u;
+    uint2 jitterOffset = uint2(seedBase(gid, w, 0u, 0xc13fa9a9u),
+                               seedBase(gid, w, 0u, 0x91e10da5u));
     for (uint s = 0; s < iterations; ++s) {
-        uint cameraRng = seedBase(gid, w, sceneData.frameIndex,
-                                  s + 0x9E3779B9u);
-        float2 pixelJitter = s == 0
-                                 ? float2(0.0)
-                                 : float2(rand(cameraRng), rand(cameraRng)) -
-                                       0.5;
+        uint sampleIndex = sceneData.accumulatedSamples + max(s, 1u) - 1u;
+        uint2 jitterSequence = jitterOffset + sampleIndex * uint2(0xc13fa9a9u, 0x91e10da5u);
+        float2 pixelJitter = s == 0 ? float2(0.0)
+                                   : float2(jitterSequence >> 8u) * (1.0 / 16777216.0) - 0.5;
         float2 sampleUv = (float2(gid) + 0.5 + pixelJitter) / float2(w, h);
         float2 sampleNdc = sampleUv * 2.0 - 1.0;
         sampleNdc.y = -sampleNdc.y;

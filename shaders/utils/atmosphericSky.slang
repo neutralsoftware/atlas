@@ -266,19 +266,25 @@ float3 atmosphericRadiance(float3 worldPosition, float3 direction,
 
     radiance += atmosphericDayFill(elevation, sky) + atmosphericNightRadiance(elevation, sky);
     if (celestial) {
-        viewT = atmosphericTransmittance(origin, direction, sky);
-        radiance += atmosphericCelestialRadiance(direction, elevation, sky) * viewT;
+        float3 celestialRadiance = atmosphericCelestialRadiance(direction, elevation, sky);
+        if (any(celestialRadiance > 0.0f)) {
+            radiance += celestialRadiance * atmosphericTransmittance(origin, direction, sky);
+        }
     }
     return radiance;
+}
+
+uint atmosphericViewSampleCount(float3 direction, AtmosphericSkyParameters sky) {
+    float horizon = 1.0f - smoothstep(0.05f, 0.6f, abs(direction.y));
+    uint highSamples = clamp(sky.viewSamples, 4u, 24u);
+    return max(4u, uint(float(highSamples) * (0.5f + 0.5f * horizon) + 0.5f));
 }
 
 float3 evaluateAtmosphericSkyRadiance(float3 worldPosition, float3 direction,
                                      AtmosphericSkyParameters sky) {
     direction = normalize(direction);
-    float horizon = 1.0f - smoothstep(0.05f, 0.6f, abs(direction.y));
-    uint highSamples = clamp(sky.viewSamples, 4u, 24u);
-    uint samples = max(4u, uint(float(highSamples) * (0.5f + 0.5f * horizon) + 0.5f));
-    return atmosphericRadiance(worldPosition, direction, sky, samples, true);
+    return atmosphericRadiance(worldPosition, direction, sky,
+                               atmosphericViewSampleCount(direction, sky), true);
 }
 
 float3 evaluateAtmosphericSkyLighting(float3 worldPosition, float3 direction,
