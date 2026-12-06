@@ -1,6 +1,6 @@
 <div align="center">
   <img src="images/logo.svg" width="60" alt="Atlas Engine">
-  <h1>Atlas Engine</h1>
+  <h1>Atlas Beta 3 Pictor</h1>
   <b>Build everything. Then go beyond.</b><br></br>
 </div>
 
@@ -18,7 +18,7 @@ environments, UI, tooling, and project packaging together in one repository.
 <div align="center">
   <a href="https://atlasengine.org">Website</a> ·
   <a href="https://github.com/neutralsoftware/atlas/releases">Releases</a> ·
-  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="https://docs.atlasengine.org/beta3/whats-new">Pictor release notes</a> · <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://github.com/neutralsoftware/atlas/issues">Report an issue</a> ·
   <a href="https://discord.gg/WKrxKtr7kW">Discord</a>
 </div>
