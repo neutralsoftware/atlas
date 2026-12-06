@@ -150,6 +150,17 @@ declare module "atlas" {
         intensity: number;
     };
 
+    export type GlobalClouds = {
+        enabled?: boolean;
+        coverage?: number;
+        baseHeight?: number;
+        thickness?: number;
+        density?: number;
+        maxDistance?: number;
+        shadowStrength?: number;
+        wind?: Position3d;
+    };
+
     /**
      * Scene-wide fog, lighting effects, and color lookup texture.
      */
@@ -162,6 +173,7 @@ declare module "atlas" {
          * The volumetric lighting.
          */
         volumetricLighting: VolumetricLighting;
+        globalClouds?: GlobalClouds;
         /**
          * The light bloom.
          */
