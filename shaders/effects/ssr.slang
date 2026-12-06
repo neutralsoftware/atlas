@@ -18,7 +18,6 @@ struct SSRParameters
     float maxDistance;
     int steps;
     int binarySteps;
-    float thickness;
     float maxRoughness;
     int debugMode;
     int reflectionsEnabled;
@@ -135,13 +134,68 @@ float3 viewAt(ReflectionRay ray, float t)
            lerp(ray.invWStart, ray.invWEnd, t);
 }
 
-float depthGap(ReflectionRay ray, float t)
+float depthGap(ReflectionRay ray, float t, float2 dimensions, float2 sourcePixel)
 {
-    float4 surface = gPosition.SampleLevel(ray.uvStart + ray.uvDelta * t, 0);
+    float2 uv = ray.uvStart + ray.uvDelta * t;
+    float2 pixel = floor(uv * dimensions);
+    if (all(pixel == sourcePixel))
+        return -1e20;
+    float4 surface = gPosition.SampleLevel((pixel + 0.5) / dimensions, 0);
     if (surface.w >= 1.0 || !all(isfinite(surface)))
         return -1e20;
     float surfaceZ = mul(float4(surface.xyz, 1.0), uniforms.view).z;
     return surfaceZ - viewAt(ray, t).z;
+}
+
+float4 validateReflectionHit(ReflectionRay ray, float3 origin, float3 direction,
+                             float2 dimensions, float2 sourcePixel, float candidateT,
+                             float startT, float endT, float originBias, float maxDistance)
+{
+    float2 candidateUV = ray.uvStart + ray.uvDelta * candidateT;
+    float2 pixel = floor(candidateUV * dimensions);
+    if (all(pixel == sourcePixel))
+        return float4(0.0);
+    float2 center = (pixel + 0.5) / dimensions;
+    float4 surface = gPosition.SampleLevel(center, 0);
+    float3 normal = gNormal.SampleLevel(center, 0).xyz;
+    float normalSq = dot(normal, normal);
+    if (surface.w >= 1.0 || !all(isfinite(surface)) || !isfinite(normalSq) || normalSq <= 0.01)
+        return float4(0.0);
+
+    normal *= rsqrt(normalSq);
+    float facing = dot(normal, -direction);
+    if (facing <= 0.02)
+        return float4(0.0);
+    float distance = dot(origin - surface.xyz, normal) / facing;
+    if (distance <= originBias || distance > maxDistance)
+        return float4(0.0);
+
+    float4 hitView = mul(float4(origin + direction * distance, 1.0), uniforms.view);
+    float2 hitUV = projectScreen(mul(hitView, uniforms.projection));
+    if (any(hitUV <= 0.0) || any(hitUV >= 1.0))
+        return float4(0.0);
+    float2 pixelError = abs(hitUV * dimensions - (pixel + 0.5));
+    float footprint = max(pixelError.x, pixelError.y);
+    if (footprint > 0.75)
+        return float4(0.0);
+    float2 rayPixels = ray.uvDelta * dimensions;
+    bool useX = abs(rayPixels.x) > abs(rayPixels.y);
+    float axisSpan = useX ? rayPixels.x : rayPixels.y;
+    if (abs(axisSpan) < 1e-5)
+        return float4(0.0);
+    float axisPosition = useX ? hitUV.x - ray.uvStart.x : hitUV.y - ray.uvStart.y;
+    float hitT = axisPosition * (useX ? dimensions.x : dimensions.y) / axisSpan;
+    float tolerance = 0.75 / abs(axisSpan);
+    if (hitT < startT - tolerance || hitT > endT + tolerance)
+        return float4(0.0);
+
+    float2 edge = min(hitUV, 1.0 - hitUV);
+    float confidence = smoothstep(0.02, 0.24, facing) *
+                       smoothstep(0.0, 0.09, min(edge.x, edge.y)) *
+                       (1.0 - smoothstep(0.50, 0.75, footprint)) *
+                       (1.0 - smoothstep(sSRParameters.maxDistance * 0.72,
+                                         sSRParameters.maxDistance, distance));
+    return float4(sceneColor.SampleLevel(center, 0).xyz, confidence);
 }
 
 float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
@@ -149,9 +203,9 @@ float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
 {
     float3 origin = mul(float4(worldPosition, 1.0), uniforms.view).xyz;
     float3 rayDirection = normalize(mul(float4(direction, 0.0), uniforms.view).xyz);
-    float3 viewNormal = normalize(mul(float4(normal, 0.0), uniforms.view).xyz);
     float originBias = max(0.012, -origin.z * 0.0014);
-    origin += viewNormal * originBias + rayDirection * originBias;
+    float3 worldOrigin = worldPosition + (normal + direction) * originBias;
+    origin = mul(float4(worldOrigin, 1.0), uniforms.view).xyz;
     float nearZ = -max(uniforms.nearPlane * 1.01, 0.001);
     if (origin.z >= nearZ)
         return float4(0.0);
@@ -181,17 +235,21 @@ float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
     float2 sourcePixel = floor(sourceUV * dimensions);
     float2 extent = abs(ray.uvDelta) * dimensions;
     float pixels = max(extent.x, extent.y) * tMax;
+    if (pixels < 1.0)
+        return float4(0.0);
     int steps = clamp(int(ceil(pixels * 0.5)), 1, sSRParameters.steps);
+    float nearCoverage = min(2.0 * float(steps) / pixels, 1.0);
     float previousT = 0.0;
     float previousGap = -1e20;
     for (int step = 1; step <= steps; ++step)
     {
-        float t = tMax * float(step) / float(steps);
+        float fraction = float(step) / float(steps);
+        float t = tMax * lerp(fraction * fraction, fraction, nearCoverage);
         float2 uv = ray.uvStart + ray.uvDelta * t;
         if (all(floor(uv * dimensions) == sourcePixel))
             continue;
 
-        float gap = depthGap(ray, t);
+        float gap = depthGap(ray, t, dimensions, sourcePixel);
         if (previousGap <= 0.0 && gap > 0.0)
         {
             float lo = previousT;
@@ -199,33 +257,25 @@ float4 traceReflection(float2 sourceUV, float3 worldPosition, float3 normal,
             for (int iteration = 0; iteration < sSRParameters.binarySteps; ++iteration)
             {
                 float midpoint = 0.5 * (lo + hi);
-                if (depthGap(ray, midpoint) > 0.0)
+                if (depthGap(ray, midpoint, dimensions, sourcePixel) > 0.0)
                     hi = midpoint;
                 else
                     lo = midpoint;
             }
-            float2 hitUV = ray.uvStart + ray.uvDelta * hi;
-            float3 hitPosition = viewAt(ray, hi);
-            float hitGap = depthGap(ray, hi);
-            float thickness = sSRParameters.thickness + abs(hitPosition.z) * 0.003;
-            float3 hitNormal = gNormal.SampleLevel(hitUV, 0).xyz;
-            float normalSq = dot(hitNormal, hitNormal);
-            if (hitGap > 0.0 && hitGap <= thickness && normalSq > 0.01 &&
-                any(floor(hitUV * dimensions) != sourcePixel))
+            float4 hit = validateReflectionHit(ray, worldOrigin, direction, dimensions,
+                                                sourcePixel, hi, previousT, t, originBias, maxDistance);
+            float2 entryPixel = floor((ray.uvStart + ray.uvDelta * lo) * dimensions);
+            float2 exitPixel = floor((ray.uvStart + ray.uvDelta * hi) * dimensions);
+            if (hit.w <= 0.001 && any(entryPixel != exitPixel))
             {
-                float facing = dot(hitNormal * rsqrt(normalSq), -direction);
-                float2 edge = min(hitUV, 1.0 - hitUV);
-                float edgeFade = smoothstep(0.0, 0.09, min(edge.x, edge.y));
-                float travelled = length(hitPosition - origin);
-                float distanceFade = 1.0 - smoothstep(sSRParameters.maxDistance * 0.72,
-                                                      sSRParameters.maxDistance, travelled);
-                float roughnessFade = 1.0 - smoothstep(sSRParameters.maxRoughness * 0.45,
-                                                       sSRParameters.maxRoughness, roughness);
-                float confidence = smoothstep(0.02, 0.24, facing) * edgeFade *
-                                   distanceFade * roughnessFade *
-                                   (1.0 - smoothstep(thickness * 0.55, thickness, hitGap));
-                if (confidence > 0.001)
-                    return float4(sceneColor.SampleLevel(hitUV, 0).xyz, confidence);
+                hit = validateReflectionHit(ray, worldOrigin, direction, dimensions,
+                                            sourcePixel, lo, previousT, t, originBias, maxDistance);
+            }
+            if (hit.w > 0.001)
+            {
+                hit.w *= 1.0 - smoothstep(sSRParameters.maxRoughness * 0.45,
+                                         sSRParameters.maxRoughness, roughness);
+                return hit;
             }
         }
         previousT = t;
