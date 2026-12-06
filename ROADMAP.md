@@ -2,11 +2,15 @@
 
 ## For Beta 4 - Where nature meets light
 
-Beta 4 delivers a playable landscape that combines editable terrain, dense vegetation, weather, and water. Upgrade Atlas's existing terrain, atmosphere, cloud, and water systems where possible. Keep open-world performance and memory budgets in view throughout implementation.
+Beta 4 delivers a playable landscape that combines editable terrain, dense vegetation, weather, and water. Upgrade
+Atlas's existing terrain, atmosphere, cloud, and water systems where possible. Keep open-world performance and memory
+budgets in view throughout implementation.
 
 ### Atmosphere and lighting
 
-- Upgrade the existing sky with physically based atmospheric scattering and consistent lighting across PBR, DDGI, and Photon M1
+- Upgrade the existing sky with physically based atmospheric scattering and consistent lighting across PBR, DDGI, and
+  Photon M1
+- Upgrade the volumetric lighting and global volumes
 - Add shared weather controls for cloud cover, fog, and wind, with parameters available to scenes and the editor M2
 - Add volumetric clouds and efficient cloud shadows M3
 - Add height-dependent atmospheric fog M4
