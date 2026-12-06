@@ -165,7 +165,7 @@ float3 sampleRadiance(
                                             skybox, sceneData, sky, depth == 0u, spectralPath);
                 if (reflectClouds && globalClouds.enabled != 0) {
                     float4 cloud = photonReflectedClouds(surfaceRay.origin, surfaceRay.direction,
-                                                          rand(rng), globalVolume, globalClouds);
+                                                          globalVolume, globalClouds);
                     float4 cloudRadiance = float4(0.0);
                     for (uint lane = 0; lane < PHOTON_SPECTRAL_LANE_COUNT; ++lane)
                         cloudRadiance[lane] = rgbToEmissionAtWavelength(cloud.xyz, spectralPath.wavelengthNm[lane]);

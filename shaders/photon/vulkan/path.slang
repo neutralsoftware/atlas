@@ -1242,7 +1242,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
                     ? primaryAtmosphere(origin, direction, centerDirection, cachedSky, skyCached)
                     : environmentColor(origin, direction, bounce == 0);
                 if (reflectClouds && globalClouds.enabled != 0) {
-                    float4 cloud = photonReflectedClouds(origin, direction, randomValue(state),
+                    float4 cloud = photonReflectedClouds(origin, direction,
                                                           photonVolume, globalClouds);
                     sky = cloud.xyz + (1.0 - cloud.w) * sky;
                 }

@@ -111,7 +111,7 @@ float4 photonGlobalVolume(VolumeAccelerationStructure scene, float3 origin, floa
     float2 interval = clouds.enabled != 0 ? cloudInterval(origin, direction, rayLength, clouds) : float2(0.0);
     if (interval.y <= interval.x)
         return photonMediumSegment(scene, origin, direction, 0.0, rayLength, jitter, traceShadows, volume, clouds);
-    float4 cloud = marchClouds(origin, direction, interval, jitter, clouds,
+    float4 cloud = marchClouds(origin, direction, interval, clouds,
                                volume.lightDirection.xyz, volume.lightColor.xyz, volume.cloudAmbient.xyz);
     float split = interval.x + (interval.y - interval.x) * 0.3;
     float4 front = photonMediumSegment(scene, origin, direction, 0.0, split, jitter, traceShadows, volume, clouds);
@@ -119,7 +119,7 @@ float4 photonGlobalVolume(VolumeAccelerationStructure scene, float3 origin, floa
     return volumeOver(front, volumeOver(cloud, back));
 }
 
-float4 photonReflectedClouds(float3 origin, float3 direction, float jitter,
+float4 photonReflectedClouds(float3 origin, float3 direction,
                              PhotonVolumeParameters volume, GlobalCloudParameters clouds)
 {
     if (clouds.enabled == 0)
@@ -127,7 +127,7 @@ float4 photonReflectedClouds(float3 origin, float3 direction, float jitter,
     float2 interval = cloudInterval(origin, direction, clouds.layer.w, clouds);
     if (interval.y <= interval.x)
         return float4(0.0);
-    return marchClouds(origin, direction, interval, jitter, clouds, volume.lightDirection.xyz,
+    return marchClouds(origin, direction, interval, clouds, volume.lightDirection.xyz,
                        volume.lightColor.xyz, volume.cloudAmbient.xyz);
 }
 
