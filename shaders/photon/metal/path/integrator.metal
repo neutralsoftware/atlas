@@ -29,7 +29,8 @@ float3 sampleRadiance(
     constant EmissiveTriangle *emissiveTriangles,
     device const CausticPhoton *photons, device const uint *photonSlots,
     constant CausticSettings &caustics, PT_MATERIAL_TEXTURE_PARAMS,
-    texturecube<float> skybox, thread DirectReservoir &directReservoir,
+    texturecube<float> skybox, AtmosphericSkyParameters sky,
+    thread DirectReservoir &directReservoir,
     texture2d<float, access::read> directReservoirSampleTexture,
     texture2d<float, access::read> directReservoirStatsTexture,
     texture2d<float, access::read> historyGuideTexture,
@@ -159,8 +160,8 @@ float3 sampleRadiance(
             if (sceneData.environmentEnabled != 0) {
                 spectralPath.radiance += spectralPath.throughput * misWeight *
                                          skyColor(surfaceRay.origin, surfaceRay.direction,
-                                                  skybox, sceneData,
-                                                  spectralPath);
+                                                  skybox, sceneData, sky,
+                                                  depth == 0u, spectralPath);
             }
             break;
         }
@@ -570,7 +571,8 @@ float3 sampleRadiance(
                 float misWeight =
                     powerHeuristic(environmentPdf, competingBsdfPdf);
                 float4 environmentRadiance = skyColor(
-                    P, environmentDirection, skybox, sceneData, spectralPath);
+                    P, environmentDirection, skybox, sceneData, sky,
+                    false, spectralPath);
                 spectralPath.radiance += spectralPath.throughput *
                                          reflectionBsdf * environmentRadiance *
                                          visibility * NdotEnvironment *

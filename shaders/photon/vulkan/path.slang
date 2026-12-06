@@ -222,6 +222,8 @@ ConstantBuffer<CameraUniforms> cam;
 ConstantBuffer<DirectionalLightData> dirLight;
 [[vk::binding(8, 0)]]
 ConstantBuffer<SceneData> sceneData;
+[[vk::binding(18, 0)]]
+ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
 [[vk::binding(17, 0)]]
 ConstantBuffer<CausticSettings> caustics;
 [[vk::binding(2, 1)]]
@@ -851,14 +853,11 @@ SurfaceHit traceNonVolumeSurface(float3 origin, float3 direction) {
     return hit;
 }
 
-float3 environmentColor(float3 origin, float3 direction) {
-    if (sceneData.atmosphereSkyEnabled != 0) {
-        AtmosphericSkyParameters sky = {
-            float4(sceneData.atmosphereSunDirection, sceneData.atmosphereSunIntensity),
-            float4(sceneData.atmosphereSunColor, sceneData.atmosphereSunSize),
-            sceneData.atmosphereSkyEnabled
-        };
-        return evaluateAtmosphericSkyRadiance(origin, direction, sky);
+float3 environmentColor(float3 origin, float3 direction, bool primaryRay) {
+    if (atmosphericSky.enabled != 0) {
+        return primaryRay
+            ? evaluateAtmosphericSkyRadiance(origin, direction, atmosphericSky)
+            : evaluateAtmosphericSkyLighting(origin, direction, atmosphericSky);
     }
     if (sceneData.environmentEnabled != 0) {
         float3 sampled = skybox.SampleLevel(direction, 0.0).xyz;
@@ -1204,7 +1203,7 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
         if (!hit.valid) {
             if ((sceneData.featureFlags &
                  PHOTON_FEATURE_ENVIRONMENT_LIGHTING) != 0) {
-                radiance += throughput * environmentColor(origin, direction);
+                radiance += throughput * environmentColor(origin, direction, bounce == 0u);
             }
             break;
         }

@@ -8,6 +8,7 @@
 */
 
 #include "atlas/window.h"
+#include "atlas/core/atmospheric_sky.h"
 #include "atlas/core/shader.h"
 #include "atlas/core/workers.h"
 #include "atlas/object.h"
@@ -1529,16 +1530,10 @@ bool photon::PathTracing::render(
 
         if (directionalLightCount == 0 && scene->atmosphere.isEnabled() &&
             scene->isAtmosphereGlobalLightEnabled()) {
-            glm::vec3 sceneDirection = scene->atmosphere.getSunAngle().toGlm();
-            if (glm::length(sceneDirection) > 0.0001f) {
-                directionalLightDirection = -glm::normalize(sceneDirection);
-            }
-            Color atmosphereLightColor = scene->atmosphere.getLightColor();
-            directionalLightColor =
-                glm::vec3(atmosphereLightColor.r, atmosphereLightColor.g,
-                          atmosphereLightColor.b);
-            directionalLightIntensity =
-                scene->atmosphere.getLightIntensity() * 1.2f;
+            const auto light = scene->atmosphere.getDirectionalLight();
+            directionalLightDirection = light.direction.toGlm();
+            directionalLightColor = glm::vec3(light.color.r, light.color.g, light.color.b);
+            directionalLightIntensity = light.intensity;
             directionalLightCount = 1;
         }
 
@@ -1699,6 +1694,7 @@ bool photon::PathTracing::render(
     pathTracingPipeline->bindTexture("skybox", skyboxTexture,
                                      kPathTracerSkyboxTextureUnit);
     auto skyboxTextureId = skyboxTexture->textureID;
+    const auto atmosphericSkySignature = bindAtmosphericSky(*pathTracingPipeline, scene);
     bool lightChanged =
         cachedDirectionalLightCount != directionalLightCount ||
         glm::length(cachedDirectionalLightDirection -
@@ -1720,7 +1716,8 @@ bool photon::PathTracing::render(
         glm::length(cachedCloudSettings - cloudSettings) > 0.0001f ||
         glm::length(cachedCloudLighting - cloudLighting) > 0.0001f ||
         cachedCloudsEnabled != cloudsEnabled;
-    bool skyChanged = cachedSkyboxTextureId != skyboxTextureId;
+    bool skyChanged = cachedSkyboxTextureId != skyboxTextureId ||
+                      cachedAtmosphericSkySignature != atmosphericSkySignature;
     if (lightChanged || skyChanged) {
         causticMapDirty = true;
         frameIndex = 0;
@@ -1732,6 +1729,7 @@ bool photon::PathTracing::render(
     cachedAmbientColor = ambientColor;
     cachedAmbientIntensity = ambientIntensity;
     cachedSkyboxTextureId = skyboxTextureId;
+    cachedAtmosphericSkySignature = atmosphericSkySignature;
     cachedAtmosphereEnabled = atmosphereEnabled;
     cachedAtmosphereSkyEnabled = atmosphereSkyEnabled;
     cachedAtmosphereSunDirection = atmosphereSunDirection;

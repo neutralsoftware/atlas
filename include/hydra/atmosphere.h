@@ -195,7 +195,14 @@ struct SkyParameters {
 
     Color groundAlbedo = Color(0.3f, 0.3f, 0.3f);
 
-    unsigned int viewSamples = 64;
+    float solarIrradiance = 4.5f;
+    unsigned int viewSamples = 14;
+};
+
+struct AtmosphericDirectionalLight {
+    Magnitude3d direction;
+    Color color;
+    float intensity;
 };
 
 /**
@@ -301,6 +308,8 @@ class Atmosphere {
      */
     Magnitude3d getMoonAngle() const;
 
+    AtmosphericDirectionalLight getDirectionalLight() const;
+
     /**
      * @brief Computes global lighting intensity based on time of day.
      */
@@ -340,7 +349,7 @@ class Atmosphere {
     /**
      * @brief Color applied to sunlight during daytime.
      */
-    Color sunColor = Color(1.0, 0.95, 0.8, 1.0);
+    Color sunColor = Color(1.0, 0.98, 0.95, 1.0);
     /**
      * @brief Color applied to moonlight during nighttime.
      */

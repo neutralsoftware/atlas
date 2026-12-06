@@ -58,11 +58,11 @@ float3 reconstructViewPosition(float2 uv, float depth,
 }
 
 float3 sampleSkyReflection(float3 position, float3 normal, float3 viewDir,
-                           float3 albedo, float metallic, SamplerCube skybox)
+                           float3 albedo, float metallic, float roughness, SamplerCube skybox)
 {
     float3 reflected = reflect(-normalize(viewDir), normalize(normal));
     float3 skyColor = atmosphericSky.enabled != 0
-        ? evaluateAtmosphericSkyRadiance(position, reflected, atmosphericSky)
+        ? evaluateAtmosphericSkyReflection(position, reflected, normal, roughness, atmosphericSky)
         : skybox.Sample(reflected).xyz;
     float skyLuma = dot(skyColor, float3(0.212599993, 0.715200007, 0.0722000003));
     if (atmosphericSky.enabled == 0 && skyLuma < 0.00100000005)
@@ -141,7 +141,8 @@ float4 SSR(float3  worldPos, float3  normal, float3  viewDir, float  roughness, 
     float3 viewPos = (mul(float4(worldPos, 1.0), uniforms.view)).xyz;
     float3 viewNormal = normalize((mul(float4(normal, 0.0), uniforms.view)).xyz);
     float mirrorFactor = clamp(max(metallic, reflectivity) * (1.0 - roughness), 0.0, 1.0);
-    float3 skyReflection = sampleSkyReflection(worldPos, normal, viewDir, albedo, metallic, skybox);
+    float3 skyReflection = sampleSkyReflection(worldPos, normal, viewDir, albedo,
+                                          metallic, roughness, skybox);
     float3 viewDirection = normalize(viewPos);
     float3 viewReflect = normalize(reflect(viewDirection, viewNormal));
     if (viewReflect.z > 0.0)

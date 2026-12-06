@@ -11,8 +11,8 @@ constexpr sampler skyboxSampler(coord::normalized, address::clamp_to_edge,
                                 filter::linear, mip_filter::linear);
 
 float4 skyColor(float3 origin, float3 dir, texturecube<float> skybox,
-                constant SceneData &sceneData,
-                thread const SpectralPath &path) {
+                constant SceneData &sceneData, AtmosphericSkyParameters sky,
+                bool primaryRay, thread const SpectralPath &path) {
     float3 sampleDir = dir;
     float len2 = dot(sampleDir, sampleDir);
 
@@ -23,13 +23,10 @@ float4 skyColor(float3 origin, float3 dir, texturecube<float> skybox,
     }
 
     float3 skyRGB;
-    if (sceneData.atmosphereSkyEnabled != 0) {
-        AtmosphericSkyParameters sky = {
-            float4(sceneData.atmosphereSunDirection, sceneData.atmosphereSunIntensity),
-            float4(sceneData.atmosphereSunColor, sceneData.atmosphereSunSize),
-            sceneData.atmosphereSkyEnabled
-        };
-        skyRGB = evaluateAtmosphericSkyRadiance(origin, sampleDir, sky);
+    if (sky.enabled != 0u) {
+        skyRGB = primaryRay
+            ? evaluateAtmosphericSkyRadiance(origin, sampleDir, sky)
+            : evaluateAtmosphericSkyLighting(origin, sampleDir, sky);
     } else {
         skyRGB = skybox.sample(skyboxSampler, sampleDir).xyz +
                  sceneData.ambientColor * max(sceneData.ambientIntensity, 0.0f);

@@ -682,7 +682,7 @@ static inline float3 sampleSky(float3 position, float3 direction,
                                constant RaytracingSettings &rt,
                                AtmosphericSkyParameters sky) {
     if (sky.enabled != 0u) {
-        return evaluateAtmosphericSkyRadiance(position, direction, sky);
+        return evaluateAtmosphericSkyLighting(position, direction, sky);
     }
     if (rt.useSkybox != 0u) {
         return max(skybox.sample(ddgiLinearSampler, direction).xyz, float3(0.0f));
@@ -976,9 +976,7 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
                   texturecube<float> skybox [[texture(60)]],
                   texture2d<float> previousIrradiance [[texture(61)]],
                   uint tid [[thread_position_in_grid]]) {
-    AtmosphericSkyParameters atmosphere = {atmosphericSky.sunDirectionIntensity,
-                                            atmosphericSky.sunColorSize,
-                                            atmosphericSky.enabled};
+    AtmosphericSkyParameters atmosphere = copyAtmosphericSky(atmosphericSky);
     const float PI = 3.14159265359f;
     uint totalProbes = (uint)ps.atlasParams.w;
     uint raysPerProbe = max(rt.raysPerProbe, 1u);

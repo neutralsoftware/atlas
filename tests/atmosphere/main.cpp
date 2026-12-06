@@ -39,7 +39,7 @@ class MainScene : public Scene {
         window.setCamera(&camera);
 
         atmosphere.enable();
-        atmosphere.cycle = false;
+        atmosphere.cycle = true;
         atmosphere.useGlobalLight();
         atmosphere.secondsPerHour = 12.0f;
 
