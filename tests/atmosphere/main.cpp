@@ -39,16 +39,18 @@ class MainScene : public Scene {
         window.setCamera(&camera);
 
         atmosphere.enable();
-        atmosphere.cycle = true;
+        atmosphere.cycle = false;
         atmosphere.useGlobalLight();
         atmosphere.castShadowsFromSunlight(1024);
         Environment environment = getEnvironment();
         environment.globalClouds.enabled = true;
+        environment.globalClouds.wind = Magnitude3d(100.0, 0.0, 0.0);
         environment.fog.intensity = 0.006f;
         environment.fog.color = Color(0.35f, 0.44f, 0.55f);
         environment.volumetricLighting.enabled = true;
         setEnvironment(std::move(environment));
         atmosphere.secondsPerHour = 12.0f;
+        atmosphere.secondsPerHour = 3.0f;
 
         sphere1 = createSphere(0.5f);
         sphere1.material.metallic = 0.0f;
@@ -85,6 +87,5 @@ int main() {
     MainScene scene;
     window.setScene(&scene);
     window.useDeferredRendering();
-    window.enableGlobalIllumination();
     window.run();
 };
