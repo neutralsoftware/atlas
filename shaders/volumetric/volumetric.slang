@@ -135,9 +135,10 @@ float cloudPhase(float mu, float g)
 
 float4 marchClouds(float3 origin, float3 direction, float2 interval, float jitter)
 {
-    const int steps = 24;
-    float stepLength = (interval.y - interval.x) / float(steps);
     float thickness = globalClouds.layer.y;
+    float distance = interval.y - interval.x;
+    int steps = clamp(int(ceil(distance / (thickness / 14.0))), 4, 16);
+    float stepLength = distance / float(steps);
     float3 toSun = volume.lightDirection;
     float mu = dot(direction, toSun);
     float phase = 0.56 + cloudPhase(mu, 0.68) * 0.065 + cloudPhase(mu, -0.22) * 0.12;

@@ -1129,7 +1129,7 @@ void Window::deferredRendering(
         ssrPipeline->setUniform1i("environmentEnabled", useEnvironment);
         ssrPipeline->setUniform1i("ssaoEnabled", hasSSAO);
         static constexpr float maxDistances[] = {20.0f, 35.0f, 60.0f};
-        static constexpr int stepCounts[] = {24, 48, 80};
+        static constexpr int stepCounts[] = {18, 32, 56};
         static constexpr int binaryStepCounts[] = {4, 5, 6};
         static constexpr float thicknesses[] = {0.17f, 0.13f, 0.1f};
         static constexpr float roughnessLimits[] = {0.28f, 0.43f, 0.58f};
