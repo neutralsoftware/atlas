@@ -655,26 +655,37 @@ static inline float3 samplePreviousIrradiance(texture2d<float> previous,
     if (counts.x == 0u || counts.y == 0u || counts.z == 0u) {
         return float3(0.0f);
     }
-    float3 grid = clamp((posWS - ps.origin) / max(ps.spacing, float3(1e-4f)),
-                        float3(0.0f), float3(counts - 1u));
-    uint3 coord = uint3(round(grid));
-    uint probeIndex = coord.x + counts.x * (coord.y + counts.y * coord.z);
+    float3 grid = (posWS - ps.origin) / max(ps.spacing, float3(1e-4f));
+    float3 last = float3(counts - 1u);
+    float3 outside = max(-grid, grid - last);
+    float coverage = 1.0f - smoothstep(0.0f, 0.5f, max(outside.x, max(outside.y, outside.z)));
+    if (coverage <= 0.0f)
+        return float3(0.0f);
+    grid = clamp(grid, float3(0.0f), last);
+    uint3 base = uint3(floor(grid));
+    float3 fraction = grid - float3(base);
     uint border = uint(ps.atlasParams.x);
     uint innerRes = uint(ps.atlasParams.y);
     uint probesPerRow = uint(ps.atlasParams.z);
     uint tileRes = innerRes + 2u * border;
-    uint2 tile = uint2(probeIndex % probesPerRow, probeIndex / probesPerRow);
-    float2 inner =
-        octEncode(safeNormalize(direction, float3(0.0f, 1.0f, 0.0f))) * 0.5f +
-        0.5f;
-    float2 pixel = float2(tile * tileRes + border) +
-                   inner * float(max(innerRes, 1u));
-    float3 history =
-        previous
-            .sample(ddgiLinearSampler,
-                    pixel / float2(previous.get_width(), previous.get_height()))
-            .xyz;
-    return all(isfinite(history)) ? max(history, float3(0.0f)) : float3(0.0f);
+    float2 inner = octEncode(safeNormalize(direction, float3(0.0f, 1.0f, 0.0f))) * 0.5f + 0.5f;
+    float2 dimensions = float2(previous.get_width(), previous.get_height());
+    float3 result = float3(0.0f);
+    for (uint corner = 0u; corner < 8u; ++corner) {
+        uint3 offset = uint3(corner & 1u, (corner >> 1u) & 1u, corner >> 2u);
+        uint3 coord = min(base + offset, counts - 1u);
+        float3 w = mix(1.0f - fraction, fraction, float3(offset));
+        float weight = w.x * w.y * w.z;
+        if (weight <= 0.0f)
+            continue;
+        uint probeIndex = coord.x + counts.x * (coord.y + counts.y * coord.z);
+        uint2 tile = uint2(probeIndex % probesPerRow, probeIndex / probesPerRow);
+        float2 pixel = float2(tile * tileRes + border) + inner * float(innerRes);
+        float4 history = previous.sample(ddgiLinearSampler, pixel / dimensions);
+        if (all(isfinite(history)))
+            result += max(history.xyz, float3(0.0f)) * (weight * saturate(history.w));
+    }
+    return result * coverage;
 }
 
 static inline float3 sampleSky(float3 position, float3 direction,
@@ -1015,18 +1026,17 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
     float bias = max(rt.normalBias, 0.001f);
 
     float3 ro = probePos + rayDir * bias;
-    Hit h;
-    float selfHitThreshold = bias * 4.0f;
-    for (uint escapeStep = 0u; escapeStep < 1u; escapeStep++) {
-        h = traceScene(ro, rayDir, tris, sceneAS, maxDistance);
-        if (h.hit == 0u || h.t >= selfHitThreshold) {
-            break;
+    Hit h = traceScene(ro, rayDir, tris, sceneAS, maxDistance);
+    if (h.hit != 0u) {
+        device const Triangle &triangle = tris[h.triIndex];
+        float3 geometric = cross(triangle.v1.xyz - triangle.v0.xyz,
+                                 triangle.v2.xyz - triangle.v0.xyz);
+        geometric = dot(geometric, h.n) < 0.0f ? -geometric : geometric;
+        if (dot(geometric, rayDir) >= 0.0f) {
+            probeRadianceOut[probeIndex * raysPerProbe + rayIndex] =
+                float4(0.0f, 0.0f, 0.0f, -max(h.t + bias, 0.0001f));
+            return;
         }
-        ro += rayDir * (h.t + selfHitThreshold);
-    }
-    if (h.hit != 0u && h.t < selfHitThreshold) {
-        h.hit = 0u;
-        h.t = INFINITY;
     }
 
     float3 radiance = float3(0.0f);
@@ -1219,5 +1229,5 @@ kernel void main0(device float4 *probeRadianceOut [[buffer(0)]],
     }
 
     uint outIndex = probeIndex * raysPerProbe + rayIndex;
-    probeRadianceOut[outIndex] = float4(radiance, h.hit != 0u ? h.t : -1.0f);
+    probeRadianceOut[outIndex] = float4(radiance, h.hit != 0u ? h.t + bias : maxDistance);
 }

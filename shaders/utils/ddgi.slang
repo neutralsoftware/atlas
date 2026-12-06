@@ -90,10 +90,11 @@ float4 sampleProbeDirectionalRadiance(Texture2D<float4> ddgiTexture,
     return sampleDDGITextureBilinear(ddgiTexture, uv);
 }
 
-float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
+float3 sampleDDGIIrradiance(Texture2D<float4> ddgiTexture,
                                      Texture2D<float4> ddgiDistance,
                                      ProbeSpace ps, float3 posWS,
-                                     float3 normalWS, float3 directionWS) {
+                                     float3 normalWS, out float coverage) {
+    coverage = 0.0;
     uint3 counts = uint3((uint)ps.probeCount.x, (uint)ps.probeCount.y,
                          (uint)ps.probeCount.z);
 
@@ -109,10 +110,6 @@ float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
     float normalLen = length(normalWS);
     float3 safeNormal = (normalLen > 1e-6f) ? (normalWS / float3(normalLen))
                                             : float3(0.0f, 1.0f, 0.0f);
-    float directionLen = length(directionWS);
-    float3 safeDirection =
-        directionLen > 1e-6f ? directionWS / float3(directionLen) : safeNormal;
-
     float3 safeSpacing = max(ps.spacing, float3(1e-4f));
     float3 grid = (posWS - ps.origin) / safeSpacing;
     float3 lastProbe = max(float3(counts) - 1.0, 0.0);
@@ -127,6 +124,9 @@ float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
 
     float3 result = float3(0.0f);
     float weightSum = 0.0f;
+    float validWeight = 0.0f;
+    float spacing = min(safeSpacing.x, min(safeSpacing.y, safeSpacing.z));
+    float3 visibilityPosition = posWS + safeNormal * spacing * 0.045f;
 
     for (uint dz = 0; dz <= 1u; dz++) {
         for (uint dy = 0; dy <= 1u; dy++) {
@@ -146,27 +146,24 @@ float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
 
                 float3 probePos = ps.origin + float3(pc) * safeSpacing;
                 float3 surfaceToProbe = probePos - posWS;
-                float sDist = length(surfaceToProbe);
-                float3 dirToProbe = (sDist > 1e-4f) ? surfaceToProbe / sDist
-                                                    : float3(0.0f, 1.0f, 0.0f);
-                float frontW = max(dot(safeNormal, dirToProbe), 0.0f);
-                float backfaceW = lerp(0.180000007, 1.0f, frontW * frontW);
-                float w = trilinearW * backfaceW;
+                float angularDistance = max(length(surfaceToProbe), spacing * 0.22f);
+                float facing = dot(safeNormal, surfaceToProbe / angularDistance);
+                float wrap = facing * 0.5f + 0.5f;
+                float w = trilinearW * (0.18f + 0.82f * wrap * wrap);
 
                 float4 irrSample = sampleProbeDirectionalRadiance(
-                    ddgiTexture, ps, pIndex, atlasW, atlasH, safeDirection);
-                float3 probeToSurface = -surfaceToProbe;
+                    ddgiTexture, ps, pIndex, atlasW, atlasH, safeNormal);
+                float3 probeToSurface = visibilityPosition - probePos;
+                float visibilityDistance = length(probeToSurface);
                 float4 distanceSample = sampleProbeDirectionalRadiance(
                     ddgiDistance, ps, pIndex, atlasW, atlasH,
                     safeNormalizeDDGI(probeToSurface, safeNormal));
-                float variance =
-                    max(distanceSample.y - distanceSample.x * distanceSample.x,
-                        0.0001f);
-                float delta = max(sDist - distanceSample.x, 0.0f);
-                float visibility = delta <= 0.0f
-                                       ? 1.0f
-                                       : variance / (variance + delta * delta);
+                float variance = max(distanceSample.y - distanceSample.x * distanceSample.x,
+                                     spacing * spacing * 0.00004f);
+                float delta = max(visibilityDistance - distanceSample.x, 0.0f);
+                float visibility = variance / (variance + delta * delta);
                 visibility = visibility * visibility * visibility;
+                visibility = isfinite(visibility) ? visibility : 0.0f;
                 float probeValidity = isfinite(irrSample.w)
                                           ? clamp(irrSample.w, 0.0f, 1.0f)
                                           : 0.0f;
@@ -177,6 +174,7 @@ float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
                     validityW = 0.0f;
                 }
                 irr = max(irr, float3(0.0f));
+                validWeight += trilinearW * validityW;
                 float weightedW = w * validityW * visibility;
                 result += irr * weightedW;
                 weightSum += weightedW;
@@ -184,16 +182,14 @@ float3 sampleDDGIDirectionalRadiance(Texture2D<float4> ddgiTexture,
         }
     }
 
-    if (weightSum > 1e-5f) {
-        return result / weightSum * volumeWeight * smoothstep(0.0, 0.05, weightSum);
-    }
-
-    return float3(0.0f);
+    coverage = volumeWeight * saturate(validWeight);
+    return result / max(weightSum, 0.04f * validWeight + 1e-6f);
 }
 
 float3 sampleDDGIIrradiance(Texture2D<float4> ddgiTexture,
                             Texture2D<float4> ddgiDistance, ProbeSpace ps,
                             float3 posWS, float3 normalWS) {
-    return sampleDDGIDirectionalRadiance(ddgiTexture, ddgiDistance, ps, posWS,
-                                         normalWS, normalWS);
+    float coverage;
+    return sampleDDGIIrradiance(ddgiTexture, ddgiDistance, ps, posWS, normalWS,
+                               coverage) * coverage;
 }

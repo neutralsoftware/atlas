@@ -491,16 +491,13 @@ FragmentOutput fragmentMain(FragmentInput input) {
         ((ambientColor * ambientLight.intensity) * albedo) *
         occlusion * (1.0 - metallic) * (1.0 - transmission);
     bool ddgiEnabled = ps.atlasParams.w > 0.0f && indirectEnabled;
-    float3 ambient = ddgiEnabled ? float3(0.0) : ambientBase;
-
-    float ddgiSampleBias =
-        max(min(ps.spacing.x, min(ps.spacing.y, ps.spacing.z)) * 0.02f, 0.001f);
-    float3 ddgiSamplePos = FragPos + ddgiNormal * ddgiSampleBias;
+    float ddgiCoverage = 0.0f;
     float3 ddgiIrradiance = float3(0.0f);
     if (ddgiEnabled) {
         ddgiIrradiance = sampleDDGIIrradiance(
-            irradianceMap, ddgiDistanceMap, ps, ddgiSamplePos, ddgiNormal);
+            irradianceMap, ddgiDistanceMap, ps, FragPos, ddgiNormal, ddgiCoverage);
     }
+    float3 ambient = ambientBase * (1.0f - ddgiCoverage);
     if (!all(isfinite(ddgiIrradiance))) {
         ddgiIrradiance = float3(0.0f);
     }
@@ -514,24 +511,10 @@ FragmentOutput fragmentMain(FragmentInput input) {
 
     float3 ddgiDiffuse = ddgiIrradiance * albedo * INV_PI *
                          (1.0f - metallic) * (1.0f - transmission) *
-                         occlusion * ddgiGain;
+                         occlusion * ddgiGain * ddgiCoverage;
     ambient += ddgiDiffuse;
 
-    float3 reflectionDirection = reflect(-V, N);
-    reflectionDirection = normalize(lerp(
-        reflectionDirection, N, roughness * roughness * 0.25));
-    float3 ddgiReflection = float3(0.0f);
-    bool needsDdgiSpecular = ddgiEnabled && roughness < 0.65 &&
-                             max(metallic, reflectivity) > 0.02;
-    if (needsDdgiSpecular) {
-        ddgiReflection = sampleDDGIDirectionalRadiance(
-            irradianceMap, ddgiDistanceMap, ps, ddgiSamplePos, ddgiNormal,
-            reflectionDirection);
-    }
     float3 viewFresnel = fresnelSchlick(max(dot(N, V), 0.0), F0);
-    float reflectionRoughness = lerp(1.0, 0.12, roughness);
-    float3 ddgiSpecular = ddgiReflection * INV_PI * viewFresnel *
-                          reflectionRoughness * occlusion * ddgiGain;
 
     float3 iblContribution = float3(0.0);
     if (environmentEnabled) {
@@ -560,10 +543,10 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                          clamp(roughness, 0.0, 1.0));
         float3 specularIBL = specularEnv * roughnessAttenuation;
         iblContribution =
-            ((ddgiEnabled ? float3(0.0) : kD * diffuseIBL) + (kS * specularIBL)) *
+            ((1.0f - ddgiCoverage) * kD * diffuseIBL + kS * specularIBL) *
             occlusion;
     }
-    float3 finalColor = (ambient + lighting + ddgiSpecular) + iblContribution;
+    float3 finalColor = ambient + lighting + iblContribution;
 
     if (transmission > 0.0001 && metallic < 0.999) {
         float dispersionSpread = abbeNumber > 0.0
@@ -586,7 +569,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                 ? normalize(blueDirection)
                                 : greenDirection;
             float3 probeTransmission = ddgiEnabled
-                                           ? ddgiIrradiance
+                                           ? ddgiIrradiance * ddgiCoverage
                                            : float3(0.0f);
             float3 environmentTransmission = environmentEnabled
                 ? float3(sampleSkyLighting(FragPos, redDirection).x,
@@ -611,7 +594,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
             float volumeTransmission =
                 exp(-mediumExtinction * opticalThickness);
             float3 mediumScatter =
-                ddgiIrradiance * attenuationColor *
+                ddgiIrradiance * ddgiCoverage * attenuationColor *
                 (1.0 - volumeTransmission) * INV_PI;
             transmittedRadiance = transmittedRadiance * absorption *
                                       volumeTransmission +
@@ -625,9 +608,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
         finalColor = float3(ssaoFactor);
     } else if (ddgiDebugMode >= 39.5f) {
         finalColor =
-            max(ddgiDiffuse * 3.0f + ddgiSpecular * 2.0f, float3(0.0f));
+            max(ddgiDiffuse * 3.0f, float3(0.0f));
     } else if (ddgiDebugMode >= 29.5f) {
-        finalColor = ddgiIrradiance * ddgiGain * 4.0f;
+        finalColor = ddgiIrradiance * ddgiGain * ddgiCoverage * 4.0f;
     } else if (ddgiDebugMode >= 19.5f) {
         finalColor = ddgiDiffuse * 3.0f;
     }
