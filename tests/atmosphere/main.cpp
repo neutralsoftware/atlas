@@ -41,6 +41,11 @@ class MainScene : public Scene {
         atmosphere.enable();
         atmosphere.cycle = true;
         atmosphere.useGlobalLight();
+        atmosphere.castShadowsFromSunlight(1024);
+        environment.globalClouds.enabled = true;
+        environment.fog.intensity = 0.006f;
+        environment.fog.color = Color(0.35f, 0.44f, 0.55f);
+        environment.volumetricLighting.enabled = true;
         atmosphere.secondsPerHour = 12.0f;
 
         sphere1 = createSphere(0.5f);

@@ -6,6 +6,7 @@
 #include "utils/matrix.slang"
 #include "utils/image.slang"
 #include "utils/atmosphericSky.slang"
+#include "utils/global_clouds.slang"
 
 struct ShadowParameters {
     row_major float4x4 lightView;
@@ -208,6 +209,7 @@ struct FragmentInput {
 [[vk::binding(2, 1)]] ConstantBuffer<AmbientLight> ambientLight;
 [[vk::binding(9, 1)]] ConstantBuffer<ProbeSpace> ps;
 [[vk::binding(10, 1)]] ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
+[[vk::binding(11, 1)]] ConstantBuffer<GlobalCloudParameters> globalClouds;
 [[vk::binding(5, 2)]] Sampler2D texture1;
 [[vk::binding(6, 2)]] Sampler2D texture2;
 [[vk::binding(7, 2)]] Sampler2D texture3;
@@ -425,10 +427,14 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 spotResult = 0.0;
     float3 areaResult = 0.0;
     if (directLightingEnabled) {
-        for (int i = 0; i < parameters.directionalLightCount; ++i)
+        for (int i = 0; i < parameters.directionalLightCount; ++i) {
+            float cloudVisibility = i == 0 && globalClouds.enabled != 0
+                ? globalCloudShadow(FragPos, normalize(-DirectionalLights[i].direction), globalClouds)
+                : 1.0;
             directionalResult += calcDirectionalLight(DirectionalLights[i], N, V, F0,
                 albedo, metallic, roughness, transmission) *
-                shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord);
+                shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
+        }
         for (int i = 0; i < parameters.pointLightCount; ++i)
             pointResult += calcPointLight(PointLights[i], FragPos, N, V, F0,
                 albedo, metallic, roughness, transmission) *

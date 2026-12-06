@@ -1104,6 +1104,22 @@ loadEnvironmentDefinition(const json &sceneData, const std::string &baseDir) {
                         loaded.environment.volumetricLighting.maxDistance);
     }
 
+    if (const json *cloudNode = findField(environmentData, {"globalClouds"});
+        cloudNode != nullptr) {
+        if (!cloudNode->is_object()) {
+            throw std::runtime_error("Environment global clouds must be an object");
+        }
+        auto &clouds = loaded.environment.globalClouds;
+        tryReadBoolAny(*cloudNode, {"enabled"}, clouds.enabled);
+        tryReadFloatAny(*cloudNode, {"coverage"}, clouds.coverage);
+        tryReadFloatAny(*cloudNode, {"baseHeight"}, clouds.baseHeight);
+        tryReadFloatAny(*cloudNode, {"thickness"}, clouds.thickness);
+        tryReadFloatAny(*cloudNode, {"density"}, clouds.density);
+        tryReadFloatAny(*cloudNode, {"maxDistance"}, clouds.maxDistance);
+        tryReadFloatAny(*cloudNode, {"shadowStrength"}, clouds.shadowStrength);
+        tryReadVec3(*cloudNode, "wind", clouds.wind);
+    }
+
     if (const json *bloomNode =
             findField(environmentData, {"lightBloom", "bloom"});
         bloomNode != nullptr) {

@@ -23,6 +23,7 @@ struct PushConstants
     int hasDepthTexture;
     int depthIsLinear;
     int hasVolumetricLightTexture;
+    int hasVolumetricDepthTexture;
     int hasPositionTexture;
     int hasLUTTexture;
     int hasSSRTexture;
@@ -87,6 +88,7 @@ struct FragmentInput
 [[vk::binding(0, 2)]] Sampler2D Texture;
 [[vk::binding(1, 2)]] Sampler2D BrightTexture;
 [[vk::binding(3, 2)]] Sampler2D VolumetricLightTexture;
+[[vk::binding(8, 2)]] Sampler2D VolumetricDepthTexture;
 [[vk::binding(6, 2)]] Sampler2D SSRTexture;
 [[vk::binding(4, 2)]] Sampler2D PositionTexture;
 [[vk::binding(5, 2)]] Sampler2D LUTTexture;

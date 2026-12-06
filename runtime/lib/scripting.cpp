@@ -1049,6 +1049,35 @@ bool parseEnvironmentValue(JSContext *ctx, ScriptHost &host, JSValueConst value,
     }
     JS_FreeValue(ctx, prop);
 
+    prop = JS_GetPropertyStr(ctx, value, "globalClouds");
+    if (JS_IsObject(prop) && !JS_IsNull(prop)) {
+        auto &clouds = out.globalClouds;
+        readBoolProperty(ctx, prop, "enabled", clouds.enabled);
+        double number;
+        number = clouds.coverage;
+        readNumberProperty(ctx, prop, "coverage", number);
+        clouds.coverage = static_cast<float>(number);
+        number = clouds.baseHeight;
+        readNumberProperty(ctx, prop, "baseHeight", number);
+        clouds.baseHeight = static_cast<float>(number);
+        number = clouds.thickness;
+        readNumberProperty(ctx, prop, "thickness", number);
+        clouds.thickness = static_cast<float>(number);
+        number = clouds.density;
+        readNumberProperty(ctx, prop, "density", number);
+        clouds.density = static_cast<float>(number);
+        number = clouds.maxDistance;
+        readNumberProperty(ctx, prop, "maxDistance", number);
+        clouds.maxDistance = static_cast<float>(number);
+        number = clouds.shadowStrength;
+        readNumberProperty(ctx, prop, "shadowStrength", number);
+        clouds.shadowStrength = static_cast<float>(number);
+        JSValue wind = JS_GetPropertyStr(ctx, prop, "wind");
+        parsePosition3d(ctx, wind, clouds.wind);
+        JS_FreeValue(ctx, wind);
+    }
+    JS_FreeValue(ctx, prop);
+
     prop = JS_GetPropertyStr(ctx, value, "lightBloom");
     if (!JS_IsException(prop) && !JS_IsUndefined(prop) && JS_IsObject(prop) &&
         !JS_IsNull(prop)) {

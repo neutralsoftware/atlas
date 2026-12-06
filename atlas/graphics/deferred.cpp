@@ -243,14 +243,6 @@ void Window::deferredRendering(
                                 static_cast<float>(targetHeight)}));
         this->ssaoMapsDirty = true;
     }
-    if (this->volumetricBuffer != nullptr &&
-        (this->volumetricBuffer->getWidth() != targetWidth ||
-         this->volumetricBuffer->getHeight() != targetHeight)) {
-        this->volumetricBuffer = std::make_shared<RenderTarget>(
-            RenderTarget(*this, RenderTargetType::Scene, 1024,
-                         Size2d{static_cast<float>(targetWidth),
-                                static_cast<float>(targetHeight)}));
-    }
     const auto drawableSize = getSize();
     static constexpr float ssrScales[] = {0.67f, 0.85f, 1.0f};
     const float ssrScale =
@@ -726,6 +718,24 @@ void Window::deferredRendering(
         gpuDirLights.push_back(gpu);
         dirLightCount = 1;
     }
+    const auto &clouds = scene->environment.globalClouds;
+    const bool useGlobalClouds = clouds.enabled && clouds.coverage > 0.0f &&
+                                 clouds.thickness > 0.0f && clouds.density > 0.0f &&
+                                 clouds.maxDistance > 0.0f;
+    const float cloudTime = getTime();
+    auto bindGlobalClouds = [&](opal::Pipeline &pipeline) {
+        pipeline.setUniform1i("globalClouds.enabled", useGlobalClouds);
+        if (!useGlobalClouds) {
+            return;
+        }
+        pipeline.setUniform4f("globalClouds.layer", clouds.baseHeight, clouds.thickness,
+                              clouds.density, clouds.maxDistance);
+        pipeline.setUniform4f("globalClouds.weather", std::clamp(clouds.coverage, 0.0f, 1.0f),
+                              std::clamp(clouds.shadowStrength, 0.0f, 1.0f), 0.0f, 0.0f);
+        pipeline.setUniform3f("globalClouds.windOffset", clouds.wind.x * cloudTime,
+                              clouds.wind.y * cloudTime, clouds.wind.z * cloudTime);
+    };
+    bindGlobalClouds(*lightPipeline);
     lightPipeline->setUniform1i("directionalLightCount", dirLightCount);
 
     if (!gpuDirLights.empty()) {
@@ -970,15 +980,17 @@ void Window::deferredRendering(
                                 volumetricSettings.weight > 0.0f &&
                                 volumetricSettings.exposure > 0.0f;
 
-    if (useLightShafts || (fog.intensity > 0.0f && fog.maxDistance > 0.0f)) {
+    if (useGlobalClouds || useLightShafts || (fog.intensity > 0.0f && fog.maxDistance > 0.0f)) {
         if (volumetricProgram.shader == nullptr)
             volumetricProgram = ShaderProgram::fromDefaultShaders(
                 AtlasVertexShader::Volumetric, AtlasFragmentShader::Volumetric);
-        if (!volumetricBuffer) {
-            volumetricBuffer =
-                std::make_shared<RenderTarget>(
-                    *this, RenderTargetType::Scene, 1024,
-                    Size2d{static_cast<float>(targetWidth), static_cast<float>(targetHeight)});
+        const int volumeWidth = useGlobalClouds ? (targetWidth + 1) / 2 : targetWidth;
+        const int volumeHeight = useGlobalClouds ? (targetHeight + 1) / 2 : targetHeight;
+        if (!volumetricBuffer || volumetricBuffer->getWidth() != volumeWidth ||
+            volumetricBuffer->getHeight() != volumeHeight) {
+            volumetricBuffer = std::make_shared<RenderTarget>(
+                *this, RenderTargetType::Scene, 1024,
+                Size2d{static_cast<float>(volumeWidth), static_cast<float>(volumeHeight)});
         }
 
         if (targetPassActive) {
@@ -988,7 +1000,7 @@ void Window::deferredRendering(
         auto volumetricRenderPass = opal::RenderPass::create();
         volumetricRenderPass->setFramebuffer(
             volumetricBuffer->getFramebuffer());
-        volumetricBuffer->getFramebuffer()->setDrawBuffers(1);
+        volumetricBuffer->getFramebuffer()->setDrawBuffers(2);
         commandBuffer->beginPass(volumetricRenderPass);
 
         volumetricBuffer->bind();
@@ -1007,7 +1019,16 @@ void Window::deferredRendering(
         volumetricPipeline->enableBlending(false);
         volumetricPipeline->bind();
 
-        const auto dirLight = useLightShafts ? gpuDirLights.front() : GPUDirectionalLight{};
+        bindGlobalClouds(*volumetricPipeline);
+        GPUDirectionalLight dirLight{};
+        if (!gpuDirLights.empty()) {
+            dirLight = gpuDirLights.front();
+        } else if (useAtmosphericSky) {
+            const auto sunLight = scene->atmosphere.getDirectionalLight();
+            dirLight.direction = sunLight.direction.toGlm();
+            dirLight.diffuse = glm::vec3(sunLight.color.r, sunLight.color.g, sunLight.color.b);
+            dirLight.intensity = sunLight.intensity;
+        }
         volumetricPipeline->setUniform1i("volume.orthographic", camera->useOrthographic);
         volumetricPipeline->setUniform1f("volume.fogDensity", std::max(fog.intensity, 0.0f));
         volumetricPipeline->setUniform1f("volume.fogMaxDistance", fog.intensity > 0.0f ? std::max(fog.maxDistance, 0.0f) : 0.0f);
@@ -1030,13 +1051,20 @@ void Window::deferredRendering(
                                          hasShadow ? sun->lastShadowParams.bias : 0.0f);
         volumetricPipeline->setUniform3f("volume.cameraPosition", camera->position.x,
                                          camera->position.y, camera->position.z);
-        const glm::vec3 direction = useLightShafts && glm::dot(dirLight.direction, dirLight.direction) > 1e-8f
+        const glm::vec3 direction = glm::dot(dirLight.direction, dirLight.direction) > 1e-8f
                                         ? -glm::normalize(dirLight.direction)
                                         : glm::vec3(0.0f, 1.0f, 0.0f);
         volumetricPipeline->setUniform3f("volume.lightDirection", direction.x,
                                          direction.y, direction.z);
         const glm::vec3 color = dirLight.diffuse * std::max(dirLight.intensity, 0.0f);
         volumetricPipeline->setUniform3f("volume.lightColor", color.r, color.g, color.b);
+        const float daylight = useAtmosphericSky
+                                   ? std::clamp(direction.y * 5.0f + 0.22f, 0.0f, 1.0f)
+                                   : 1.0f;
+        const glm::vec3 cloudAmbient = glm::mix(glm::vec3(0.012f, 0.019f, 0.035f),
+                                               glm::vec3(0.48f, 0.57f, 0.71f), daylight);
+        volumetricPipeline->setUniform3f("volume.cloudAmbient", cloudAmbient.r,
+                                         cloudAmbient.g, cloudAmbient.b);
         volumetricPipeline->setUniform1f("volume.density", useLightShafts ? volumetricSettings.density * 0.01f : 0.0f);
         volumetricPipeline->setUniform1f("volume.scattering",
                                          volumetricSettings.weight * volumetricSettings.exposure * 16.0f);
@@ -1168,9 +1196,13 @@ void Window::deferredRendering(
     }
 
     target->volumetricLightTexture = Texture();
+    target->volumetricDepthTexture = Texture();
     target->ssrTexture = Texture();
     if (hasVolumetricTexture && volumetricBuffer != nullptr) {
         target->volumetricLightTexture = volumetricBuffer->texture;
+        if (useGlobalClouds) {
+            target->volumetricDepthTexture = volumetricBuffer->brightTexture;
+        }
     }
     if (hasSSRTexture && ssrFramebuffer != nullptr) {
         target->ssrTexture = ssrFramebuffer->texture;

@@ -65,6 +65,17 @@ struct VolumetricLighting {
     float maxDistance = 240.0f;
 };
 
+struct GlobalClouds {
+    bool enabled = false;
+    float coverage = 0.48f;
+    float baseHeight = 1150.0f;
+    float thickness = 700.0f;
+    float density = 1.0f;
+    float maxDistance = 15000.0f;
+    float shadowStrength = 0.55f;
+    Magnitude3d wind = {12.0f, 0.0f, 5.0f};
+};
+
 /**
  * @brief Configuration values for bloom post-processing.
  */
@@ -108,6 +119,7 @@ class Environment {
      * @brief Controls for volumetric light scattering.
      */
     VolumetricLighting volumetricLighting;
+    GlobalClouds globalClouds;
     /**
      * @brief Configures bloom radii and blur passes.
      */

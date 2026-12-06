@@ -881,6 +881,11 @@ void RenderTarget::render(float dt,
                                            volumetricLightTexture.id != 0 ? 1
                                                                           : 0);
 
+        renderTargetPipeline->bindTexture2D(
+            "VolumetricDepthTexture",
+            volumetricDepthTexture.id != 0 ? volumetricDepthTexture.id : texture.id, 7, obj->id);
+        renderTargetPipeline->setUniform1i("hasVolumetricDepthTexture",
+                                           volumetricDepthTexture.id != 0 ? 1 : 0);
         renderTargetPipeline->bindTexture2D("PositionTexture", gPosition.id, 4,
                                             obj->id);
         renderTargetPipeline->setUniform1i("hasPositionTexture",
