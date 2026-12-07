@@ -314,10 +314,11 @@ class IslandGenerator : public TerrainGenerator {
   private:
     int numFeatures;
     float scale;
+    WorleyNoise worley;
 
   public:
     IslandGenerator(int numFeatures = 10, float scale = 0.01f)
-        : numFeatures(numFeatures), scale(scale) {}
+        : numFeatures(numFeatures), scale(scale), worley(numFeatures) {}
 
     int getNumFeatures() const { return numFeatures; }
     float getScale() const { return scale; }
@@ -326,7 +327,6 @@ class IslandGenerator : public TerrainGenerator {
      * @brief Produces island-style plateaus using cellular noise.
      */
     float generateHeight(float x, float y) override {
-        WorleyNoise worley(numFeatures);
         float noise = worley.noise(x * scale, y * scale);
         return std::clamp(noise, 0.0f, 1.0f);
     }

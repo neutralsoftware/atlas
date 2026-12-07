@@ -79,21 +79,13 @@ std::shared_ptr<TerrainData> Terrain::generateData() const {
     if (width < 2 || height < 2)
         throw std::invalid_argument("Terrain dimensions must be at least 2");
 
-    auto generated = std::make_shared<TerrainData>(TerrainDataDescriptor{
+    const TerrainDataDescriptor descriptor{
         .width = static_cast<uint32_t>(width),
         .height = static_cast<uint32_t>(height),
         .spacing = sampleSpacing,
-    });
-    if (generator) {
-        for (uint32_t z = 0; z < generated->getHeight(); ++z) {
-            for (uint32_t x = 0; x < generated->getWidth(); ++x) {
-                const float elevation = std::clamp(
-                    generator->generateHeight(x, z), 0.0f, 1.0f);
-                generated->setElevation(x, z, elevation * maxPeak);
-            }
-        }
-    }
-    return generated;
+    };
+    return generator ? TerrainData::fromGenerator(descriptor, *generator, maxPeak)
+                     : std::make_shared<TerrainData>(descriptor);
 }
 
 void Terrain::prepareData() {
@@ -105,10 +97,20 @@ void Terrain::resetChunks() {
     collision.clear();
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
+    chunkIndexBuffers.clear();
     renderTick = 0;
-    for (uint32_t row = 0; row < data->getChunkRows(); ++row) {
-        for (uint32_t column = 0; column < data->getChunkColumns(); ++column)
-            chunks.push_back({.region = data->getChunkRegion(column, row)});
+    const auto columns = data->getChunkColumns();
+    const auto rows = data->getChunkRows();
+    chunks.reserve(static_cast<size_t>(columns) * rows);
+    for (uint32_t row = 0; row < rows; ++row) {
+        for (uint32_t column = 0; column < columns; ++column) {
+            const auto region = data->getChunkRegion(column, row);
+            chunks.push_back({
+                .region = region,
+                .minimum = data->getSamplePosition(region.x, region.z).toGlm(),
+                .maximum = data->getSamplePosition(region.endX, region.endZ).toGlm(),
+            });
+        }
     }
 }
 
@@ -160,10 +162,19 @@ Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level) {
         opal::BufferUsage::VertexBuffer,
         mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data(),
         opal::MemoryUsageType::GPUOnly, id);
-    auto indices = opal::Buffer::create(
-        opal::BufferUsage::IndexArray, mesh.indices.size() * sizeof(uint32_t),
-        mesh.indices.data(), opal::MemoryUsageType::GPUOnly, id);
-    auto state = opal::DrawingState::create(vertices, indices);
+    const auto &region = chunk.region;
+    const auto columnCount = region.endX - region.x;
+    const auto rowCount = region.endZ - region.z;
+    const auto layout = ((columnCount - 1) * TerrainData::chunkCells + rowCount - 1) *
+                        TerrainData::lodCount + level;
+    auto indices = chunkIndexBuffers.find(layout);
+    if (indices == chunkIndexBuffers.end()) {
+        auto buffer = opal::Buffer::create(
+            opal::BufferUsage::IndexArray, mesh.indices.size() * sizeof(uint32_t),
+            mesh.indices.data(), opal::MemoryUsageType::GPUOnly, id);
+        indices = chunkIndexBuffers.emplace(layout, std::move(buffer)).first;
+    }
+    auto state = opal::DrawingState::create(vertices, indices->second);
     std::vector<opal::VertexAttributeBinding> bindings;
     for (const auto &attribute : terrainAttributes())
         bindings.push_back({attribute, vertices});
@@ -197,6 +208,20 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     const auto absoluteModel = glm::mat3(glm::abs(glm::vec3(model[0])),
                                         glm::abs(glm::vec3(model[1])),
                                         glm::abs(glm::vec3(model[2])));
+    const auto conservativeHeights = data->getConservativeElevationRange();
+    const auto visibleDistance = [&](const glm::vec3 &minimum, const glm::vec3 &maximum) {
+        const auto center = minimum * 0.5f + maximum * 0.5f;
+        const auto extent = maximum * 0.5f - minimum * 0.5f;
+        if (!chunkInFrustum(clipRows, center, extent))
+            return std::numeric_limits<float>::infinity();
+
+        const auto worldCenter = glm::vec3(model * glm::vec4(center, 1.0f));
+        const auto cameraOffset = glm::max(
+            glm::abs(camera - worldCenter) - absoluteModel * extent, glm::vec3(0));
+        const float distance = glm::length(cameraOffset);
+        return (renderDistance <= 0.0f || distance <= renderDistance)
+            ? distance : std::numeric_limits<float>::infinity();
+    };
     const auto gridColumns = data->getChunkColumns();
     struct VisibleChunk {
         Chunk *chunk;
@@ -220,29 +245,34 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
             static_cast<uint32_t>(i % gridColumns),
             static_cast<uint32_t>(i / gridColumns));
         if (!chunk.boundsReady || chunk.boundsRevision != revision) {
+            auto minimum = chunk.minimum;
+            auto maximum = chunk.maximum;
+            minimum.y = conservativeHeights.x;
+            maximum.y = conservativeHeights.y;
+            if (!std::isfinite(visibleDistance(minimum, maximum)))
+                continue;
+
             const auto &region = chunk.region;
-            chunk.minimum = data->getSamplePosition(region.x, region.z).toGlm();
-            chunk.maximum = data->getSamplePosition(region.endX, region.endZ).toGlm();
-            chunk.maximum.y = chunk.minimum.y;
-            for (uint32_t z = region.z; z <= region.endZ; ++z) {
-                for (uint32_t x = region.x; x <= region.endX; ++x) {
-                    const float elevation = data->getElevation(x, z);
-                    chunk.minimum.y = std::min(chunk.minimum.y, elevation);
-                    chunk.maximum.y = std::max(chunk.maximum.y, elevation);
+            if (minimum.y != maximum.y) {
+                minimum.y = maximum.y = data->getElevation(region.x, region.z);
+                const auto samples = data->getSamples();
+                const auto width = data->getWidth();
+                for (uint32_t z = region.z; z <= region.endZ; ++z) {
+                    const auto row = samples.subspan(static_cast<size_t>(z) * width + region.x,
+                                                     region.endX - region.x + 1);
+                    const auto [low, high] = std::ranges::minmax_element(row);
+                    minimum.y = std::min(minimum.y, *low);
+                    maximum.y = std::max(maximum.y, *high);
                 }
             }
+            chunk.minimum = minimum;
+            chunk.maximum = maximum;
             chunk.boundsRevision = revision;
             chunk.boundsReady = true;
         }
 
-        const auto center = (chunk.minimum + chunk.maximum) * 0.5f;
-        const auto extent = (chunk.maximum - chunk.minimum) * 0.5f;
-        const auto worldCenter = glm::vec3(model * glm::vec4(center, 1.0f));
-        const auto cameraOffset = glm::max(
-            glm::abs(camera - worldCenter) - absoluteModel * extent, glm::vec3(0));
-        const float distance = glm::length(cameraOffset);
-        if ((renderDistance <= 0.0f || distance <= renderDistance) &&
-            chunkInFrustum(clipRows, center, extent))
+        const float distance = visibleDistance(chunk.minimum, chunk.maximum);
+        if (std::isfinite(distance))
             visible.push_back({&chunk, distance});
     }
 
