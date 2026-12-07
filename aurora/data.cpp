@@ -1,0 +1,131 @@
+//
+// Created by maxvdec on 7/12/2026.
+//
+
+#include "atlas/tracer/log.h"
+#include "aurora/terrain.h"
+
+#include "stb/stb_image.h"
+
+TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
+    : width(descriptor.width), height(descriptor.height),
+      spacing(descriptor.spacing) {
+    if (width < 2 || height < 2) {
+        atlas_error("TerrainData must have a width and height of at least 2");
+    }
+
+    if (!std::isfinite(spacing.x) || !std::isfinite(spacing.y) ||
+        spacing.x <= 0.0f || spacing.y <= 0.0f) {
+        throw std::invalid_argument(
+            "Spacing must be finite and greater than zero");
+    }
+
+    if (!std::isfinite(descriptor.initialHeight)) {
+        throw std::invalid_argument("Initial height must be finite");
+    }
+
+    if (width > elevations.max_size() / height) {
+        throw std::length_error("Terrain is too large");
+    }
+
+    elevations.resize(static_cast<size_t>(width) * height,
+                      descriptor.initialHeight);
+}
+
+size_t TerrainData::getIndex(uint32_t x, uint32_t z) const {
+    if (x >= width || z >= height) {
+        throw std::out_of_range("Coordinates are out of bounds");
+    }
+
+    return (static_cast<size_t>(z) * width) + x;
+}
+
+float TerrainData::getElevation(uint32_t x, uint32_t z) const {
+    return elevations[getIndex(x, z)];
+}
+
+void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
+    if (!std::isfinite(elevation)) {
+        throw std::invalid_argument("Elevation must be finite");
+    }
+
+    elevations[getIndex(x, z)] = elevation;
+    revision++;
+}
+
+TerrainData TerrainData::fromHeightmap(const Resource &resource,
+                                       float minElevation, float maxElevation,
+                                       Magnitude2d spacing) {
+    if (resource.type != ResourceType::Heightmap) {
+        throw std::invalid_argument(
+            "Resource must be of type Heightmap to create TerrainData");
+    }
+
+    if (!std::isfinite(maxElevation) || !std::isfinite(minElevation) ||
+        minElevation >= maxElevation) {
+        throw std::invalid_argument(
+            "Invalid elevation range: minElevation must be less than "
+            "maxElevation and both must be finite");
+    }
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+
+    stbi_set_flip_vertically_on_load(false);
+
+    std::unique_ptr<stbi_us, decltype(&stbi_image_free)> pixels(
+        stbi_load_16(resource.path.string().c_str(), &width, &height, &channels,
+                     STBI_grey),
+        stbi_image_free);
+
+    if (!pixels) {
+        atlas_error("Could not load terrain heightmap: " +
+                    resource.path.string())
+    }
+
+    if (width < 2 || height < 2) {
+        atlas_error("Invalid heightmap dimensions");
+    }
+
+    TerrainData result({
+        .width = static_cast<uint32_t>(width),
+        .height = static_cast<uint32_t>(height),
+        .spacing = spacing,
+        .initialHeight = 0.0f,
+    });
+
+    for (size_t i = 0; i < result.elevations.size(); i++) {
+        float normalized = static_cast<float>(pixels.get()[i]) / 65535.0f;
+
+        result.elevations[i] =
+            std::lerp(minElevation, maxElevation, normalized);
+    }
+
+    return result;
+}
+
+Position3d TerrainData::getSamplePosition(uint32_t x, uint32_t z) const {
+    Size2d extent = getExtent();
+
+    return {(x * spacing.x) - (extent.width * 0.5f), getElevation(x, z),
+            (z * spacing.y) - (extent.height * 0.5f)};
+}
+
+Normal3d TerrainData::getSampleNormal(uint32_t x, uint32_t z) const {
+    getIndex(x, z);
+
+    uint32_t left = x > 0 ? x - 1 : x;
+    uint32_t right = x < width - 1 ? x + 1 : x;
+
+    uint32_t down = z > 0 ? z - 1 : z;
+    uint32_t up = z < height - 1 ? z + 1 : z;
+
+    float dx = getElevation(right, z) - getElevation(left, z);
+    float dz = getElevation(x, up) - getElevation(x, down);
+
+    dx /= (right - left) * spacing.x;
+    dz /= (up - down) * spacing.y;
+
+    return Normal3d(-dx, 1.0f, -dz).normalized();
+}
