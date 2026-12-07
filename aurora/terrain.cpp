@@ -30,135 +30,19 @@ void Terrain::initialize() {
         VertexShader::fromDefaultShader(AtlasVertexShader::Terrain);
     FragmentShader fragmentShader =
         FragmentShader::fromDefaultShader(AtlasFragmentShader::Terrain);
-    TessellationShader tescShader = TessellationShader::fromDefaultShader(
-        AtlasTessellationShader::TerrainControl);
-    TessellationShader teseShader = TessellationShader::fromDefaultShader(
-        AtlasTessellationShader::TerrainEvaluation);
     vertexShader.compile();
     fragmentShader.compile();
-    tescShader.compile();
-    teseShader.compile();
-    terrainShader = ShaderProgram(vertexShader, fragmentShader,
-                                  GeometryShader(), {tescShader, teseShader});
+    terrainShader = ShaderProgram(vertexShader, fragmentShader);
     terrainShader.compile();
 
-    int width, height, nChannels;
-    unsigned char *data = nullptr;
-    std::vector<uint8_t> heightData = {};
-    if (createdWithMap) {
-        if (heightmap.type != ResourceType::Image) {
-            atlas_error("Heightmap resource is not an image");
-            throw std::runtime_error("Heightmap resource is not an image");
-        }
+    mesh = data->generateMesh();
 
-        stbi_set_flip_vertically_on_load(false);
-        data = stbi_load(heightmap.path.string().c_str(), &width, &height,
-                         &nChannels, 0);
-        if (data == nullptr) {
-            atlas_error("Failed to load heightmap: " + heightmap.path.string());
-            std::cerr << "Failed to load heightmap!" << std::endl;
-            return;
-        }
-    } else if (!createdWithMap && generator != nullptr) {
-        width = this->width;
-        height = this->height;
-        heightData.resize(width * height * 4);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                float heightValue = generator->generateHeight(x, y);
-                uint8_t heightByte = static_cast<uint8_t>(
-                    glm::clamp(heightValue * 255.f, 0.0f, 255.0f));
-
-                int index = (y * width + x) * 4;
-                heightData[index + 0] = heightByte; // R
-                heightData[index + 1] = heightByte; // G
-                heightData[index + 2] = heightByte; // B
-                heightData[index + 3] = 255;        // A
-            }
-        }
-        data = heightData.data();
-        nChannels = 4;
-    } else {
-        atlas_error("No heightmap resource or terrain generator provided");
-        throw std::runtime_error(
-            "No heightmap resource or terrain generator provided");
-    }
-
-    this->generateBiomes(data, width, height, nChannels);
-
-    opal::TextureFormat texFormat;
-    opal::TextureDataFormat dataFormat;
-
-    if (nChannels == 4) {
-        texFormat = opal::TextureFormat::Rgba8;
-        dataFormat = opal::TextureDataFormat::Rgba;
-    } else if (nChannels == 3) {
-        texFormat = opal::TextureFormat::Rgb8;
-        dataFormat = opal::TextureDataFormat::Rgb;
-    } else {
-        texFormat = opal::TextureFormat::Rgb16F;
-        dataFormat = opal::TextureDataFormat::Red;
-    }
-    terrainTexture.texture =
-        opal::Texture::create(opal::TextureType::Texture2D, texFormat, width,
-                              height, dataFormat, data, 1);
-    terrainTexture.texture->setWrapMode(opal::TextureAxis::S,
-                                        opal::TextureWrapMode::Repeat);
-    terrainTexture.texture->setWrapMode(opal::TextureAxis::T,
-                                        opal::TextureWrapMode::Repeat);
-    terrainTexture.texture->setFilterMode(
-        opal::TextureFilterMode::LinearMipmapLinear,
-        opal::TextureFilterMode::Linear);
-    terrainTexture.texture->automaticallyGenerateMipmaps();
-    terrainTexture.id = terrainTexture.texture->textureID;
-
-    rez = resolution;
-
-    for (unsigned int i = 0; i <= rez - 1; i++) {
-        for (unsigned int j = 0; j <= rez - 1; j++) {
-            vertices.push_back((-width / 2.0f) +
-                               (width * i / (float)rez)); // v.x
-            vertices.push_back(0.0f);                     // v.y
-            vertices.push_back((-height / 2.0f) +
-                               (height * j / (float)rez)); // v.z
-            vertices.push_back(i / (float)rez);            // u
-            vertices.push_back(j / (float)rez);            // v
-
-            vertices.push_back((-width / 2.0f) +
-                               (width * (i + 1) / (float)rez)); // v.x
-            vertices.push_back(0.0f);                           // v.y
-            vertices.push_back((-height / 2.0f) +
-                               (height * j / (float)rez)); // v.z
-            vertices.push_back((i + 1) / (float)rez);      // u
-            vertices.push_back(j / (float)rez);            // v
-
-            vertices.push_back((-width / 2.0f) +
-                               (width * i / (float)rez)); // v.x
-            vertices.push_back(0.0f);                     // v.y
-            vertices.push_back((-height / 2.0f) +
-                               (height * (j + 1) / (float)rez)); // v.z
-            vertices.push_back(i / (float)rez);                  // u
-            vertices.push_back((j + 1) / (float)rez);            // v
-
-            vertices.push_back((-width / 2.0f) +
-                               (width * (i + 1) / (float)rez)); // v.x
-            vertices.push_back(0.0f);                           // v.y
-            vertices.push_back((-height / 2.0f) +
-                               (height * (j + 1) / (float)rez)); // v.z
-            vertices.push_back((i + 1) / (float)rez);            // u
-            vertices.push_back((j + 1) / (float)rez);            // v
-        }
-    }
-
-    if (generator == nullptr) {
-        stbi_image_free(data);
-    } else {
-        data = nullptr;
-    }
+    int nChannels = 4;
 
     vertexBuffer = opal::Buffer::create(
-        opal::BufferUsage::VertexBuffer, vertices.size() * sizeof(float),
-        vertices.data(), opal::MemoryUsageType::GPUOnly, id);
+        opal::BufferUsage::VertexBuffer,
+        mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data(),
+        opal::MemoryUsageType::GPUOnly, id);
 
     drawingState = opal::DrawingState::create(vertexBuffer, nullptr);
 
@@ -171,14 +55,23 @@ void Terrain::initialize() {
                                .size = 3,
                                .stride = 5 * sizeof(float)},
          vertexBuffer},
-        {opal::VertexAttribute{.name = "texCoord",
+        {opal::VertexAttribute{.name = "normal",
                                .type = opal::VertexAttributeType::Float,
                                .offset = 3 * sizeof(float),
                                .location = 1,
                                .normalized = false,
-                               .size = 2,
+                               .size = 3,
                                .stride = 5 * sizeof(float)},
-         vertexBuffer}};
+         vertexBuffer},
+        {
+            opal::VertexAttribute{.name = "texCoord",
+                                  .type = opal::VertexAttributeType::Float,
+                                  .offset = 6 * sizeof(float),
+                                  .location = 2,
+                                  .normalized = false,
+                                  .size = 2,
+                                  .stride = 8 * sizeof(float)},
+        }};
     drawingState->configureAttributes(attributeBindings);
 
     patch_count = 4;
