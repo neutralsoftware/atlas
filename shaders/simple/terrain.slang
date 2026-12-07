@@ -84,17 +84,28 @@ float4 fragmentMain(TerrainVaryings input) : SV_Target0
     float3 triplanar = pow(abs(normal), float3(4.0));
     triplanar /= dot(triplanar, float3(1.0));
 
+    float3 positionDx = ddx(input.localPosition);
+    float3 positionDy = ddy(input.localPosition);
     float3 albedo = float3(0.0);
     if (weights.x > 0.0)
-        albedo += weights.x * terrainAlbedo(terrain.layer0, terrainLayer0, input.localPosition, triplanar);
+        albedo += weights.x * terrainAlbedo(terrain.layer0, terrainLayer0, input.localPosition, triplanar, positionDx, positionDy);
     if (weights.y > 0.0)
-        albedo += weights.y * terrainAlbedo(terrain.layer1, terrainLayer1, input.localPosition, triplanar);
+        albedo += weights.y * terrainAlbedo(terrain.layer1, terrainLayer1, input.localPosition, triplanar, positionDx, positionDy);
     if (weights.z > 0.0)
-        albedo += weights.z * terrainAlbedo(terrain.layer2, terrainLayer2, input.localPosition, triplanar);
+        albedo += weights.z * terrainAlbedo(terrain.layer2, terrainLayer2, input.localPosition, triplanar, positionDx, positionDy);
     if (weights.w > 0.0)
-        albedo += weights.w * terrainAlbedo(terrain.layer3, terrainLayer3, input.localPosition, triplanar);
+        albedo += weights.w * terrainAlbedo(terrain.layer3, terrainLayer3, input.localPosition, triplanar, positionDx, positionDy);
 
     float lighting = saturate(dot(normalize(input.normal), terrain.lightDirection));
-    return float4(albedo * (terrain.ambient + terrain.directColor * lighting), 1.0);
+    float3 shaded = albedo * (terrain.ambient + terrain.directColor * lighting);
+    if (terrain.brush.w > 0.0)
+    {
+        float distanceFromCenter = length((input.localPosition.xz - terrain.brush.xy) * terrain.brushScale);
+        float edge = abs(distanceFromCenter - terrain.brush.z);
+        float thickness = max(fwidth(distanceFromCenter), 0.01);
+        float ring = 1.0 - smoothstep(thickness, 2.0 * thickness, edge);
+        shaded = lerp(shaded, float3(1.0, 0.68, 0.12), ring * 0.85);
+    }
+    return float4(shaded, 1.0);
 }
 #endif

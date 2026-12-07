@@ -2068,6 +2068,8 @@ void InspectorPanel::showObject(const QJsonObject &object) {
         objectProperties.remove(key);
     if (type.compare("particleEmitter", Qt::CaseInsensitive) == 0)
         objectProperties.remove("maxParticles");
+    const bool terrainSelected = type.compare("terrain", Qt::CaseInsensitive) == 0;
+    const auto terrainBiomes = terrainSelected ? objectProperties.take("biomes") : QJsonValue();
     if (!objectProperties.isEmpty()) {
         auto *card = componentCard(
             componentTitle(type), objectProperties, QString(),
@@ -2094,7 +2096,87 @@ void InspectorPanel::showObject(const QJsonObject &object) {
                     update("object", -1, "/texture", path);
             });
         }
+        if (terrainSelected) {
+            auto *body = card->findChild<QWidget *>("inspectorComponentBody");
+            auto *heightmap = new QPushButton(tr("Choose Heightmap…"), body);
+            auto *clearMap = new QPushButton(tr("Clear Heightmap"), body);
+            auto *generator = new QComboBox(body);
+            generator->addItems({tr("Procedural Preset…"), tr("Flat"), tr("Hills"), tr("Mountains")});
+            clearMap->setEnabled(!objectProperties.value("heightmap").toString().isEmpty());
+            generator->setEnabled(!clearMap->isEnabled());
+            body->layout()->addWidget(heightmap);
+            body->layout()->addWidget(clearMap);
+            body->layout()->addWidget(generator);
+            connect(heightmap, &QPushButton::clicked, this, [this, update] {
+                const auto path = QFileDialog::getOpenFileName(
+                    this, tr("Choose Heightmap"), QFileInfo(projectFile).absolutePath(),
+                    tr("Heightmaps (*.png *.tga *.bmp *.jpg *.jpeg *.pgm)"));
+                if (!path.isEmpty())
+                    update("object", -1, "/heightmap", path);
+            });
+            connect(clearMap, &QPushButton::clicked, this, [update] {
+                update("object", -1, "/heightmap", QString());
+            });
+            connect(generator, &QComboBox::activated, this, [update](int choice) {
+                if (choice == 1) {
+                    update("object", -1, "/generator", QString());
+                } else if (choice == 2) {
+                    update("object", -1, "/generator",
+                           QJsonObject{{"algorithm", "hill"}, {"scale", 24.0}, {"amplitude", 10.0}});
+                } else if (choice == 3) {
+                    update("object", -1, "/generator",
+                           QJsonObject{{"algorithm", "mountain"}, {"scale", 0.012},
+                                       {"amplitude", 1.0}, {"octaves", 5}});
+                }
+            });
+        }
         contentLayout->addWidget(card);
+    }
+
+    if (terrainSelected) {
+        auto *paletteCard = componentCard(tr("Biome Layers"), {}, QString(), {}, content);
+        auto *paletteBody = paletteCard->findChild<QWidget *>("inspectorComponentBody");
+        auto *assign = new QPushButton(tr("Choose Biome Palette…"), paletteBody);
+        auto *reset = new QPushButton(tr("Use Default Biomes"), paletteBody);
+        paletteBody->layout()->addWidget(assign);
+        paletteBody->layout()->addWidget(reset);
+        if (terrainBiomes.isString()) {
+            auto *path = new QLabel(terrainBiomes.toString(), paletteBody);
+            path->setWordWrap(true);
+            paletteBody->layout()->addWidget(path);
+        }
+        connect(assign, &QPushButton::clicked, this, [this, update] {
+            const auto path = QFileDialog::getOpenFileName(
+                this, tr("Choose Biome Palette"), QFileInfo(projectFile).absolutePath(),
+                tr("Biome palettes (*.json)"));
+            if (!path.isEmpty())
+                update("object", -1, "/biomes", path);
+        });
+        connect(reset, &QPushButton::clicked, this, [update] {
+            update("object", -1, "/biomes", QJsonArray());
+        });
+        contentLayout->addWidget(paletteCard);
+        const auto layers = terrainBiomes.toArray();
+        for (int index = 0; index < std::min<qsizetype>(layers.size(), 4); ++index) {
+            const auto settings = layers.at(index).toObject();
+            const auto name = settings.value("name").toString(tr("Layer %1").arg(index + 1));
+            const auto field = QStringLiteral("/biomes/%1").arg(index);
+            auto *card = componentCard(name, settings, QString(),
+                [update, field](const QString &path, const QJsonValue &value) {
+                    update("object", -1, field + path, value);
+                }, content, {}, {}, QStringLiteral("terrainBiome%1").arg(index));
+            auto *body = card->findChild<QWidget *>("inspectorComponentBody");
+            auto *texture = new QPushButton(tr("Choose Albedo Texture…"), body);
+            body->layout()->addWidget(texture);
+            connect(texture, &QPushButton::clicked, this, [this, update, field] {
+                const auto path = QFileDialog::getOpenFileName(
+                    this, tr("Choose Albedo Texture"), QFileInfo(projectFile).absolutePath(),
+                    tr("Images (*.png *.jpg *.jpeg *.bmp *.tga)"));
+                if (!path.isEmpty())
+                    update("object", -1, field + "/texture", path);
+            });
+            contentLayout->addWidget(card);
+        }
     }
 
     if (type.compare("model", Qt::CaseInsensitive) == 0) {

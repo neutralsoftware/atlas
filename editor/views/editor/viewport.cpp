@@ -7,6 +7,7 @@
  * Copyright (c) 2026 Max Van den Eynde
  */
 
+#include "aurora/terrain.h"
 #include <editor/views/viewport.h>
 #include <editor/core/modelAsset.h>
 #include <QDragMoveEvent>
@@ -698,7 +699,8 @@ class RuntimePropertyCommand : public QUndoCommand {
           component(std::move(component)), componentIndex(componentIndex),
           path(std::move(path)), before(std::move(before)),
           after(std::move(after)) {
-        setText(QStringLiteral("Edit %1").arg(this->component));
+        setText(this->component == "terrainStroke" ? QStringLiteral("Terrain Brush") :
+                QStringLiteral("Edit %1").arg(this->component));
     }
 
     void undo() override {
@@ -716,7 +718,7 @@ class RuntimePropertyCommand : public QUndoCommand {
         }
     }
 
-    int id() const override { return 0x415450; }
+    int id() const override { return component == "terrainStroke" ? -1 : 0x415450; }
 
     bool mergeWith(const QUndoCommand *other) override {
         const auto *command =
@@ -785,6 +787,11 @@ ViewportPanel::ViewportPanel(const QString &projectFile, QWidget *parent)
     frameTimer = new QTimer(this);
     resizeTimer = new QTimer(this);
     undoStack = new QUndoStack(this);
+    terrainBrushTimer = new QTimer(this);
+    terrainBrushTimer->setInterval(33);
+    connect(terrainBrushTimer, &QTimer::timeout, this, [this] {
+        updateTerrainBrush(terrainPointer, true);
+    });
     frameTimer->setTimerType(Qt::PreciseTimer);
     frameTimer->setSingleShot(true);
     resizeTimer->setSingleShot(true);
@@ -810,6 +817,13 @@ ViewportPanel::ViewportPanel(const QString &projectFile, QWidget *parent)
 }
 
 bool ViewportPanel::event(QEvent *event) {
+    if (event->type() == QEvent::Leave) {
+        clearTerrainPreview();
+    } else if (event->type() == QEvent::WindowDeactivate ||
+               event->type() == QEvent::UngrabMouse) {
+        finishTerrainStroke();
+        clearTerrainPreview();
+    }
     if (event->type() == QEvent::NativeGesture && runtimeContext != nullptr &&
         playbackState == 0 && !keyboardTransformActive && !shuttingDown) {
         auto *gesture = static_cast<QNativeGestureEvent *>(event);
@@ -1043,6 +1057,18 @@ void ViewportPanel::mousePressEvent(QMouseEvent *event) {
         event->accept();
         return;
     }
+    if (event->button() == Qt::LeftButton && terrainBrush && runtimeContext &&
+        playbackState == 0 && !selectedTerrainLayers().isEmpty()) {
+        terrainStrokeId = selectedRuntimeObjectId();
+        terrainStrokeChanged = false;
+        terrainStrokeBefore = QJsonDocument::fromJson(
+            QByteArray::fromStdString(runtimeContext->terrainEditState(terrainStrokeId))).object();
+        terrainBrush->flattenHeight.reset();
+        updateTerrainBrush(event->position(), true);
+        terrainBrushTimer->start();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
         leftDragRuntimeButton = 0;
         leftPointerMoved = false;
@@ -1077,6 +1103,18 @@ void ViewportPanel::mousePressEvent(QMouseEvent *event) {
 void ViewportPanel::mouseMoveEvent(QMouseEvent *event) {
     if (routeRuntimeInputEvent(event))
         return;
+    if (terrainStrokeId >= 0 && event->buttons().testFlag(Qt::LeftButton)) {
+        const auto start = terrainPointer;
+        const auto delta = event->position() - start;
+        const auto samples = std::clamp(
+            static_cast<int>(std::ceil(std::hypot(delta.x(), delta.y()) / 12.0)), 1, 24);
+        for (int i = 1; i <= samples; ++i)
+            updateTerrainBrush(start + delta * (static_cast<double>(i) / samples), true);
+        event->accept();
+        return;
+    }
+    if (terrainBrush && event->buttons() == Qt::NoButton && !keyboardTransformActive)
+        updateTerrainBrush(event->position(), false);
     if (leftDragRuntimeButton != 0 &&
         event->buttons().testFlag(Qt::LeftButton)) {
         sendPointerEvent(1, static_cast<float>(event->position().x()),
@@ -1119,6 +1157,11 @@ void ViewportPanel::mouseMoveEvent(QMouseEvent *event) {
 void ViewportPanel::mouseReleaseEvent(QMouseEvent *event) {
     if (routeRuntimeInputEvent(event))
         return;
+    if (event->button() == Qt::LeftButton && terrainStrokeId >= 0) {
+        finishTerrainStroke();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && leftDragRuntimeButton != 0) {
         sendPointerEvent(2, static_cast<float>(event->position().x()),
                          static_cast<float>(event->position().y()),
@@ -1473,6 +1516,8 @@ void ViewportPanel::startRuntime() {
 }
 
 void ViewportPanel::stopRuntime() {
+    finishTerrainStroke();
+    clearTerrainPreview();
     releaseRuntimeInput();
     if (frameTimer != nullptr) {
         frameTimer->stop();
@@ -1665,7 +1710,85 @@ void ViewportPanel::sendPointerEvent(int action, float x, float y, int button) {
                                        widgetScale(this));
 }
 
+QStringList ViewportPanel::selectedTerrainLayers() const {
+    QStringList names;
+    if (runtimeContext) {
+        for (const auto &name : runtimeContext->terrainLayerNames(selectedRuntimeObjectId()))
+            names.append(QString::fromStdString(name));
+    }
+    return names;
+}
+
+void ViewportPanel::setTerrainBrush(int mode, float radius, float strength, int layer) {
+    if (mode < 0 || mode > static_cast<int>(TerrainBrushMode::Erase)) {
+        finishTerrainStroke();
+        terrainBrush.reset();
+        clearTerrainPreview();
+        return;
+    }
+    const auto brushMode = static_cast<TerrainBrushMode>(mode);
+    const auto brushLayer = static_cast<uint32_t>(std::max(layer, 0));
+    if (terrainBrush && terrainBrush->mode == brushMode && terrainBrush->radius == radius &&
+        terrainBrush->strength == strength && terrainBrush->layer == brushLayer)
+        return;
+
+    finishTerrainStroke();
+    terrainBrush = std::make_unique<TerrainBrush>(
+        TerrainBrush{brushMode, radius, strength, brushLayer, std::nullopt});
+    clearTerrainPreview();
+}
+
+void ViewportPanel::updateTerrainBrush(const QPointF &position, bool apply) {
+    terrainPointer = position;
+    if (!runtimeContext || !terrainBrush || playbackState != 0 ||
+        !QRectF(rect()).contains(position)) {
+        clearTerrainPreview();
+        return;
+    }
+
+    const int selected = selectedRuntimeObjectId();
+    if (terrainPreviewId != selected)
+        clearTerrainPreview();
+    if (selected < 0 || (apply && selected != terrainStrokeId))
+        return;
+
+    terrainPreviewId = selected;
+    const bool changed = runtimeContext->terrainBrush(
+        selected, static_cast<float>(position.x()),
+        static_cast<float>(height() - position.y()), *terrainBrush, apply);
+    terrainStrokeChanged |= changed;
+}
+
+void ViewportPanel::clearTerrainPreview() {
+    if (runtimeContext && terrainPreviewId >= 0)
+        runtimeContext->clearTerrainBrush(terrainPreviewId);
+    terrainPreviewId = -1;
+}
+
+void ViewportPanel::finishTerrainStroke() {
+    if (terrainStrokeId < 0)
+        return;
+    terrainBrushTimer->stop();
+    const int objectId = terrainStrokeId;
+    terrainStrokeId = -1;
+    if (terrainStrokeChanged && runtimeContext) {
+        const auto after = QJsonDocument::fromJson(
+            QByteArray::fromStdString(runtimeContext->terrainEditState(objectId))).object();
+        if (after != terrainStrokeBefore) {
+            undoStack->push(new RuntimePropertyCommand(
+                this, objectId, "terrainStroke", -1, "/terrainEdits",
+                terrainStrokeBefore, after));
+        }
+    }
+    terrainStrokeBefore = {};
+    terrainStrokeChanged = false;
+}
+
 bool ViewportPanel::selectRuntimeObject(int id, bool focusCamera) {
+    if (id != selectedRuntimeObjectId()) {
+        finishTerrainStroke();
+        clearTerrainPreview();
+    }
     if (runtimeContext == nullptr ||
         !runtimeContext->selectObject(id, focusCamera)) {
         return false;
@@ -2037,6 +2160,8 @@ bool ViewportPanel::saveRuntimeScene() {
 }
 
 bool ViewportPanel::openRuntimeScene(const QString &path) {
+    finishTerrainStroke();
+    clearTerrainPreview();
     if (runtimeContext == nullptr || playbackState != 0 || path.isEmpty() ||
         !runtimeContext->openSceneFile(path.toStdString())) {
         return false;
@@ -2202,6 +2327,7 @@ void ViewportPanel::finishRuntimeImport() {
 }
 
 void ViewportPanel::undo() {
+    finishTerrainStroke();
     if (undoStack != nullptr && playbackState == 0) {
         undoStack->undo();
         const int selected = selectedRuntimeObjectId();
@@ -2211,6 +2337,7 @@ void ViewportPanel::undo() {
 }
 
 void ViewportPanel::redo() {
+    finishTerrainStroke();
     if (undoStack != nullptr && playbackState == 0) {
         undoStack->redo();
         const int selected = selectedRuntimeObjectId();
@@ -2248,6 +2375,8 @@ ViewportPanel::runtimeObjectProperty(int id, const QString &component,
 }
 
 void ViewportPanel::playRuntime() {
+    finishTerrainStroke();
+    clearTerrainPreview();
     if (runtimeContext == nullptr || runtimeStarting || runtimeFrameInProgress ||
         runtimeImportInProgress || shuttingDown || playbackState == 1) {
         return;

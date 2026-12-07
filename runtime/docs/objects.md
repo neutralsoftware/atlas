@@ -58,21 +58,36 @@ A particle emitter is an object that represents a particle system that can be us
     * `speedVariation`: The variation in the speed of the particles, defined as a single number representing the percentage of variation in the speed (values between 0 and 100). A higher value means that the particles will have more variation in their speed.
 
 ## Terrain (`type = "terrain"`)
-A terrain is an object that represents a heightmap-based terrain that can be used to create landscapes and other outdoor environments. It has the following properties:
 
-* `heightmap`: The heightmap of the terrain, which is a reference to a heightmap file (e.g., `.png`, `.jpg`, etc.) that defines the height values of the terrain.
-* `moistureTexture`: The moisture texture of the terrain, which is a reference to a texture file (e.g., `.png`, `.jpg`, etc.) that defines the moisture values of the terrain. This can be used to create different biomes and vegetation on the terrain.
-* `temperatureTexture`: The temperature texture of the terrain, which is a reference to a texture file (e.g., `.png`, `.jpg`, etc.) that defines the temperature values of the terrain. This can be used to create different biomes and vegetation on the terrain.
-* `generator`: The generator settings for the terrain, which is an object that defines the settings for the terrain generation algorithm. See the documentation for 'other' for more information on the generator settings.
-* `width`: The width of the terrain, defined as a single number representing the width in units.
-* `height`: The height of the terrain, defined as a single number representing the height in units.
-* `resolution`: The resolution of the terrain, defined as a single number representing the number of vertices along each axis. A higher value means that the terrain will have more detail, but it will also require more resources to render and generate.
-* `position`: The position of the terrain in the scene, defined as an array of three numbers representing the x, y and z coordinates.
-* `rotation`: The rotation of the terrain in the scene, defined as an array of three numbers representing the rotation around the x, y and z axes in degrees.
-* `scale`: The scale of the terrain in the scene, defined as an array of three numbers representing the scale along the x, y and z axes.
-* `biomes`: See the documentation for 'other' for more information on the biome settings for the terrain.
-* `maxPeak`: The maximum peak height of the terrain, defined as a single number representing the maximum height in units. This can be used to limit the height of the terrain and create more realistic landscapes.
-* `minPeak`: The minimum peak height of the terrain, defined as a single number representing the minimum height in units. This can be used to limit the height of the terrain and create more realistic landscapes.
+Aurora uses the same editable height grid for flat, procedural, and heightmap
+terrain. The grid is centered on the object's local XZ plane.
+
+* `heightmap` loads an image as heights from zero to `maxPeak`. A 16-bit
+  grayscale PNG preserves more elevation detail than an 8-bit image.
+* `generator` provides procedural source settings when there is no heightmap.
+  `width` and `height` count samples along X and Z for flat and procedural
+  sources. Heightmaps supply their own sample counts.
+* `spacing` gives the local distance between adjacent samples along X and Z.
+  `position`, `rotation`, and `scale` transform the complete grid.
+* `lodDistance` controls how far full detail extends from the camera.
+  `renderDistance` limits chunk visibility in world units. Set it to zero to
+  leave distance culling to the camera's far plane.
+* `collisionEnabled` defaults to true. Bezel/Jolt cooks static chunk meshes
+  from the edited height grid. A separately attached Rigidbody supplies its
+  own collider.
+* `biomes` accepts four ordered layers or a reference to a palette file.
+  A layer can define `color`, an albedo `texture`, and `textureSize` as its
+  repeat size in local units. Layer zero is the base. Other layers blend over
+  it using `minHeight`, `maxHeight`, `minSlope`, `maxSlope`, `heightBlend`, and
+  `slopeBlend`. Slope is measured as one minus the local normal's upward
+  component. The threshold value `-1` leaves that end of the range open.
+  `moistureTexture` and `temperatureTexture` optionally provide inputs to each
+  layer's climate thresholds.
+
+The editor saves sparse `terrainEdits` indexed by sample coordinates such as
+`"12,8"`. Each value contains a height offset followed by four paint weights
+from 0 to 255. Unpainted weight uses the automatic biome blend. Source images
+are preserved when the scene is saved.
 
 ## Skybox (`type = "skybox"`)
 

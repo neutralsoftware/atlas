@@ -20,9 +20,11 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 class Context;
+struct TerrainBrush;
 class QCloseEvent;
 class QEvent;
 class QDragEnterEvent;
@@ -89,6 +91,8 @@ class ViewportPanel : public QWidget {
     QString runtimeProjectFile() const { return projectFile; }
     QString currentSceneSnapshot() const { return lastSceneSnapshot; }
     int selectedRuntimeObjectId() const;
+    QStringList selectedTerrainLayers() const;
+    void setTerrainBrush(int mode, float radius, float strength, int layer);
     bool applyRuntimeMaterial(int id, const QString &path);
     bool applyRuntimeMaterialDirect(int id, const QString &path);
     bool breakDownRuntimeModel(int id);
@@ -163,6 +167,9 @@ class ViewportPanel : public QWidget {
     bool pollCapturedRuntimeInput();
     void resizeRuntime();
     void sendPointerEvent(int action, float x, float y, int button);
+    void updateTerrainBrush(const QPointF &position, bool apply);
+    void clearTerrainPreview();
+    void finishTerrainStroke();
     void navigateTrackpad(const QPointF &delta, bool pan);
     void captureRuntimeInput();
     void releaseRuntimeInput();
@@ -178,6 +185,13 @@ class ViewportPanel : public QWidget {
 
     QTimer *frameTimer = nullptr;
     QTimer *resizeTimer = nullptr;
+    QTimer *terrainBrushTimer = nullptr;
+    std::unique_ptr<TerrainBrush> terrainBrush;
+    int terrainPreviewId = -1;
+    int terrainStrokeId = -1;
+    bool terrainStrokeChanged = false;
+    QPointF terrainPointer;
+    QJsonObject terrainStrokeBefore;
     QUndoStack *undoStack = nullptr;
     QString projectFile;
     std::shared_ptr<Context> runtimeContext;

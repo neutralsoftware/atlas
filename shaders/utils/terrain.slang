@@ -19,6 +19,8 @@ struct TerrainParameters
     float3 directColor;
     float3 lightDirection;
     float2 climateMaps;
+    float4 brush;
+    float2 brushScale;
 };
 
 float terrainRange(float value, float minimum, float maximum, float feather)
@@ -39,14 +41,15 @@ float terrainCoverage(TerrainLayer layer, float height, float slope, float2 clim
          * terrainRange(climate.y, layer.climate.z, layer.climate.w, 0.1);
 }
 
-float3 terrainAlbedo(TerrainLayer layer, Sampler2D surface, float3 position, float3 triplanar)
+float3 terrainAlbedo(TerrainLayer layer, Sampler2D surface, float3 position,
+                     float3 triplanar, float3 positionDx, float3 positionDy)
 {
     if (layer.mapping.w == 0.0)
         return layer.tint.rgb;
 
     float3 uv = position * layer.mapping.x;
-    float3 dx = ddx(position) * layer.mapping.x;
-    float3 dy = ddy(position) * layer.mapping.x;
+    float3 dx = positionDx * layer.mapping.x;
+    float3 dy = positionDy * layer.mapping.x;
     return layer.tint.rgb * (
         surface.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
         surface.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +

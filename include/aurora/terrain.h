@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -161,6 +162,22 @@ struct TerrainMeshData {
 
 using TerrainPaint = std::array<uint8_t, 4>;
 
+enum class TerrainBrushMode { Raise, Lower, Smooth, Flatten, Paint, Erase };
+
+struct TerrainBrush {
+    TerrainBrushMode mode;
+    float radius;
+    float strength;
+    uint32_t layer = 0;
+    std::optional<float> flattenHeight;
+};
+
+struct TerrainSampleEdit {
+    uint32_t x, z;
+    float heightOffset;
+    TerrainPaint paint;
+};
+
 struct TerrainChunkRegion {
     uint32_t x, z, endX, endZ;
 };
@@ -196,6 +213,8 @@ class TerrainData {
     uint64_t getPaintRevision(uint32_t column, uint32_t row) const;
 
     void setElevation(uint32_t x, uint32_t z, float elevation);
+    float getHeightOffset(uint32_t x, uint32_t z) const;
+    void setHeightOffset(uint32_t x, uint32_t z, float offset);
 
     Position3d getSamplePosition(uint32_t x, uint32_t z) const;
     Normal3d getSampleNormal(uint32_t x, uint32_t z) const;
@@ -203,6 +222,7 @@ class TerrainData {
     std::span<const float> getSamples() const { return elevations; }
 
     uint64_t getRevision() const { return revision; }
+    glm::vec2 getElevationRange() const;
 
     static constexpr uint32_t chunkCells = 32;
     static constexpr uint32_t lodCount = 6;
@@ -223,11 +243,19 @@ class TerrainData {
 
     uint64_t revision = 0;
     std::vector<uint64_t> heightRevisions;
+    struct SculptSample {
+        float base;
+        float offset;
+    };
+    std::unordered_map<size_t, SculptSample> sculptSamples;
+    mutable glm::vec2 elevationRange{0.0f};
+    mutable uint64_t elevationRangeRevision = 0;
     std::unordered_map<size_t, TerrainPaint> paintSamples;
     std::vector<uint64_t> paintRevisions;
     uint64_t paintRevision = 0;
 
     size_t getIndex(uint32_t x, uint32_t z) const;
+    void writeElevation(uint32_t x, uint32_t z, float elevation);
 };
 
 /**
@@ -264,6 +292,9 @@ class Terrain : public GameObject {
      * @brief Builds buffers, materials, and generator data.
      */
     void initialize() override;
+    std::shared_ptr<TerrainData> generateData() const;
+    void prepareData();
+    void replaceData(std::shared_ptr<TerrainData> replacement);
     void beforePhysics() override;
     void onRemovedFromWorld() override;
 
@@ -437,9 +468,18 @@ class Terrain : public GameObject {
      */
     float seaLevel = 16.f;
 
+    Magnitude2d sampleSpacing{1.0f, 1.0f};
     bool collisionEnabled = true;
     float lodDistance = 96.0f;
     float renderDistance = 2048.0f;
+
+    const glm::mat4 &getModelMatrix() const { return model; }
+    bool getWorldBounds(glm::vec3 &minimum, glm::vec3 &maximum) const;
+    std::optional<glm::vec3> intersectSurface(const glm::vec3 &start,
+                                              const glm::vec3 &end) const;
+    std::vector<TerrainSampleEdit> applyBrush(glm::vec3 localHit,
+                                              const TerrainBrush &brush);
+    void setBrushPreview(std::optional<glm::vec3> localHit, float radius = 0.0f);
 
     TerrainData &getData() { return *data; }
     const TerrainData &getData() const { return *data; }
@@ -484,7 +524,9 @@ class Terrain : public GameObject {
         std::array<ChunkLod, TerrainData::lodCount> lods;
     };
 
+    glm::vec4 brushPreview{0.0f};
     std::vector<Chunk> chunks;
+    void resetChunks();
     uint64_t renderTick = 0;
     ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
     std::shared_ptr<opal::Pipeline> terrainPipeline;
