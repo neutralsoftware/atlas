@@ -395,7 +395,7 @@ class Terrain : public GameObject {
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
 
-    std::vector<float> vertices;
+    TerrainMeshData mesh;
     std::vector<uint8_t> moistureData;
     std::vector<uint8_t> temperatureData;
 
