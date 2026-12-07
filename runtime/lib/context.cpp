@@ -1587,22 +1587,20 @@ std::pair<uint32_t, uint32_t> terrainSampleCoordinates(const std::string &key) {
     return {x, z};
 }
 
-void applyTerrainEdits(TerrainData &data, const json &edits, const json &previous) {
+void applyTerrainEdits(TerrainData &data, const json &edits) {
     if (!edits.is_object())
         throw std::invalid_argument("Terrain edits require an object");
 
     std::vector<TerrainSampleEdit> changes;
-    for (const auto &[key, value] : previous.items()) {
-        if (edits.contains(key))
-            continue;
-        const auto [x, z] = terrainSampleCoordinates(key);
-        if (x < data.getWidth() && z < data.getHeight())
-            changes.push_back({x, z, 0.0f, {}});
-    }
+    changes.reserve(edits.size());
     for (const auto &[key, value] : edits.items()) {
-        if (const auto found = previous.find(key); found != previous.end() && *found == value)
-            continue;
         const auto [x, z] = terrainSampleCoordinates(key);
+        const bool inBounds = x < data.getWidth() && z < data.getHeight();
+        if (value.is_null()) {
+            if (inBounds)
+                changes.push_back({x, z, 0.0f, {}});
+            continue;
+        }
         if (!value.is_array() || value.size() != 5 || !value[0].is_number())
             throw std::invalid_argument("Invalid terrain sample edit");
         TerrainSampleEdit edit{x, z, value[0].get<float>(), {}};
@@ -1619,7 +1617,7 @@ void applyTerrainEdits(TerrainData &data, const json &edits, const json &previou
         }
         if (coverage > 255)
             throw std::invalid_argument("Terrain paint exceeds full coverage");
-        if (x < data.getWidth() && z < data.getHeight())
+        if (inBounds)
             changes.push_back(edit);
     }
 
@@ -5175,7 +5173,7 @@ createRenderable(Context &context, const json &objectData,
 
         if (const auto *edits = findField(objectData, {"terrainEdits"}); edits != nullptr) {
             object->prepareData();
-            applyTerrainEdits(object->getData(), *edits, json::object());
+            applyTerrainEdits(object->getData(), *edits);
         }
 
         applyTransform(*object, objectData);
@@ -6105,20 +6103,15 @@ std::vector<std::string> Context::terrainLayerNames(int id) const {
     return names;
 }
 
-std::string Context::terrainEditState(int id) const {
-    auto source = editorObjectSourceData.find(id);
-    return source == editorObjectSourceData.end()
-        ? "{}" : source->second.value("terrainEdits", json::object()).dump();
-}
-
-bool Context::terrainBrush(int id, float x, float y, TerrainBrush &brush, bool apply) {
+bool Context::terrainBrush(int id, float x, float y, TerrainBrush &brush,
+                           json *before, json *after) {
     auto *terrain = dynamic_cast<Terrain *>(findContextObject(*this, id));
     if (!terrain || !window || window->getSelectedEditorObject() != terrain)
         return false;
 
     const auto hit = window->editorTerrainHit(*terrain, x, y);
     terrain->setBrushPreview(hit, brush.radius);
-    if (!apply || !hit)
+    if (!before || !after || !hit)
         return false;
 
     if (brush.mode == TerrainBrushMode::Flatten && !brush.flattenHeight)
@@ -6132,11 +6125,16 @@ bool Context::terrainBrush(int id, float x, float y, TerrainBrush &brush, bool a
         edits = json::object();
     for (const auto &change : changes) {
         const auto key = std::to_string(change.x) + "," + std::to_string(change.z);
+        if (!before->contains(key))
+            (*before)[key] = edits.value(key, json(nullptr));
+
         if (change.heightOffset == 0.0f && change.paint == TerrainPaint{}) {
             edits.erase(key);
+            (*after)[key] = nullptr;
         } else {
             edits[key] = {change.heightOffset, change.paint[0], change.paint[1],
                           change.paint[2], change.paint[3]};
+            (*after)[key] = edits[key];
         }
     }
     return true;
@@ -6162,12 +6160,29 @@ bool Context::setObjectProperty(int id, const std::string &component,
         auto *terrain = dynamic_cast<Terrain *>(object);
         if (!terrain || !value.is_object())
             return false;
-        auto &source = editorObjectSourceData[id];
-        const auto previous = source.value("terrainEdits", json::object());
-        if (previous != value) {
-            terrain->prepareData();
-            applyTerrainEdits(terrain->getData(), value, previous);
-            source["terrainEdits"] = value;
+        auto &stored = editorObjectSourceData[id]["terrainEdits"];
+        if (!stored.is_object())
+            stored = json::object();
+        json changes = json::object();
+        for (const auto &[key, sample] : value.items()) {
+            if (stored.value(key, json(nullptr)) != sample)
+                changes[key] = sample;
+        }
+        if (!changes.empty()) {
+            try {
+                terrain->prepareData();
+                applyTerrainEdits(terrain->getData(), changes);
+            } catch (const std::exception &error) {
+                if (errorReporter)
+                    errorReporter(error.what());
+                return false;
+            }
+            for (const auto &[key, sample] : changes.items()) {
+                if (sample.is_null())
+                    stored.erase(key);
+                else
+                    stored[key] = sample;
+            }
         }
         return true;
     }
@@ -6312,8 +6327,7 @@ bool Context::setObjectProperty(int id, const std::string &component,
                         !std::isfinite(candidate.maxPeak))
                         return false;
                     auto replacement = candidate.generateData();
-                    applyTerrainEdits(*replacement, updated.value("terrainEdits", json::object()),
-                                      json::object());
+                    applyTerrainEdits(*replacement, updated.value("terrainEdits", json::object()));
                     terrain->replaceData(std::move(replacement));
                     terrain->heightmap = std::move(candidate.heightmap);
                     terrain->createdWithMap = candidate.createdWithMap;

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace {
 const std::vector<opal::VertexAttribute> &terrainAttributes() {
@@ -102,6 +103,7 @@ void Terrain::prepareData() {
 
 void Terrain::resetChunks() {
     collision.clear();
+    drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     renderTick = 0;
     for (uint32_t row = 0; row < data->getChunkRows(); ++row) {
@@ -178,6 +180,18 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     }
     ++renderTick;
     updateModelMatrix();
+    auto *window = Window::mainWindow;
+    if (const auto revision = data->getRevision(); drawnHeightRevision != revision) {
+        drawnHeightRevision = revision;
+        if (window) {
+            window->shadowMapsDirty = true;
+            window->ssaoMapsDirty = true;
+        }
+    }
+    const auto determinant = glm::determinant(glm::mat3(model));
+    if (!std::isfinite(determinant) || determinant == 0.0f)
+        return;
+
     const auto camera = glm::vec3(glm::inverse(view)[3]);
     const auto clipRows = glm::transpose(projection * view * model);
     const auto absoluteModel = glm::mat3(glm::abs(glm::vec3(model[0])),
@@ -236,6 +250,8 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         return;
 
     std::ranges::sort(visible, {}, &VisibleChunk::distance);
+    terrainPipeline->setFrontFace(determinant < 0.0f
+        ? opal::FrontFace::Clockwise : opal::FrontFace::CounterClockwise);
     commandBuffer->bindPipeline(terrainPipeline);
     terrainPipeline->setUniformMat4f("terrainTransform.model", model);
     terrainPipeline->setUniformMat4f("terrainTransform.view", view);
@@ -247,7 +263,6 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
     terrainPipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
     bindTerrainMaterials();
-    const auto *window = Window::mainWindow;
     const bool showBrush = window && window->getSelectedEditorObject() == this;
     terrainPipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
                                   brushPreview.z, showBrush ? brushPreview.w : 0.0f);
@@ -257,15 +272,19 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     uint32_t drawCount = 0;
     uint64_t vertexCount = 0;
     uint64_t indexCount = 0;
+    const float threshold = std::isfinite(lodDistance) ? std::max(lodDistance, 1.0f) : 96.0f;
     for (const auto &[chunk, distance] : visible) {
-        const float threshold = std::max(lodDistance, 1.0f);
         const glm::vec2 brushOffset = glm::max(
             glm::max(glm::vec2(chunk->minimum.x, chunk->minimum.z) - glm::vec2(brushPreview),
                      glm::vec2(brushPreview) - glm::vec2(chunk->maximum.x, chunk->maximum.z)),
             glm::vec2(0.0f)) * glm::abs(glm::vec2(scale.x, scale.z));
         const bool brushing = showBrush && brushPreview.w > 0.0f &&
                               glm::length(brushOffset) <= brushPreview.z;
-        const float continuousLod = brushing ? 0.0f :
+        const auto localCenter = (chunk->minimum + chunk->maximum) * 0.5f;
+        const auto localExtent = (chunk->maximum - chunk->minimum) * 0.5f;
+        const bool nearPhysics = distance > threshold && hasNearbyMovingBodies(
+            glm::vec3(model * glm::vec4(localCenter, 1.0f)), absoluteModel * localExtent);
+        const float continuousLod = brushing || nearPhysics ? 0.0f :
             std::log2(std::max(distance / threshold, 1.0f));
         const auto level = static_cast<uint32_t>(
             std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));

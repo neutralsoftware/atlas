@@ -188,10 +188,9 @@ class ViewportPanel : public QWidget {
     QTimer *terrainBrushTimer = nullptr;
     std::unique_ptr<TerrainBrush> terrainBrush;
     int terrainPreviewId = -1;
-    int terrainStrokeId = -1;
-    bool terrainStrokeChanged = false;
+    struct TerrainStroke;
+    std::unique_ptr<TerrainStroke> terrainStroke;
     QPointF terrainPointer;
-    QJsonObject terrainStrokeBefore;
     QUndoStack *undoStack = nullptr;
     QString projectFile;
     std::shared_ptr<Context> runtimeContext;

@@ -527,6 +527,8 @@ class Terrain : public GameObject {
     glm::vec4 brushPreview{0.0f};
     std::vector<Chunk> chunks;
     void resetChunks();
+    bool hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const;
+    uint64_t drawnHeightRevision = 0;
     uint64_t renderTick = 0;
     ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
     std::shared_ptr<opal::Pipeline> terrainPipeline;

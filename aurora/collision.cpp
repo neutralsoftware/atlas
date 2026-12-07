@@ -6,6 +6,7 @@
 #include <cmath>
 
 #ifndef BEZEL_NATIVE
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #endif
 
@@ -167,5 +168,31 @@ void Terrain::beforePhysics() {
         collision.revision = revision;
     }
     collision.complete = complete;
+#endif
+}
+
+
+bool Terrain::hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const {
+#ifndef BEZEL_NATIVE
+    if (!collisionEnabled)
+        return false;
+    auto world = collision.world.lock();
+    if (!world)
+        return false;
+
+    const auto minimum = center - extent - glm::vec3(3.0f);
+    const auto maximum = center + extent + glm::vec3(3.0f);
+    const JPH::AABox bounds(JPH::Vec3(minimum.x, minimum.y, minimum.z),
+                            JPH::Vec3(maximum.x, maximum.y, maximum.z));
+    JPH::AnyHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
+    world->physicsSystem.GetBroadPhaseQuery().CollideAABox(
+        bounds, collector,
+        JPH::SpecifiedBroadPhaseLayerFilter(bezel::jolt::broad_phase_layers::MOVING),
+        JPH::SpecifiedObjectLayerFilter(bezel::jolt::layers::MOVING));
+    return collector.HadHit();
+#else
+    (void)center;
+    (void)extent;
+    return false;
 #endif
 }
