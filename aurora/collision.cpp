@@ -2,12 +2,52 @@
 
 #include "atlas/window.h"
 #include "bezel/bezel.h"
-#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #ifndef BEZEL_NATIVE
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
+#endif
+
+#ifndef BEZEL_NATIVE
+namespace {
+JPH::RefConst<JPH::Shape> cookTerrainChunk(const TerrainData &data,
+                                           TerrainChunkRegion region,
+                                           glm::vec3 origin, glm::vec3 scale) {
+    const auto columns = region.endX - region.x + 1;
+    const auto rows = region.endZ - region.z + 1;
+    JPH::VertexList vertices;
+    vertices.reserve(columns * rows);
+    for (uint32_t z = region.z; z <= region.endZ; ++z) {
+        for (uint32_t x = region.x; x <= region.endX; ++x) {
+            const auto point = (data.getSamplePosition(x, z).toGlm() - origin) * scale;
+            vertices.emplace_back(point.x, point.y, point.z);
+        }
+    }
+
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve((columns - 1) * (rows - 1) * 2);
+    const bool mirrored = scale.x * scale.y * scale.z < 0.0f;
+    const auto addTriangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+        triangles.emplace_back(a, mirrored ? c : b, mirrored ? b : c, 0);
+    };
+    for (uint32_t z = 0; z + 1 < rows; ++z) {
+        for (uint32_t x = 0; x + 1 < columns; ++x) {
+            const auto a = z * columns + x;
+            const auto b = a + 1;
+            const auto c = a + columns;
+            const auto d = c + 1;
+            addTriangle(a, c, b);
+            addTriangle(b, c, d);
+        }
+    }
+
+    JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+    const auto shape = settings.Create();
+    return shape.IsValid() ? shape.Get() : JPH::RefConst<JPH::Shape>{};
+}
+}
 #endif
 
 Terrain::CollisionState &Terrain::CollisionState::operator=(
@@ -93,6 +133,8 @@ void Terrain::beforePhysics() {
             physics.GetDefaultLayerFilter(staticLayer));
     };
     bool complete = true;
+    JPH::BodyIDVector newBodies;
+    JPH::AABox newBounds;
     for (uint32_t row = 0; row < rows; ++row) {
         for (uint32_t column = 0; column < columns; ++column) {
             auto &chunk = collision.chunks[static_cast<size_t>(row) * columns + column];
@@ -111,18 +153,7 @@ void Terrain::beforePhysics() {
 
             JPH::RefConst<JPH::Shape> shape;
             if (rebuild) {
-                auto mesh = data->generateChunkMesh(region, 0);
-                std::vector<Position3d> vertices;
-                vertices.reserve(mesh.vertices.size());
-                for (const auto &vertex : mesh.vertices) {
-                    const auto scaled = (vertex.position.toGlm() - origin) * scaleVector;
-                    vertices.emplace_back(scaled.x, scaled.y, scaled.z);
-                }
-                if (scaleVector.x * scaleVector.y * scaleVector.z < 0.0f) {
-                    for (size_t i = 0; i < mesh.indices.size(); i += 3)
-                        std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
-                }
-                shape = bezel::MeshCollider(vertices, mesh.indices).getJoltShape();
+                shape = cookTerrainChunk(*data, region, origin, scaleVector);
                 if (shape.GetPtr() == nullptr) {
                     complete = false;
                     continue;
@@ -131,12 +162,14 @@ void Terrain::beforePhysics() {
 
             if (exists) {
                 const JPH::BodyID bodyId(chunk.body->id.joltId);
-                wake(bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds());
+                auto affectedBounds = bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds();
                 if (rebuild)
                     bodies.SetShape(bodyId, shape.GetPtr(), false, JPH::EActivation::DontActivate);
                 if (transformChanged)
                     bodies.SetPositionAndRotationWhenChanged(
                         bodyId, translation, bodyRotation, JPH::EActivation::DontActivate);
+                affectedBounds.Encapsulate(bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds());
+                wake(affectedBounds);
             } else {
                 auto body = std::make_shared<bezel::Rigidbody>();
                 const JPH::BodyCreationSettings settings(
@@ -151,16 +184,21 @@ void Terrain::beforePhysics() {
                             .atlasId = static_cast<unsigned int>(id)};
                 body->motionType = bezel::MotionType::Static;
                 bezel_jolt::bodyIdToRigidbodyMap[bodyId] = body.get();
-                bodies.AddBody(bodyId, JPH::EActivation::DontActivate);
+                newBodies.push_back(bodyId);
+                newBounds.Encapsulate(nativeBody->GetWorldSpaceBounds());
                 chunk.body = std::move(body);
             }
 
             chunk.body->position = {position.x, position.y, position.z};
             chunk.body->rotationQuat = orientation;
             chunk.revision = heightRevision;
-            wake(bodies.GetTransformedShape(JPH::BodyID(chunk.body->id.joltId))
-                     .GetWorldSpaceBounds());
         }
+    }
+    if (!newBodies.empty()) {
+        const auto count = static_cast<int>(newBodies.size());
+        const auto batch = bodies.AddBodiesPrepare(newBodies.data(), count);
+        bodies.AddBodiesFinalize(newBodies.data(), count, batch, JPH::EActivation::DontActivate);
+        wake(newBounds);
     }
     if (complete) {
         collision.scale = scaleVector;
