@@ -142,21 +142,30 @@ class TerrainData {
   public:
     explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
 
-    uint32_t getWidth() const;
-    uint32_t getHeight() const;
+    static TerrainData fromHeightmap(const Resource &resource,
+                                     float minElevation = 0.0f,
+                                     float maxElevation = 48.0f,
+                                     Magnitude2d spacing = {1.0, 1.0});
 
-    Magnitude2d getSpacing() const;
-    Size2d getExtent() const;
+    uint32_t getWidth() const { return width; }
+    uint32_t getHeight() const { return height; }
+
+    Magnitude2d getSpacing() const { return spacing; }
+
+    Size2d getExtent() const {
+        return {(width - 1) * spacing.x, (height - 1) * spacing.y};
+    }
 
     float getElevation(uint32_t x, uint32_t z) const;
 
-    void setElevation(uint32_t x, uint32_t y, float elevation);
+    void setElevation(uint32_t x, uint32_t z, float elevation);
 
     Position3d getSamplePosition(uint32_t x, uint32_t z) const;
+    Normal3d getSampleNormal(uint32_t x, uint32_t z) const;
 
-    std::span<const float> getSamples() const;
+    std::span<const float> getSamples() const { return elevations; }
 
-    uint64_t getRevision() const;
+    uint64_t getRevision() const { return revision; }
 
   private:
     uint32_t width;
