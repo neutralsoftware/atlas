@@ -43,8 +43,10 @@ class MainScene : public Scene {
             "terrain/heightmap.png", "Heightmap", ResourceType::Heightmap);
 
         terrain = Terrain(heightmapResource);
+        terrain.move({0.0f, -20.0f, 0.0f});
         window.addObject(&terrain);
 
+        atmosphere.enable();
         atmosphere.cycle = false;
         atmosphere.useGlobalLight();
 
