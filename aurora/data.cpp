@@ -53,9 +53,9 @@ void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
     revision++;
 }
 
-TerrainData TerrainData::fromHeightmap(const Resource &resource,
-                                       float minElevation, float maxElevation,
-                                       Magnitude2d spacing) {
+std::shared_ptr<TerrainData>
+TerrainData::fromHeightmap(const Resource &resource, float minElevation,
+                           float maxElevation, Magnitude2d spacing) {
     if (resource.type != ResourceType::Heightmap) {
         throw std::invalid_argument(
             "Resource must be of type Heightmap to create TerrainData");
@@ -102,7 +102,7 @@ TerrainData TerrainData::fromHeightmap(const Resource &resource,
             std::lerp(minElevation, maxElevation, normalized);
     }
 
-    return result;
+    return std::make_shared<TerrainData>(result);
 }
 
 Position3d TerrainData::getSamplePosition(uint32_t x, uint32_t z) const {
@@ -128,4 +128,45 @@ Normal3d TerrainData::getSampleNormal(uint32_t x, uint32_t z) const {
     dz /= (up - down) * spacing.y;
 
     return Normal3d(-dx, 1.0f, -dz).normalized();
+}
+
+TerrainMeshData TerrainData::generateMesh() const {
+    TerrainMeshData mesh;
+
+    const size_t sampleCount = static_cast<size_t>(width) * height;
+
+    if (sampleCount > std::numeric_limits<uint32_t>::max()) {
+        throw std::overflow_error("Terrain is too large to generate mesh");
+    }
+
+    mesh.vertices.reserve(sampleCount);
+
+    mesh.indices.reserve((width - 1) * (height - 1) * 6);
+
+    for (uint32_t z = 0; z < height; z++) {
+        for (uint32_t x = 0; x < width; x++) {
+            mesh.vertices.push_back({
+                .position = getSamplePosition(x, z),
+                .normal = getSampleNormal(x, z),
+                .uv =
+                    {
+                        .x = static_cast<float>(x) / (width - 1),
+                        .y = static_cast<float>(z) / (height - 1),
+                    },
+            });
+        }
+    }
+
+    for (uint32_t z = 0; z < height - 1; z++) {
+        for (uint32_t x = 0; x < width - 1; x++) {
+            uint32_t a = (z * width) + x;
+            uint32_t b = a + 1;
+            uint32_t c = a + width;
+            uint32_t d = c + 1;
+
+            mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+        }
+    }
+
+    return mesh;
 }
