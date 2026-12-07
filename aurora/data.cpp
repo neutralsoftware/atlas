@@ -41,7 +41,7 @@ TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
     const auto chunkCount = static_cast<size_t>(getChunkColumns()) * getChunkRows();
     heightRevisions.resize(chunkCount);
     paintRevisions.resize(chunkCount);
-    elevationRange = glm::vec2(descriptor.initialHeight);
+    elevationRange = elevationEnvelope = glm::vec2(descriptor.initialHeight);
 }
 
 size_t TerrainData::getIndex(uint32_t x, uint32_t z) const {
@@ -97,6 +97,8 @@ void TerrainData::writeElevation(uint32_t x, uint32_t z, float elevation) {
         return;
 
     sample = elevation;
+    elevationEnvelope.x = std::min(elevationEnvelope.x, elevation);
+    elevationEnvelope.y = std::max(elevationEnvelope.y, elevation);
     ++revision;
     const auto firstChunk = [](uint32_t coordinate) {
         return coordinate > 1 ? (coordinate - 2) / chunkCells : 0u;
@@ -194,8 +196,31 @@ TerrainData::fromHeightmap(const Resource &resource, float minElevation,
             std::lerp(minElevation, maxElevation, normalized);
     }
 
-    ++result->revision;
+    result->finishSourceImport();
     return result;
+}
+
+std::shared_ptr<TerrainData>
+TerrainData::fromGenerator(const TerrainDataDescriptor &descriptor,
+                           TerrainGenerator &generator, float maxElevation) {
+    auto result = std::make_shared<TerrainData>(descriptor);
+    auto sample = result->elevations.begin();
+    for (uint32_t z = 0; z < descriptor.height; ++z) {
+        for (uint32_t x = 0; x < descriptor.width; ++x) {
+            const float elevation = std::clamp(generator.generateHeight(x, z), 0.0f, 1.0f) *
+                                    maxElevation;
+            if (!std::isfinite(elevation))
+                throw std::invalid_argument("Elevation must be finite");
+            *sample++ = elevation;
+        }
+    }
+    result->finishSourceImport();
+    return result;
+}
+
+void TerrainData::finishSourceImport() {
+    ++revision;
+    elevationEnvelope = getElevationRange();
 }
 
 Position3d TerrainData::getSamplePosition(uint32_t x, uint32_t z) const {

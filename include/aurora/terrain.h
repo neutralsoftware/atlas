@@ -198,6 +198,10 @@ class TerrainData {
     fromHeightmap(const Resource &resource, float minElevation = 0.0f,
                   float maxElevation = 48.0f, Magnitude2d spacing = {1.0, 1.0});
 
+    static std::shared_ptr<TerrainData>
+    fromGenerator(const TerrainDataDescriptor &descriptor,
+                  TerrainGenerator &generator, float maxElevation);
+
     uint32_t getWidth() const { return width; }
     uint32_t getHeight() const { return height; }
 
@@ -223,6 +227,7 @@ class TerrainData {
 
     uint64_t getRevision() const { return revision; }
     glm::vec2 getElevationRange() const;
+    glm::vec2 getConservativeElevationRange() const { return elevationEnvelope; }
 
     static constexpr uint32_t chunkCells = 32;
     static constexpr uint32_t lodCount = 6;
@@ -248,6 +253,7 @@ class TerrainData {
         float offset;
     };
     std::unordered_map<size_t, SculptSample> sculptSamples;
+    glm::vec2 elevationEnvelope{0.0f};
     mutable glm::vec2 elevationRange{0.0f};
     mutable uint64_t elevationRangeRevision = 0;
     std::unordered_map<size_t, TerrainPaint> paintSamples;
@@ -255,6 +261,7 @@ class TerrainData {
     uint64_t paintRevision = 0;
 
     size_t getIndex(uint32_t x, uint32_t z) const;
+    void finishSourceImport();
     void writeElevation(uint32_t x, uint32_t z, float elevation);
 };
 
@@ -526,6 +533,7 @@ class Terrain : public GameObject {
 
     glm::vec4 brushPreview{0.0f};
     std::vector<Chunk> chunks;
+    std::unordered_map<uint32_t, std::shared_ptr<opal::Buffer>> chunkIndexBuffers;
     void resetChunks();
     bool hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const;
     uint64_t drawnHeightRevision = 0;
