@@ -34,6 +34,8 @@
 #include <utility>
 #include <vector>
 
+class Terrain;
+
 using CoreWindowReference = SDL_Window *;
 using CoreMonitorReference = SDL_DisplayID;
 
@@ -471,6 +473,8 @@ class Window {
     float changeEditorTransformSnapIncrement(float factor);
     GameObject *getSelectedEditorObject() const { return selectedEditorObject; }
     unsigned int getSelectedEditorObjectId() const;
+    std::optional<glm::vec3> editorTerrainHit(const Terrain &terrain, float x, float y,
+                                               float *depth = nullptr);
     void selectEditorObject(GameObject *object, bool focusCamera = false);
     void focusEditorObjects(const std::vector<GameObject *> &objects);
     void setEditorObjectParent(GameObject *child, GameObject *parent);

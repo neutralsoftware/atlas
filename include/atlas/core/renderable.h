@@ -168,6 +168,7 @@ class Renderable {
      */
     virtual bool canUseDeferredRendering() { return true; };
     virtual void beforePhysics() {}
+    virtual void onRemovedFromWorld() {}
 
     /**
      * @brief Whether the object should be included in depth of field

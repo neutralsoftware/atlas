@@ -18,14 +18,25 @@
 #include "atlas/workspace.h"
 #include "aurora/procedural.h"
 #include "opal/opal.h"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 class Biome;
+
+namespace bezel {
+class PhysicsWorld;
+struct Rigidbody;
+}
 
 typedef unsigned int BufferIndex;
 /**
@@ -124,10 +135,134 @@ class Biome {
     Biome(const std::string &biomeName = "", const Color &biomeColor = Color())
         : name(biomeName), color(biomeColor) {}
 
+    float minSlope = -1.0f;
+    float maxSlope = -1.0f;
+    float heightBlend = 4.0f;
+    float slopeBlend = 0.1f;
+    float textureSize = 8.0f;
+
     /**
      * @brief Optional hook executed before the biome is rasterized.
      */
     BiomeFunction condition = [](Biome &) { return; };
+};
+
+struct TerrainVertex {
+    Position3d position;
+    Normal3d normal;
+    Position2d uv;
+    Position3d morphTarget;
+    Normal3d morphNormal;
+};
+
+struct TerrainMeshData {
+    std::vector<TerrainVertex> vertices;
+    std::vector<uint32_t> indices;
+};
+
+using TerrainPaint = std::array<uint8_t, 4>;
+
+enum class TerrainBrushMode { Raise, Lower, Smooth, Flatten, Paint, Erase };
+
+struct TerrainBrush {
+    TerrainBrushMode mode;
+    float radius;
+    float strength;
+    uint32_t layer = 0;
+    std::optional<float> flattenHeight;
+};
+
+struct TerrainSampleEdit {
+    uint32_t x, z;
+    float heightOffset;
+    TerrainPaint paint;
+};
+
+struct TerrainChunkRegion {
+    uint32_t x, z, endX, endZ;
+};
+
+struct TerrainDataDescriptor {
+    uint32_t width = 129;
+    uint32_t height = 129;
+
+    Magnitude2d spacing = {.x = 1.0f, .y = 1.0f};
+    float initialHeight = 0.0f;
+};
+
+class TerrainData {
+  public:
+    explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
+
+    static std::shared_ptr<TerrainData>
+    fromHeightmap(const Resource &resource, float minElevation = 0.0f,
+                  float maxElevation = 48.0f, Magnitude2d spacing = {1.0, 1.0});
+
+    static std::shared_ptr<TerrainData>
+    fromGenerator(const TerrainDataDescriptor &descriptor,
+                  TerrainGenerator &generator, float maxElevation);
+
+    uint32_t getWidth() const { return width; }
+    uint32_t getHeight() const { return height; }
+
+    Magnitude2d getSpacing() const { return spacing; }
+
+    Size2d getExtent() const {
+        return {(width - 1) * spacing.x, (height - 1) * spacing.y};
+    }
+
+    float getElevation(uint32_t x, uint32_t z) const;
+    TerrainPaint getPaint(uint32_t x, uint32_t z) const;
+    void setPaint(uint32_t x, uint32_t z, const TerrainPaint &weights);
+    uint64_t getPaintRevision(uint32_t column, uint32_t row) const;
+
+    void setElevation(uint32_t x, uint32_t z, float elevation);
+    float getHeightOffset(uint32_t x, uint32_t z) const;
+    void setHeightOffset(uint32_t x, uint32_t z, float offset);
+
+    Position3d getSamplePosition(uint32_t x, uint32_t z) const;
+    Normal3d getSampleNormal(uint32_t x, uint32_t z) const;
+
+    std::span<const float> getSamples() const { return elevations; }
+
+    uint64_t getRevision() const { return revision; }
+    glm::vec2 getElevationRange() const;
+    glm::vec2 getConservativeElevationRange() const { return elevationEnvelope; }
+
+    static constexpr uint32_t chunkCells = 32;
+    static constexpr uint32_t lodCount = 6;
+    uint32_t getChunkColumns() const { return (width - 2) / chunkCells + 1; }
+    uint32_t getChunkRows() const { return (height - 2) / chunkCells + 1; }
+    TerrainChunkRegion getChunkRegion(uint32_t column, uint32_t row) const;
+    uint64_t getHeightRevision(uint32_t column, uint32_t row) const;
+    TerrainMeshData generateChunkMesh(TerrainChunkRegion region, uint32_t lod) const;
+    TerrainMeshData generateMesh() const;
+
+  private:
+    uint32_t width;
+    uint32_t height;
+
+    Magnitude2d spacing;
+
+    std::vector<float> elevations;
+
+    uint64_t revision = 0;
+    std::vector<uint64_t> heightRevisions;
+    struct SculptSample {
+        float base;
+        float offset;
+    };
+    std::unordered_map<size_t, SculptSample> sculptSamples;
+    glm::vec2 elevationEnvelope{0.0f};
+    mutable glm::vec2 elevationRange{0.0f};
+    mutable uint64_t elevationRangeRevision = 0;
+    std::unordered_map<size_t, TerrainPaint> paintSamples;
+    std::vector<uint64_t> paintRevisions;
+    uint64_t paintRevision = 0;
+
+    size_t getIndex(uint32_t x, uint32_t z) const;
+    void finishSourceImport();
+    void writeElevation(uint32_t x, uint32_t z, float elevation);
 };
 
 /**
@@ -147,10 +282,6 @@ class Biome {
 class Terrain : public GameObject {
   public:
     /**
-     * @brief Heightmap resource used when the terrain is loaded from disk.
-     */
-    Resource heightmap;
-    /**
      * @brief Procedurally generated moisture data encoded as a texture.
      */
     Texture moistureTexture;
@@ -158,24 +289,6 @@ class Terrain : public GameObject {
      * @brief Procedurally generated temperature data encoded as a texture.
      */
     Texture temperatureTexture;
-    /**
-     * @brief Active terrain height generator when not using a heightmap.
-     */
-    std::shared_ptr<TerrainGenerator> generator;
-
-    /**
-     * @brief Indicates whether this terrain originated from a heightmap file.
-     */
-    bool createdWithMap = false;
-
-    /**
-     * @brief Number of vertices along the X axis.
-     */
-    int width = 0;
-    /**
-     * @brief Number of vertices along the Z axis.
-     */
-    int height = 0;
 
     /**
      * @brief Renders the terrain patches.
@@ -186,6 +299,11 @@ class Terrain : public GameObject {
      * @brief Builds buffers, materials, and generator data.
      */
     void initialize() override;
+    std::shared_ptr<TerrainData> generateData() const;
+    void prepareData();
+    void replaceData(std::shared_ptr<TerrainData> replacement);
+    void beforePhysics() override;
+    void onRemovedFromWorld() override;
 
     /**
      * @brief Indicates if the renderer should attempt deferred shading paths.
@@ -210,6 +328,8 @@ class Terrain : public GameObject {
     /**
      * @brief Registers a biome definition for later map generation.
      */
+    static constexpr size_t maxBiomeLayers = TerrainPaint{}.size();
+    static const std::array<Biome, maxBiomeLayers> &defaultBiomes();
     void addBiome(const Biome &biome) { this->biomes.push_back(biome); };
 
     /**
@@ -217,21 +337,30 @@ class Terrain : public GameObject {
      *
      * @param heightmapResource Resource pointing to the heightmap image.
      */
-    Terrain(Resource heightmapResource)
-        : heightmap(std::move(heightmapResource)), createdWithMap(true) {};
-    /**
-     * @brief Creates a procedurally generated terrain.
-     *
-     * @param generator Height generator instance used to synthesize data.
-     * @param width Width of the generated grid in vertices.
-     * @param height Height of the generated grid in vertices.
-     */
+    explicit Terrain(const Resource &heightmapResource)
+        : heightmap(heightmapResource), createdWithMap(true),
+          data(TerrainData::fromHeightmap(heightmapResource)) {}
+
+    explicit Terrain(std::shared_ptr<TerrainData> data)
+        : data(std::move(data)) {
+        if (!this->data) {
+            throw std::invalid_argument("Terrain requires valid terrain data");
+        }
+    }
+
     template <typename T>
-        requires std::is_base_of<TerrainGenerator, T>::value
+        requires std::is_base_of_v<TerrainGenerator, T>
     Terrain(T generator, int width = 512, int height = 512)
-        : generator(std::make_shared<T>(generator)), width(width),
-          height(height){};
+        : generator(std::make_shared<T>(std::move(generator))), width(width),
+          height(height) {}
+
     Terrain() = default;
+
+    Resource heightmap;
+    std::shared_ptr<TerrainGenerator> generator;
+    bool createdWithMap = false;
+    int width = 129;
+    int height = 129;
 
     /**
      * @brief LOD resolution multiplier controlling tessellation density.
@@ -346,31 +475,99 @@ class Terrain : public GameObject {
      */
     float seaLevel = 16.f;
 
+    Magnitude2d sampleSpacing{1.0f, 1.0f};
+    void setCollisionFocus(std::optional<Position3d> center, float radius = 96.0f);
+
+    bool collisionEnabled = true;
+    float lodDistance = 96.0f;
+    float renderDistance = 2048.0f;
+
+    const glm::mat4 &getModelMatrix() const { return model; }
+    bool getWorldBounds(glm::vec3 &minimum, glm::vec3 &maximum) const;
+    std::optional<glm::vec3> intersectSurface(const glm::vec3 &start,
+                                              const glm::vec3 &end) const;
+    std::vector<TerrainSampleEdit> applyBrush(glm::vec3 localHit,
+                                              const TerrainBrush &brush);
+    void setBrushPreview(std::optional<glm::vec3> localHit, float radius = 0.0f);
+
+    TerrainData &getData() { return *data; }
+    const TerrainData &getData() const { return *data; }
+
   private:
-    std::shared_ptr<opal::DrawingState> drawingState;
-    std::shared_ptr<opal::Buffer> vertexBuffer;
-    ShaderProgram terrainShader;
+    struct CollisionFocus {
+        glm::vec3 center;
+        float radius;
+    };
+    std::optional<CollisionFocus> collisionFocus;
 
-    Texture terrainTexture;
-    Texture biomesTexture;
-    Texture moistureMapTexture;
-    Texture temperatureMapTexture;
+    struct CollisionState {
+        struct Range {
+            uint32_t firstColumn = 0, firstRow = 0;
+            uint32_t endColumn = 0, endRow = 0;
 
+            bool contains(uint32_t column, uint32_t row) const {
+                return column >= firstColumn && column < endColumn &&
+                       row >= firstRow && row < endRow;
+            }
+            bool operator==(const Range &) const = default;
+        };
+        Range range;
+        struct ChunkBody {
+            std::shared_ptr<bezel::Rigidbody> body;
+            uint64_t revision = 0;
+        };
+
+        std::weak_ptr<bezel::PhysicsWorld> world;
+        std::vector<ChunkBody> chunks;
+        glm::mat4 transform{0.0f};
+        glm::vec3 scale{0.0f};
+        uint64_t revision = 0;
+        bool complete = false;
+
+        CollisionState() = default;
+        CollisionState(const CollisionState &) {}
+        CollisionState &operator=(const CollisionState &other);
+        ~CollisionState();
+        void clear();
+    } collision;
+
+    struct ChunkLod {
+        std::shared_ptr<opal::DrawingState> state;
+        uint32_t vertexCount = 0;
+        uint32_t indexCount = 0;
+        uint64_t revision = 0;
+        uint64_t lastUsed = 0;
+    };
+
+    struct Chunk {
+        TerrainChunkRegion region;
+        glm::vec3 minimum;
+        glm::vec3 maximum;
+        uint64_t boundsRevision = 0;
+        bool boundsReady = false;
+        uint64_t paintRevision = 0;
+        std::shared_ptr<opal::Texture> paintTexture;
+        std::array<ChunkLod, TerrainData::lodCount> lods;
+    };
+
+    glm::vec4 brushPreview{0.0f};
+    std::vector<Chunk> chunks;
+    std::unordered_map<uint32_t, std::shared_ptr<opal::Buffer>> chunkIndexBuffers;
+    void resetChunks();
+    bool hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const;
+    uint64_t drawnHeightRevision = 0;
+    uint64_t renderTick = 0;
+    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
+    std::shared_ptr<opal::Pipeline> terrainPipeline;
+    std::shared_ptr<opal::Texture> whiteTexture;
+    std::shared_ptr<opal::Texture> emptyPaintTexture;
+    void updateChunkPaint(Chunk &chunk);
+    void bindTerrainMaterials();
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
 
-    std::vector<float> vertices;
-    std::vector<uint8_t> moistureData;
-    std::vector<uint8_t> temperatureData;
-
-    unsigned int patch_count;
-    unsigned int rez;
-
-    void generateBiomes(unsigned char *heightmapData, int width, int height,
-                        int nChannels);
-    void generateMaps(unsigned char *heightmapData, int width, int height,
-                      int generationParameter, int nChannels);
+    std::shared_ptr<TerrainData> data;
 };
 
 namespace aurora {

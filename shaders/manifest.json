@@ -85,6 +85,18 @@
       "symbol": "SKYBOX_FRAG"
     },
     {
+      "source": "simple/terrain.slang",
+      "stage": "vertex",
+      "entry": "vertexMain",
+      "symbol": "TERRAIN_VERT"
+    },
+    {
+      "source": "simple/terrain.slang",
+      "stage": "fragment",
+      "entry": "fragmentMain",
+      "symbol": "TERRAIN_FRAG"
+    },
+    {
       "source": "effects/ssr.slang",
       "stage": "fragment",
       "entry": "fragmentMain",

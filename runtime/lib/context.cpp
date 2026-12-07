@@ -31,6 +31,7 @@
 #include "graphite/text.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -1476,7 +1477,7 @@ parseTerrainGenerator(const json &value, const std::string &baseDir) {
                              algorithm);
 }
 
-void appendBiomeList(Terrain &terrain, const json &value,
+std::vector<Biome> loadTerrainBiomes(const json &value,
                      const std::string &baseDir) {
     JsonDefinition definition = loadJsonDefinition(value, baseDir);
 
@@ -1492,6 +1493,7 @@ void appendBiomeList(Terrain &terrain, const json &value,
             "Biome definition must provide a biomes array");
     }
 
+    std::vector<Biome> layers;
     for (const auto &biomeData : *biomesNode) {
         if (!biomeData.is_object()) {
             throw std::runtime_error("Biome entry must be an object");
@@ -1505,6 +1507,11 @@ void appendBiomeList(Terrain &terrain, const json &value,
             tryReadBoolAny(biomeData, {"useTexture"}, explicitUseTexture);
         tryReadFloatAny(biomeData, {"minHeight"}, biome.minHeight);
         tryReadFloatAny(biomeData, {"maxHeight"}, biome.maxHeight);
+        tryReadFloatAny(biomeData, {"minSlope"}, biome.minSlope);
+        tryReadFloatAny(biomeData, {"maxSlope"}, biome.maxSlope);
+        tryReadFloatAny(biomeData, {"heightBlend"}, biome.heightBlend);
+        tryReadFloatAny(biomeData, {"slopeBlend"}, biome.slopeBlend);
+        tryReadFloatAny(biomeData, {"textureSize"}, biome.textureSize);
         tryReadFloatAny(biomeData, {"minMoisture"}, biome.minMoisture);
         tryReadFloatAny(biomeData, {"maxMoisture"}, biome.maxMoisture);
         tryReadFloatAny(biomeData, {"minTemperature"}, biome.minTemperature);
@@ -1520,9 +1527,106 @@ void appendBiomeList(Terrain &terrain, const json &value,
             biome.useTexture = explicitUseTexture;
         }
 
-        terrain.addBiome(biome);
+        layers.push_back(std::move(biome));
+    }
+    return layers;
+}
+
+void readTerrainSource(Terrain &terrain, const json &source, const std::string &baseDir) {
+    if (const auto *heightmap = findField(source, {"heightmap"});
+        heightmap && !heightmap->is_null() && !isEmptyStringValue(*heightmap)) {
+        terrain.heightmap = createRuntimeResource(baseDir, heightmap->get<std::string>(),
+                                                 ResourceType::Image, "runtime-heightmap");
+        terrain.createdWithMap = true;
+    }
+
+    if (const auto *generator = findField(source, {"generator"});
+        generator && !generator->is_null() && !isEmptyStringValue(*generator))
+        terrain.generator = parseTerrainGenerator(*generator, baseDir);
+
+    tryReadIntAny(source, {"width"}, terrain.width);
+    tryReadIntAny(source, {"height"}, terrain.height);
+    tryReadFloatAny(source, {"maxPeak"}, terrain.maxPeak);
+    if (const auto *spacing = findField(source, {"spacing"}); spacing && !spacing->is_null()) {
+        if (!spacing->is_array() || spacing->size() != 2)
+            throw std::invalid_argument("Terrain spacing requires two numbers");
+        terrain.sampleSpacing = {spacing->at(0).get<float>(), spacing->at(1).get<float>()};
     }
 }
+
+json defaultTerrainBiomeDefinitions() {
+    json layers = json::array();
+    for (const auto &layer : Terrain::defaultBiomes()) {
+        layers.push_back({
+            {"name", layer.name},
+            {"color", {layer.color.r, layer.color.g, layer.color.b, layer.color.a}},
+            {"texture", ""},
+            {"textureSize", layer.textureSize},
+            {"minHeight", layer.minHeight},
+            {"maxHeight", layer.maxHeight},
+            {"minSlope", layer.minSlope},
+            {"maxSlope", layer.maxSlope},
+            {"heightBlend", layer.heightBlend},
+            {"slopeBlend", layer.slopeBlend},
+        });
+    }
+    return layers;
+}
+
+std::pair<uint32_t, uint32_t> terrainSampleCoordinates(const std::string &key) {
+    const auto *start = key.data();
+    const auto *end = start + key.size();
+    uint32_t x = 0;
+    uint32_t z = 0;
+    const auto [comma, xError] = std::from_chars(start, end, x);
+    if (xError != std::errc{} || comma == end || *comma != ',')
+        throw std::invalid_argument("Invalid terrain sample coordinates");
+    const auto [last, zError] = std::from_chars(comma + 1, end, z);
+    if (zError != std::errc{} || last != end)
+        throw std::invalid_argument("Invalid terrain sample coordinates");
+    return {x, z};
+}
+
+void applyTerrainEdits(TerrainData &data, const json &edits) {
+    if (!edits.is_object())
+        throw std::invalid_argument("Terrain edits require an object");
+
+    std::vector<TerrainSampleEdit> changes;
+    changes.reserve(edits.size());
+    for (const auto &[key, value] : edits.items()) {
+        const auto [x, z] = terrainSampleCoordinates(key);
+        const bool inBounds = x < data.getWidth() && z < data.getHeight();
+        if (value.is_null()) {
+            if (inBounds)
+                changes.push_back({x, z, 0.0f, {}});
+            continue;
+        }
+        if (!value.is_array() || value.size() != 5 || !value[0].is_number())
+            throw std::invalid_argument("Invalid terrain sample edit");
+        TerrainSampleEdit edit{x, z, value[0].get<float>(), {}};
+        if (!std::isfinite(edit.heightOffset))
+            throw std::invalid_argument("Invalid terrain height offset");
+
+        int coverage = 0;
+        for (size_t layer = 0; layer < edit.paint.size(); ++layer) {
+            const auto &weight = value[layer + 1];
+            if (!weight.is_number_integer() || weight < 0 || weight > 255)
+                throw std::invalid_argument("Invalid terrain paint weight");
+            edit.paint[layer] = weight.get<uint8_t>();
+            coverage += edit.paint[layer];
+        }
+        if (coverage > 255)
+            throw std::invalid_argument("Terrain paint exceeds full coverage");
+        if (inBounds)
+            changes.push_back(edit);
+    }
+
+    for (const auto &edit : changes) {
+        data.setHeightOffset(edit.x, edit.z, edit.heightOffset);
+        data.setPaint(edit.x, edit.z, edit.paint);
+    }
+}
+
 
 std::optional<std::string>
 findCubemapFace(const std::string &directory,
@@ -5036,14 +5140,7 @@ createRenderable(Context &context, const json &objectData,
                            generatedIndex);
         context.objects.push_back(object);
 
-        if (const json *heightmapField = findField(objectData, {"heightmap"});
-            heightmapField != nullptr && !isEmptyStringValue(*heightmapField)) {
-            std::string heightmapPath = heightmapField->get<std::string>();
-            object->heightmap =
-                createRuntimeResource(baseDir, heightmapPath,
-                                      ResourceType::Image, "runtime-heightmap");
-            object->createdWithMap = true;
-        }
+        readTerrainSource(*object, objectData, baseDir);
 
         if (const json *moistureField =
                 findField(objectData, {"moistureTexture"});
@@ -5060,27 +5157,23 @@ createRenderable(Context &context, const json &objectData,
                 *temperatureField, baseDir, TextureType::Color, false);
         }
 
-        if (const json *generatorField = findField(objectData, {"generator"});
-            generatorField != nullptr && !generatorField->is_null() &&
-            !isEmptyStringValue(*generatorField)) {
-            object->generator = parseTerrainGenerator(*generatorField, baseDir);
-        }
-
-        tryReadIntAny(objectData, {"width"}, object->width);
-        tryReadIntAny(objectData, {"height"}, object->height);
-
         int resolution = static_cast<int>(object->resolution);
-        if (tryReadIntAny(objectData, {"resolution"}, resolution)) {
-            object->resolution = static_cast<unsigned int>(resolution);
-        }
-
-        tryReadFloatAny(objectData, {"maxPeak"}, object->maxPeak);
+        if (tryReadIntAny(objectData, {"resolution"}, resolution))
+            object->resolution = static_cast<unsigned int>(std::max(resolution, 1));
+        tryReadBoolAny(objectData, {"collisionEnabled"}, object->collisionEnabled);
+        tryReadFloatAny(objectData, {"lodDistance"}, object->lodDistance);
+        tryReadFloatAny(objectData, {"renderDistance"}, object->renderDistance);
         tryReadFloatAny(objectData, {"minPeak", "seaLevel"}, object->seaLevel);
 
         if (const json *biomesField = findField(objectData, {"biomes"});
             biomesField != nullptr && !biomesField->is_null() &&
             !isEmptyStringValue(*biomesField)) {
-            appendBiomeList(*object, *biomesField, baseDir);
+            object->biomes = loadTerrainBiomes(*biomesField, baseDir);
+        }
+
+        if (const auto *edits = findField(objectData, {"terrainEdits"}); edits != nullptr) {
+            object->prepareData();
+            applyTerrainEdits(object->getData(), *edits);
         }
 
         applyTransform(*object, objectData);
@@ -5535,6 +5628,8 @@ std::string editorObjectType(const Context &context, GameObject &object) {
 
 bool editorObjectWorldBounds(GameObject &object, glm::vec3 &minimum,
                              glm::vec3 &maximum) {
+    if (auto *terrain = dynamic_cast<Terrain *>(&object))
+        return terrain->getWorldBounds(minimum, maximum);
     if (auto *model = dynamic_cast<Model *>(&object)) {
         bool found = false;
         for (const auto &child : model->getObjects()) {
@@ -5785,6 +5880,27 @@ json editorObjectJson(const Context &context, GameObject &object,
     } else {
         node["properties"] = json::object();
     }
+    if (auto *terrain = dynamic_cast<Terrain *>(&object)) {
+        auto &properties = node["properties"];
+        properties.erase("terrainEdits");
+        const json defaults{
+            {"heightmap", ""},
+            {"width", terrain->width},
+            {"height", terrain->height},
+            {"spacing", {terrain->sampleSpacing.x, terrain->sampleSpacing.y}},
+            {"maxPeak", terrain->maxPeak},
+            {"lodDistance", terrain->lodDistance},
+            {"renderDistance", terrain->renderDistance},
+            {"collisionEnabled", terrain->collisionEnabled},
+            {"generator", ""},
+        };
+        for (const auto &[key, value] : defaults.items()) {
+            if (!properties.contains(key))
+                properties[key] = value;
+        }
+        if (terrain->biomes.empty())
+            properties["biomes"] = defaultTerrainBiomeDefinitions();
+    }
     if (auto *emitter = dynamic_cast<ParticleEmitter *>(&object)) {
         auto &properties = node["properties"];
         const auto direction = emitter->getRotation().toGlmQuat() *
@@ -5968,6 +6084,67 @@ bool Context::renameObject(int id, const std::string &name) {
     return true;
 }
 
+std::vector<std::string> Context::terrainLayerNames(int id) const {
+    auto *terrain = dynamic_cast<Terrain *>(findContextObject(*this, id));
+    std::vector<std::string> names;
+    if (terrain) {
+        const auto append = [&](const Biome &layer) {
+            names.push_back(layer.name.empty() ? "Layer " + std::to_string(names.size() + 1) :
+                                                layer.name);
+        };
+        if (terrain->biomes.empty()) {
+            for (const auto &layer : Terrain::defaultBiomes())
+                append(layer);
+        } else {
+            for (size_t i = 0; i < std::min(terrain->biomes.size(), Terrain::maxBiomeLayers); ++i)
+                append(terrain->biomes[i]);
+        }
+    }
+    return names;
+}
+
+bool Context::terrainBrush(int id, float x, float y, TerrainBrush &brush,
+                           json *before, json *after) {
+    auto *terrain = dynamic_cast<Terrain *>(findContextObject(*this, id));
+    if (!terrain || !window || window->getSelectedEditorObject() != terrain)
+        return false;
+
+    const auto hit = window->editorTerrainHit(*terrain, x, y);
+    terrain->setBrushPreview(hit, brush.radius);
+    if (!before || !after || !hit)
+        return false;
+
+    if (brush.mode == TerrainBrushMode::Flatten && !brush.flattenHeight)
+        brush.flattenHeight = hit->y;
+    const auto changes = terrain->applyBrush(*hit, brush);
+    if (changes.empty())
+        return false;
+
+    auto &edits = editorObjectSourceData[id]["terrainEdits"];
+    if (!edits.is_object())
+        edits = json::object();
+    for (const auto &change : changes) {
+        const auto key = std::to_string(change.x) + "," + std::to_string(change.z);
+        if (!before->contains(key))
+            (*before)[key] = edits.value(key, json(nullptr));
+
+        if (change.heightOffset == 0.0f && change.paint == TerrainPaint{}) {
+            edits.erase(key);
+            (*after)[key] = nullptr;
+        } else {
+            edits[key] = {change.heightOffset, change.paint[0], change.paint[1],
+                          change.paint[2], change.paint[3]};
+            (*after)[key] = edits[key];
+        }
+    }
+    return true;
+}
+
+void Context::clearTerrainBrush(int id) {
+    if (auto *terrain = dynamic_cast<Terrain *>(findContextObject(*this, id)))
+        terrain->setBrushPreview(std::nullopt);
+}
+
 bool Context::setObjectProperty(int id, const std::string &component,
                                 int componentIndex,
                                 const std::string &propertyPath,
@@ -5979,6 +6156,36 @@ bool Context::setObjectProperty(int id, const std::string &component,
     WindowActivationScope activeWindow(*window);
 
     const std::string normalizedComponent = normalizeToken(component);
+    if (normalizedComponent == "terrainstroke") {
+        auto *terrain = dynamic_cast<Terrain *>(object);
+        if (!terrain || !value.is_object())
+            return false;
+        auto &stored = editorObjectSourceData[id]["terrainEdits"];
+        if (!stored.is_object())
+            stored = json::object();
+        json changes = json::object();
+        for (const auto &[key, sample] : value.items()) {
+            if (stored.value(key, json(nullptr)) != sample)
+                changes[key] = sample;
+        }
+        if (!changes.empty()) {
+            try {
+                terrain->prepareData();
+                applyTerrainEdits(terrain->getData(), changes);
+            } catch (const std::exception &error) {
+                if (errorReporter)
+                    errorReporter(error.what());
+                return false;
+            }
+            for (const auto &[key, sample] : changes.items()) {
+                if (sample.is_null())
+                    stored.erase(key);
+                else
+                    stored[key] = sample;
+            }
+        }
+        return true;
+    }
     if (normalizedComponent == "transform") {
         Position3d vector;
         if (!readEditorVec3(value, vector)) {
@@ -6062,6 +6269,84 @@ bool Context::setObjectProperty(int id, const std::string &component,
         json &source = editorLightSourceData.contains(id)
                            ? editorLightSourceData[id]
                            : editorObjectSourceData[id];
+        if (auto *terrain = dynamic_cast<Terrain *>(object)) {
+            const auto path = propertyPath.starts_with('/') ? propertyPath : "/" + propertyPath;
+            const auto field = path.substr(1, path.find('/', 1) - 1);
+            json updated = source;
+            try {
+                if (field == "biomes") {
+                    if (path != "/biomes" && terrain->biomes.empty())
+                        updated["biomes"] = defaultTerrainBiomeDefinitions();
+                    if (!setJsonProperty(updated, path, value))
+                        return false;
+                    if (value.is_string() && !isEmptyStringValue(value) &&
+                        (path == "/biomes" || path.ends_with("/texture"))) {
+                        const std::filesystem::path resolved =
+                            resolveRuntimePath(sceneDir, value.get<std::string>());
+                        const auto relative = resolved.lexically_relative(sceneDir);
+                        setJsonProperty(updated, path,
+                                        (relative.empty() ? resolved : relative).generic_string());
+                    }
+                    auto layers = updated["biomes"].is_null() ||
+                                  isEmptyStringValue(updated["biomes"])
+                        ? std::vector<Biome>{} : loadTerrainBiomes(updated["biomes"], sceneDir);
+                    terrain->biomes = std::move(layers);
+                } else if (field == "collisionEnabled") {
+                    if (!value.is_boolean())
+                        return false;
+                    terrain->collisionEnabled = value.get<bool>();
+                    if (!terrain->collisionEnabled)
+                        terrain->onRemovedFromWorld();
+                    updated[field] = value;
+                } else if (field == "lodDistance" || field == "renderDistance") {
+                    if (!value.is_number())
+                        return false;
+                    const float distance = value.get<float>();
+                    if (!std::isfinite(distance) || distance < 0.0f ||
+                        (field == "lodDistance" && distance < 1.0f))
+                        return false;
+                    (field == "lodDistance" ? terrain->lodDistance : terrain->renderDistance) =
+                        distance;
+                    updated[field] = value;
+                } else if (field == "width" || field == "height" || field == "spacing" ||
+                           field == "heightmap" || field == "generator" || field == "maxPeak") {
+                    updated["spacing"] = updated.value(
+                        "spacing", json::array({terrain->sampleSpacing.x, terrain->sampleSpacing.y}));
+                    if (!setJsonProperty(updated, path, value))
+                        return false;
+                    if (field == "heightmap" && value.is_string() && !isEmptyStringValue(value)) {
+                        const std::filesystem::path resolved = resolveRuntimePath(sceneDir, value.get<std::string>());
+                        const auto relative = resolved.lexically_relative(sceneDir);
+                        updated[field] = (relative.empty() ? resolved : relative).generic_string();
+                    }
+                    Terrain candidate;
+                    readTerrainSource(candidate, updated, sceneDir);
+                    if (candidate.width < 2 || candidate.height < 2 ||
+                        (!candidate.createdWithMap &&
+                         static_cast<uint64_t>(candidate.width) * candidate.height > 16777216) ||
+                        !std::isfinite(candidate.maxPeak))
+                        return false;
+                    auto replacement = candidate.generateData();
+                    applyTerrainEdits(*replacement, updated.value("terrainEdits", json::object()));
+                    terrain->replaceData(std::move(replacement));
+                    terrain->heightmap = std::move(candidate.heightmap);
+                    terrain->createdWithMap = candidate.createdWithMap;
+                    terrain->generator = std::move(candidate.generator);
+                    terrain->width = candidate.width;
+                    terrain->height = candidate.height;
+                    terrain->maxPeak = candidate.maxPeak;
+                    terrain->sampleSpacing = candidate.sampleSpacing;
+                } else {
+                    return false;
+                }
+            } catch (const std::exception &error) {
+                if (errorReporter)
+                    errorReporter(error.what());
+                return false;
+            }
+            source = std::move(updated);
+            return true;
+        }
         if (auto *emitter = dynamic_cast<ParticleEmitter *>(object)) {
             const std::string pointerPath =
                 propertyPath.starts_with('/') ? propertyPath : "/" + propertyPath;
@@ -6994,11 +7279,6 @@ int Context::createObject(const std::string &type, const std::string &name) {
         sceneType = "terrain";
         fallbackName = "Terrain";
         auto terrain = std::make_shared<Terrain>();
-        terrain->width = 32;
-        terrain->height = 32;
-        terrain->resolution = 64;
-        terrain->maxPeak = 1.0f;
-        terrain->seaLevel = 0.0f;
         object = terrain;
         solidType.clear();
     } else if (solidType == "pointlight" || solidType == "light") {
@@ -7136,6 +7416,13 @@ int Context::createObject(const std::string &type, const std::string &name) {
                       {"scale", vec3ToJson(object->getScale())}});
     if (!solidType.empty()) {
         editorObjectSourceData[id]["solid_type"] = solidType;
+    }
+    if (auto *terrain = dynamic_cast<Terrain *>(object.get())) {
+        auto &source = editorObjectSourceData[id];
+        source["width"] = terrain->width;
+        source["height"] = terrain->height;
+        source["maxPeak"] = terrain->maxPeak;
+        source["seaLevel"] = terrain->seaLevel;
     }
     editorComponentData[id] = json::array();
     editorComponentBaseDirs[id] = {};

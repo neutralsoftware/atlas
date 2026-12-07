@@ -266,6 +266,13 @@ void CompoundObject::beforePhysics() {
     }
 }
 
+void CompoundObject::onRemovedFromWorld() {
+    for (auto *obj : objects) {
+        if (obj != nullptr)
+            obj->onRemovedFromWorld();
+    }
+}
+
 bool CompoundObject::canCastShadows() const {
     return std::ranges::any_of(objects, [](const auto *obj) {
         return obj != nullptr && obj->canCastShadows();
