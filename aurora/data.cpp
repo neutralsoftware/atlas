@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -162,42 +163,50 @@ TerrainData::fromHeightmap(const Resource &resource, float minElevation,
             "maxElevation and both must be finite");
     }
 
+#ifdef _WIN32
+    auto *input = _wfopen(resource.path.c_str(), L"rb");
+#else
+    auto *input = std::fopen(resource.path.c_str(), "rb");
+#endif
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(input, std::fclose);
+    if (!file)
+        throw std::runtime_error("Could not open terrain heightmap: " +
+                                 resource.path.string());
+
     int width = 0;
     int height = 0;
     int channels = 0;
-
     stbi_set_flip_vertically_on_load(false);
+    const auto import = [&](auto *decoded, float maxSample) {
+        using Sample = std::remove_pointer_t<decltype(decoded)>;
+        std::unique_ptr<Sample, decltype(&stbi_image_free)> pixels(decoded, stbi_image_free);
+        if (!pixels)
+            throw std::runtime_error("Could not decode terrain heightmap: " +
+                                     resource.path.string());
+        if (width < 2 || height < 2)
+            throw std::invalid_argument("Invalid heightmap dimensions");
 
-    std::unique_ptr<stbi_us, decltype(&stbi_image_free)> pixels(
-        stbi_load_16(resource.path.string().c_str(), &width, &height, &channels,
-                     STBI_grey),
-        stbi_image_free);
+        auto result = std::make_shared<TerrainData>(TerrainDataDescriptor{
+            .width = static_cast<uint32_t>(width),
+            .height = static_cast<uint32_t>(height),
+            .spacing = spacing,
+        });
+        for (size_t i = 0; i < result->elevations.size(); ++i) {
+            const auto normalized = static_cast<float>(pixels.get()[i]) / maxSample;
+            result->elevations[i] = std::lerp(minElevation, maxElevation, normalized);
+        }
+        result->finishSourceImport();
+        return result;
+    };
 
-    if (!pixels) {
-        throw std::runtime_error("Could not load terrain heightmap: " +
-                                 resource.path.string());
+    if (stbi_is_16_bit_from_file(file.get())) {
+        auto *pixels = stbi_load_from_file_16(file.get(), &width, &height,
+                                              &channels, STBI_grey);
+        return import(pixels, 65535.0f);
     }
 
-    if (width < 2 || height < 2) {
-        throw std::invalid_argument("Invalid heightmap dimensions");
-    }
-
-    auto result = std::make_shared<TerrainData>(TerrainDataDescriptor{
-        .width = static_cast<uint32_t>(width),
-        .height = static_cast<uint32_t>(height),
-        .spacing = spacing,
-        .initialHeight = 0.0f,
-    });
-
-    for (size_t i = 0; i < result->elevations.size(); i++) {
-        float normalized = static_cast<float>(pixels.get()[i]) / 65535.0f;
-
-        result->elevations[i] =
-            std::lerp(minElevation, maxElevation, normalized);
-    }
-
-    result->finishSourceImport();
-    return result;
+    auto *pixels = stbi_load_from_file(file.get(), &width, &height, &channels, STBI_grey);
+    return import(pixels, 255.0f);
 }
 
 std::shared_ptr<TerrainData>
