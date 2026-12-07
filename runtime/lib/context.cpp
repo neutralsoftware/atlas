@@ -5074,6 +5074,8 @@ createRenderable(Context &context, const json &objectData,
             object->resolution = static_cast<unsigned int>(resolution);
         }
 
+        tryReadFloatAny(objectData, {"lodDistance"}, object->lodDistance);
+        tryReadFloatAny(objectData, {"renderDistance"}, object->renderDistance);
         tryReadFloatAny(objectData, {"maxPeak"}, object->maxPeak);
         tryReadFloatAny(objectData, {"minPeak", "seaLevel"}, object->seaLevel);
 

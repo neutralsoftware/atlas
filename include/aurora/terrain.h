@@ -18,6 +18,7 @@
 #include "atlas/workspace.h"
 #include "aurora/procedural.h"
 #include "opal/opal.h"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -137,11 +138,16 @@ struct TerrainVertex {
     Position3d position;
     Normal3d normal;
     Position2d uv;
+    Position3d morphTarget;
 };
 
 struct TerrainMeshData {
     std::vector<TerrainVertex> vertices;
     std::vector<uint32_t> indices;
+};
+
+struct TerrainChunkRegion {
+    uint32_t x, z, endX, endZ;
 };
 
 struct TerrainDataDescriptor {
@@ -180,6 +186,13 @@ class TerrainData {
 
     uint64_t getRevision() const { return revision; }
 
+    static constexpr uint32_t chunkCells = 32;
+    static constexpr uint32_t lodCount = 6;
+    uint32_t getChunkColumns() const { return (width - 2) / chunkCells + 1; }
+    uint32_t getChunkRows() const { return (height - 2) / chunkCells + 1; }
+    TerrainChunkRegion getChunkRegion(uint32_t column, uint32_t row) const;
+    uint64_t getHeightRevision(uint32_t column, uint32_t row) const;
+    TerrainMeshData generateChunkMesh(TerrainChunkRegion region, uint32_t lod) const;
     TerrainMeshData generateMesh() const;
 
   private:
@@ -191,6 +204,7 @@ class TerrainData {
     std::vector<float> elevations;
 
     uint64_t revision = 0;
+    std::vector<uint64_t> heightRevisions;
 
     size_t getIndex(uint32_t x, uint32_t z) const;
 };
@@ -398,16 +412,35 @@ class Terrain : public GameObject {
      */
     float seaLevel = 16.f;
 
+    float lodDistance = 96.0f;
+    float renderDistance = 2048.0f;
+
     TerrainData &getData() { return *data; }
     const TerrainData &getData() const { return *data; }
 
   private:
-    std::shared_ptr<opal::DrawingState> drawingState;
+    struct ChunkLod {
+        std::shared_ptr<opal::DrawingState> state;
+        uint32_t vertexCount = 0;
+        uint32_t indexCount = 0;
+        uint64_t revision = 0;
+        uint64_t lastUsed = 0;
+    };
+
+    struct Chunk {
+        TerrainChunkRegion region;
+        glm::vec3 minimum;
+        glm::vec3 maximum;
+        uint64_t boundsRevision = 0;
+        bool boundsReady = false;
+        std::array<ChunkLod, TerrainData::lodCount> lods;
+    };
+
+    std::vector<Chunk> chunks;
+    uint64_t renderTick = 0;
+    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
     std::shared_ptr<opal::Pipeline> terrainPipeline;
     std::shared_ptr<opal::Texture> checkerTexture;
-    uint32_t vertexCount = 0;
-    uint32_t indexCount = 0;
-
     Texture biomesTexture;
 
     glm::mat4 model = glm::mat4(1.0f);
