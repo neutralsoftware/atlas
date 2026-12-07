@@ -770,6 +770,12 @@ class RuntimeRenameCommand : public QUndoCommand {
 };
 } // namespace
 
+struct ViewportPanel::TerrainStroke {
+    int objectId;
+    json before = json::object();
+    json after = json::object();
+};
+
 ViewportPanel::ViewportPanel(const QString &projectFile, QWidget *parent)
     : QWidget(parent), projectFile(projectFile) {
     setAcceptDrops(true);
@@ -1059,10 +1065,7 @@ void ViewportPanel::mousePressEvent(QMouseEvent *event) {
     }
     if (event->button() == Qt::LeftButton && terrainBrush && runtimeContext &&
         playbackState == 0 && !selectedTerrainLayers().isEmpty()) {
-        terrainStrokeId = selectedRuntimeObjectId();
-        terrainStrokeChanged = false;
-        terrainStrokeBefore = QJsonDocument::fromJson(
-            QByteArray::fromStdString(runtimeContext->terrainEditState(terrainStrokeId))).object();
+        terrainStroke = std::make_unique<TerrainStroke>(TerrainStroke{selectedRuntimeObjectId()});
         terrainBrush->flattenHeight.reset();
         updateTerrainBrush(event->position(), true);
         terrainBrushTimer->start();
@@ -1103,7 +1106,7 @@ void ViewportPanel::mousePressEvent(QMouseEvent *event) {
 void ViewportPanel::mouseMoveEvent(QMouseEvent *event) {
     if (routeRuntimeInputEvent(event))
         return;
-    if (terrainStrokeId >= 0 && event->buttons().testFlag(Qt::LeftButton)) {
+    if (terrainStroke != nullptr && event->buttons().testFlag(Qt::LeftButton)) {
         const auto start = terrainPointer;
         const auto delta = event->position() - start;
         const auto samples = std::clamp(
@@ -1157,7 +1160,7 @@ void ViewportPanel::mouseMoveEvent(QMouseEvent *event) {
 void ViewportPanel::mouseReleaseEvent(QMouseEvent *event) {
     if (routeRuntimeInputEvent(event))
         return;
-    if (event->button() == Qt::LeftButton && terrainStrokeId >= 0) {
+    if (event->button() == Qt::LeftButton && terrainStroke != nullptr) {
         finishTerrainStroke();
         event->accept();
         return;
@@ -1749,14 +1752,14 @@ void ViewportPanel::updateTerrainBrush(const QPointF &position, bool apply) {
     const int selected = selectedRuntimeObjectId();
     if (terrainPreviewId != selected)
         clearTerrainPreview();
-    if (selected < 0 || (apply && selected != terrainStrokeId))
+    if (selected < 0 || (apply && (!terrainStroke || selected != terrainStroke->objectId)))
         return;
 
     terrainPreviewId = selected;
-    const bool changed = runtimeContext->terrainBrush(
+    runtimeContext->terrainBrush(
         selected, static_cast<float>(position.x()),
-        static_cast<float>(height() - position.y()), *terrainBrush, apply);
-    terrainStrokeChanged |= changed;
+        static_cast<float>(height() - position.y()), *terrainBrush,
+        apply ? &terrainStroke->before : nullptr, apply ? &terrainStroke->after : nullptr);
 }
 
 void ViewportPanel::clearTerrainPreview() {
@@ -1766,22 +1769,27 @@ void ViewportPanel::clearTerrainPreview() {
 }
 
 void ViewportPanel::finishTerrainStroke() {
-    if (terrainStrokeId < 0)
+    if (!terrainStroke)
         return;
+
     terrainBrushTimer->stop();
-    const int objectId = terrainStrokeId;
-    terrainStrokeId = -1;
-    if (terrainStrokeChanged && runtimeContext) {
-        const auto after = QJsonDocument::fromJson(
-            QByteArray::fromStdString(runtimeContext->terrainEditState(objectId))).object();
-        if (after != terrainStrokeBefore) {
-            undoStack->push(new RuntimePropertyCommand(
-                this, objectId, "terrainStroke", -1, "/terrainEdits",
-                terrainStrokeBefore, after));
+    auto stroke = std::move(terrainStroke);
+    for (auto edit = stroke->after.begin(); edit != stroke->after.end();) {
+        if (stroke->before.at(edit.key()) == edit.value()) {
+            stroke->before.erase(edit.key());
+            edit = stroke->after.erase(edit);
+        } else {
+            ++edit;
         }
     }
-    terrainStrokeBefore = {};
-    terrainStrokeChanged = false;
+    if (!stroke->after.empty() && runtimeContext) {
+        const auto toObject = [](const json &patch) {
+            return QJsonDocument::fromJson(QByteArray::fromStdString(patch.dump())).object();
+        };
+        undoStack->push(new RuntimePropertyCommand(
+            this, stroke->objectId, "terrainStroke", -1, "/terrainEdits",
+            toObject(stroke->before), toObject(stroke->after)));
+    }
 }
 
 bool ViewportPanel::selectRuntimeObject(int id, bool focusCamera) {

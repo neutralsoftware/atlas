@@ -164,8 +164,8 @@ class Context {
     bool toggleEditorTransformSnapping();
     float changeEditorTransformSnapIncrement(float factor);
     std::vector<std::string> terrainLayerNames(int id) const;
-    std::string terrainEditState(int id) const;
-    bool terrainBrush(int id, float x, float y, TerrainBrush &brush, bool apply);
+    bool terrainBrush(int id, float x, float y, TerrainBrush &brush,
+                      json *before = nullptr, json *after = nullptr);
     void clearTerrainBrush(int id);
     int selectedObjectId() const;
     std::string selectedObjectName() const;

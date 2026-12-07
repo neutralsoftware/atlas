@@ -2168,12 +2168,17 @@ void InspectorPanel::showObject(const QJsonObject &object) {
             auto *body = card->findChild<QWidget *>("inspectorComponentBody");
             auto *texture = new QPushButton(tr("Choose Albedo Texture…"), body);
             body->layout()->addWidget(texture);
-            connect(texture, &QPushButton::clicked, this, [this, update, field] {
+            connect(texture, &QPushButton::clicked, this, [this, update, field, settings] {
                 const auto path = QFileDialog::getOpenFileName(
                     this, tr("Choose Albedo Texture"), QFileInfo(projectFile).absolutePath(),
                     tr("Images (*.png *.jpg *.jpeg *.bmp *.tga)"));
-                if (!path.isEmpty())
-                    update("object", -1, field + "/texture", path);
+                if (path.isEmpty() || viewport == nullptr)
+                    return;
+                const QDir sceneDirectory(QFileInfo(viewport->currentRuntimeScene()).absolutePath());
+                auto updated = settings;
+                updated.insert("texture", sceneDirectory.relativeFilePath(path));
+                updated.insert("useTexture", true);
+                update("object", -1, field, updated);
             });
             contentLayout->addWidget(card);
         }

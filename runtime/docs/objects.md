@@ -73,8 +73,8 @@ terrain. The grid is centered on the object's local XZ plane.
   `renderDistance` limits chunk visibility in world units. Set it to zero to
   leave distance culling to the camera's far plane.
 * `collisionEnabled` defaults to true. Bezel/Jolt cooks static chunk meshes
-  from the edited height grid. A separately attached Rigidbody supplies its
-  own collider.
+  from the edited height grid. Visible chunks near moving bodies render at
+  full detail. A separately attached Rigidbody supplies its own collider.
 * `biomes` accepts four ordered layers or a reference to a palette file.
   A layer can define `color`, an albedo `texture`, and `textureSize` as its
   repeat size in local units. Layer zero is the base. Other layers blend over
