@@ -130,6 +130,17 @@ class Biome {
     BiomeFunction condition = [](Biome &) { return; };
 };
 
+struct TerrainVertex {
+    Position3d position;
+    Normal3d normal;
+    Position2d uv;
+};
+
+struct TerrainMeshData {
+    std::vector<TerrainVertex> vertices;
+    std::vector<uint32_t> indices;
+};
+
 struct TerrainDataDescriptor {
     uint32_t width = 129;
     uint32_t height = 129;
@@ -142,10 +153,9 @@ class TerrainData {
   public:
     explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
 
-    static TerrainData fromHeightmap(const Resource &resource,
-                                     float minElevation = 0.0f,
-                                     float maxElevation = 48.0f,
-                                     Magnitude2d spacing = {1.0, 1.0});
+    static std::shared_ptr<TerrainData>
+    fromHeightmap(const Resource &resource, float minElevation = 0.0f,
+                  float maxElevation = 48.0f, Magnitude2d spacing = {1.0, 1.0});
 
     uint32_t getWidth() const { return width; }
     uint32_t getHeight() const { return height; }
@@ -166,6 +176,8 @@ class TerrainData {
     std::span<const float> getSamples() const { return elevations; }
 
     uint64_t getRevision() const { return revision; }
+
+    TerrainMeshData generateMesh() const;
 
   private:
     uint32_t width;
@@ -197,10 +209,6 @@ class TerrainData {
 class Terrain : public GameObject {
   public:
     /**
-     * @brief Heightmap resource used when the terrain is loaded from disk.
-     */
-    Resource heightmap;
-    /**
      * @brief Procedurally generated moisture data encoded as a texture.
      */
     Texture moistureTexture;
@@ -208,24 +216,6 @@ class Terrain : public GameObject {
      * @brief Procedurally generated temperature data encoded as a texture.
      */
     Texture temperatureTexture;
-    /**
-     * @brief Active terrain height generator when not using a heightmap.
-     */
-    std::shared_ptr<TerrainGenerator> generator;
-
-    /**
-     * @brief Indicates whether this terrain originated from a heightmap file.
-     */
-    bool createdWithMap = false;
-
-    /**
-     * @brief Number of vertices along the X axis.
-     */
-    int width = 0;
-    /**
-     * @brief Number of vertices along the Z axis.
-     */
-    int height = 0;
 
     /**
      * @brief Renders the terrain patches.
@@ -268,19 +258,7 @@ class Terrain : public GameObject {
      * @param heightmapResource Resource pointing to the heightmap image.
      */
     explicit Terrain(const Resource &heightmapResource)
-        : heightmap(std::move(heightmapResource)), createdWithMap(true) {};
-    /**
-     * @brief Creates a procedurally generated terrain.
-     *
-     * @param generator Height generator instance used to synthesize data.
-     * @param width Width of the generated grid in vertices.
-     * @param height Height of the generated grid in vertices.
-     */
-    template <typename T>
-        requires std::is_base_of<TerrainGenerator, T>::value
-    explicit Terrain(T generator, int width = 512, int height = 512)
-        : generator(std::make_shared<T>(generator)), width(width),
-          height(height){};
+        : data(TerrainData::fromHeightmap(heightmapResource)) {}
 
     explicit Terrain(std::shared_ptr<TerrainData> data)
         : data(std::move(data)) {}
