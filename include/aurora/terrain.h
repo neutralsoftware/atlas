@@ -31,6 +31,11 @@
 
 class Biome;
 
+namespace bezel {
+class PhysicsWorld;
+struct Rigidbody;
+}
+
 typedef unsigned int BufferIndex;
 /**
  * @brief Callback that configures runtime biome properties such as textures
@@ -243,6 +248,8 @@ class Terrain : public GameObject {
      * @brief Builds buffers, materials, and generator data.
      */
     void initialize() override;
+    void beforePhysics() override;
+    void onRemovedFromWorld() override;
 
     /**
      * @brief Indicates if the renderer should attempt deferred shading paths.
@@ -412,6 +419,7 @@ class Terrain : public GameObject {
      */
     float seaLevel = 16.f;
 
+    bool collisionEnabled = true;
     float lodDistance = 96.0f;
     float renderDistance = 2048.0f;
 
@@ -419,6 +427,26 @@ class Terrain : public GameObject {
     const TerrainData &getData() const { return *data; }
 
   private:
+    struct CollisionState {
+        struct ChunkBody {
+            std::shared_ptr<bezel::Rigidbody> body;
+            uint64_t revision = 0;
+        };
+
+        std::weak_ptr<bezel::PhysicsWorld> world;
+        std::vector<ChunkBody> chunks;
+        glm::mat4 transform{0.0f};
+        glm::vec3 scale{0.0f};
+        uint64_t revision = 0;
+        bool complete = false;
+
+        CollisionState() = default;
+        CollisionState(const CollisionState &) {}
+        CollisionState &operator=(const CollisionState &other);
+        ~CollisionState();
+        void clear();
+    } collision;
+
     struct ChunkLod {
         std::shared_ptr<opal::DrawingState> state;
         uint32_t vertexCount = 0;

@@ -560,6 +560,7 @@ class CompoundObject : public GameObject {
      */
     virtual void update(Window &window) override;
     void beforePhysics() override;
+    void onRemovedFromWorld() override;
     /**
      * @brief Updates the objects within the compound object.
      *
