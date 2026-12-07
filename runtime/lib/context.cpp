@@ -1505,6 +1505,11 @@ void appendBiomeList(Terrain &terrain, const json &value,
             tryReadBoolAny(biomeData, {"useTexture"}, explicitUseTexture);
         tryReadFloatAny(biomeData, {"minHeight"}, biome.minHeight);
         tryReadFloatAny(biomeData, {"maxHeight"}, biome.maxHeight);
+        tryReadFloatAny(biomeData, {"minSlope"}, biome.minSlope);
+        tryReadFloatAny(biomeData, {"maxSlope"}, biome.maxSlope);
+        tryReadFloatAny(biomeData, {"heightBlend"}, biome.heightBlend);
+        tryReadFloatAny(biomeData, {"slopeBlend"}, biome.slopeBlend);
+        tryReadFloatAny(biomeData, {"textureSize"}, biome.textureSize);
         tryReadFloatAny(biomeData, {"minMoisture"}, biome.minMoisture);
         tryReadFloatAny(biomeData, {"maxMoisture"}, biome.maxMoisture);
         tryReadFloatAny(biomeData, {"minTemperature"}, biome.minTemperature);
