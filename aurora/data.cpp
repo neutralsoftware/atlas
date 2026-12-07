@@ -2,16 +2,21 @@
 // Created by maxvdec on 7/12/2026.
 //
 
-#include "atlas/tracer/log.h"
 #include "aurora/terrain.h"
 
 #include "stb/stb_image.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
     : width(descriptor.width), height(descriptor.height),
       spacing(descriptor.spacing) {
     if (width < 2 || height < 2) {
-        atlas_error("TerrainData must have a width and height of at least 2");
+        throw std::invalid_argument(
+            "TerrainData must have a width and height of at least 2");
     }
 
     if (!std::isfinite(spacing.x) || !std::isfinite(spacing.y) ||
@@ -56,9 +61,10 @@ void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
 std::shared_ptr<TerrainData>
 TerrainData::fromHeightmap(const Resource &resource, float minElevation,
                            float maxElevation, Magnitude2d spacing) {
-    if (resource.type != ResourceType::Heightmap) {
+    if (resource.type != ResourceType::Heightmap &&
+        resource.type != ResourceType::Image) {
         throw std::invalid_argument(
-            "Resource must be of type Heightmap to create TerrainData");
+            "TerrainData requires a heightmap or image resource");
     }
 
     if (!std::isfinite(maxElevation) || !std::isfinite(minElevation) ||
@@ -80,29 +86,29 @@ TerrainData::fromHeightmap(const Resource &resource, float minElevation,
         stbi_image_free);
 
     if (!pixels) {
-        atlas_error("Could not load terrain heightmap: " +
-                    resource.path.string())
+        throw std::runtime_error("Could not load terrain heightmap: " +
+                                 resource.path.string());
     }
 
     if (width < 2 || height < 2) {
-        atlas_error("Invalid heightmap dimensions");
+        throw std::invalid_argument("Invalid heightmap dimensions");
     }
 
-    TerrainData result({
+    auto result = std::make_shared<TerrainData>(TerrainDataDescriptor{
         .width = static_cast<uint32_t>(width),
         .height = static_cast<uint32_t>(height),
         .spacing = spacing,
         .initialHeight = 0.0f,
     });
 
-    for (size_t i = 0; i < result.elevations.size(); i++) {
+    for (size_t i = 0; i < result->elevations.size(); i++) {
         float normalized = static_cast<float>(pixels.get()[i]) / 65535.0f;
 
-        result.elevations[i] =
+        result->elevations[i] =
             std::lerp(minElevation, maxElevation, normalized);
     }
 
-    return std::make_shared<TerrainData>(result);
+    return result;
 }
 
 Position3d TerrainData::getSamplePosition(uint32_t x, uint32_t z) const {
@@ -135,13 +141,15 @@ TerrainMeshData TerrainData::generateMesh() const {
 
     const size_t sampleCount = static_cast<size_t>(width) * height;
 
-    if (sampleCount > std::numeric_limits<uint32_t>::max()) {
+    const size_t cellCount = static_cast<size_t>(width - 1) * (height - 1);
+    if (sampleCount > std::numeric_limits<uint32_t>::max() ||
+        cellCount > std::numeric_limits<uint32_t>::max() / 6) {
         throw std::overflow_error("Terrain is too large to generate mesh");
     }
 
     mesh.vertices.reserve(sampleCount);
 
-    mesh.indices.reserve((width - 1) * (height - 1) * 6);
+    mesh.indices.reserve(cellCount * 6);
 
     for (uint32_t z = 0; z < height; z++) {
         for (uint32_t x = 0; x < width; x++) {

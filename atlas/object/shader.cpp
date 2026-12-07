@@ -147,8 +147,14 @@ VertexShader VertexShader::fromDefaultShader(AtlasVertexShader shader) {
         VertexShader::vertexShaderCache[shader] = vertexShader;
         break;
     }
-    case AtlasVertexShader::Terrain:
-        throw std::runtime_error("Legacy tessellated terrain shaders were removed");
+    case AtlasVertexShader::Terrain: {
+        vertexShader = VertexShader::fromSource(TERRAIN_VERT);
+        vertexShader.desiredAttributes = {0, 2};
+        vertexShader.capabilities = {ShaderCapability::Textures};
+        vertexShader.fromDefaultShaderType = shader;
+        VertexShader::vertexShaderCache[shader] = vertexShader;
+        break;
+    }
     case AtlasVertexShader::Volumetric: {
         vertexShader = VertexShader::fromSource(VOLUMETRIC_VERT);
         vertexShader.desiredAttributes = {0, 2};
@@ -415,8 +421,12 @@ FragmentShader FragmentShader::fromDefaultShader(AtlasFragmentShader shader) {
         fragmentShaderCache[shader] = fragmentShader;
         break;
     }
-    case AtlasFragmentShader::Terrain:
-        throw std::runtime_error("Legacy tessellated terrain shaders were removed");
+    case AtlasFragmentShader::Terrain: {
+        fragmentShader = FragmentShader::fromSource(TERRAIN_FRAG);
+        fragmentShader.fromDefaultShaderType = shader;
+        fragmentShaderCache[shader] = fragmentShader;
+        break;
+    }
     case AtlasFragmentShader::Volumetric: {
         fragmentShader = FragmentShader::fromSource(VOLUMETRIC_FRAG);
         fragmentShader.fromDefaultShaderType = shader;

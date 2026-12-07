@@ -21,7 +21,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -258,12 +261,29 @@ class Terrain : public GameObject {
      * @param heightmapResource Resource pointing to the heightmap image.
      */
     explicit Terrain(const Resource &heightmapResource)
-        : data(TerrainData::fromHeightmap(heightmapResource)) {}
+        : heightmap(heightmapResource), createdWithMap(true),
+          data(TerrainData::fromHeightmap(heightmapResource)) {}
 
     explicit Terrain(std::shared_ptr<TerrainData> data)
-        : data(std::move(data)) {}
+        : data(std::move(data)) {
+        if (!this->data) {
+            throw std::invalid_argument("Terrain requires valid terrain data");
+        }
+    }
+
+    template <typename T>
+        requires std::is_base_of_v<TerrainGenerator, T>
+    Terrain(T generator, int width = 512, int height = 512)
+        : generator(std::make_shared<T>(std::move(generator))), width(width),
+          height(height) {}
 
     Terrain() = default;
+
+    Resource heightmap;
+    std::shared_ptr<TerrainGenerator> generator;
+    bool createdWithMap = false;
+    int width = 129;
+    int height = 129;
 
     /**
      * @brief LOD resolution multiplier controlling tessellation density.
@@ -383,24 +403,19 @@ class Terrain : public GameObject {
 
   private:
     std::shared_ptr<opal::DrawingState> drawingState;
-    std::shared_ptr<opal::Buffer> vertexBuffer;
-    ShaderProgram terrainShader;
+    std::shared_ptr<opal::Pipeline> terrainPipeline;
+    std::shared_ptr<opal::Texture> checkerTexture;
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
 
-    Texture terrainTexture;
     Texture biomesTexture;
-    Texture moistureMapTexture;
-    Texture temperatureMapTexture;
 
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
 
-    TerrainMeshData mesh;
     std::vector<uint8_t> moistureData;
     std::vector<uint8_t> temperatureData;
-
-    unsigned int patch_count;
-    unsigned int rez;
 
     std::shared_ptr<TerrainData> data;
 

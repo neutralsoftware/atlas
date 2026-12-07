@@ -6,216 +6,152 @@
 // Description: Terrain functions implementation
 // Copyright (c) 2025 Max Van den Eynde
 //
-#include <cstddef>
-#include <cstdint>
-#include <cmath>
+#include "aurora/terrain.h"
+
 #include "atlas/tracer/data.h"
-#include "opal/opal.h"
-#include "atlas/camera.h"
-#include "atlas/core/shader.h"
-#include "atlas/light.h"
 #include "atlas/tracer/log.h"
 #include "atlas/window.h"
-#include "atlas/workspace.h"
-#include <aurora/terrain.h>
-#include <iostream>
-#include <vector>
-#include "stb/stb_image.h"
-#define GLM_ENABLE_EXPERIMENTAL
-#include <glm/gtx/string_cast.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 void Terrain::initialize() {
     atlas_log("Initializing terrain");
-    VertexShader vertexShader =
-        VertexShader::fromDefaultShader(AtlasVertexShader::Terrain);
-    FragmentShader fragmentShader =
-        FragmentShader::fromDefaultShader(AtlasFragmentShader::Terrain);
-    vertexShader.compile();
-    fragmentShader.compile();
-    terrainShader = ShaderProgram(vertexShader, fragmentShader);
-    terrainShader.compile();
 
-    mesh = data->generateMesh();
+    if (!data) {
+        if (createdWithMap) {
+            data = TerrainData::fromHeightmap(heightmap, 0.0f, maxPeak);
+        } else {
+            if (width < 2 || height < 2) {
+                throw std::invalid_argument(
+                    "Terrain dimensions must be at least 2");
+            }
+            auto generated = std::make_shared<TerrainData>(TerrainDataDescriptor{
+                .width = static_cast<uint32_t>(width),
+                .height = static_cast<uint32_t>(height),
+            });
+            if (generator) {
+                for (uint32_t z = 0; z < generated->getHeight(); ++z) {
+                    for (uint32_t x = 0; x < generated->getWidth(); ++x) {
+                        const float elevation = std::clamp(
+                            generator->generateHeight(x, z), 0.0f, 1.0f);
+                        generated->setElevation(x, z, elevation * maxPeak);
+                    }
+                }
+            }
+            data = std::move(generated);
+        }
+    }
 
-    int nChannels = 4;
-
-    vertexBuffer = opal::Buffer::create(
+    auto mesh = data->generateMesh();
+    auto vertices = opal::Buffer::create(
         opal::BufferUsage::VertexBuffer,
         mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data(),
         opal::MemoryUsageType::GPUOnly, id);
+    auto indices = opal::Buffer::create(
+        opal::BufferUsage::IndexArray, mesh.indices.size() * sizeof(uint32_t),
+        mesh.indices.data(), opal::MemoryUsageType::GPUOnly, id);
 
-    drawingState = opal::DrawingState::create(vertexBuffer, nullptr);
+    const std::vector<opal::VertexAttribute> attributes = {
+        {.name = "position",
+         .type = opal::VertexAttributeType::Float,
+         .offset = offsetof(TerrainVertex, position),
+         .location = 0,
+         .size = 3,
+         .stride = sizeof(TerrainVertex)},
+        {.name = "uv",
+         .type = opal::VertexAttributeType::Float,
+         .offset = offsetof(TerrainVertex, uv),
+         .location = 2,
+         .size = 2,
+         .stride = sizeof(TerrainVertex)},
+    };
+    auto state = opal::DrawingState::create(vertices, indices);
+    state->configureAttributes({{attributes[0], vertices},
+                                {attributes[1], vertices}});
 
-    std::vector<opal::VertexAttributeBinding> attributeBindings = {
-        {opal::VertexAttribute{.name = "position",
-                               .type = opal::VertexAttributeType::Float,
-                               .offset = 0,
-                               .location = 0,
-                               .normalized = false,
-                               .size = 3,
-                               .stride = 5 * sizeof(float)},
-         vertexBuffer},
-        {opal::VertexAttribute{.name = "normal",
-                               .type = opal::VertexAttributeType::Float,
-                               .offset = 3 * sizeof(float),
-                               .location = 1,
-                               .normalized = false,
-                               .size = 3,
-                               .stride = 5 * sizeof(float)},
-         vertexBuffer},
-        {
-            opal::VertexAttribute{.name = "texCoord",
-                                  .type = opal::VertexAttributeType::Float,
-                                  .offset = 6 * sizeof(float),
-                                  .location = 2,
-                                  .normalized = false,
-                                  .size = 2,
-                                  .stride = 8 * sizeof(float)},
-        }};
-    drawingState->configureAttributes(attributeBindings);
+    auto program = ShaderProgram::fromDefaultShaders(
+        AtlasVertexShader::Terrain, AtlasFragmentShader::Terrain);
+    auto pipeline = opal::Pipeline::create();
+    pipeline->setShaderProgram(program.shader);
+    pipeline->setVertexAttributes(
+        attributes, {sizeof(TerrainVertex), opal::VertexBindingInputRate::Vertex});
+    pipeline->setPrimitiveStyle(opal::PrimitiveStyle::Triangles);
+    pipeline->enableDepthTest(true);
+    pipeline->setDepthCompareOp(opal::CompareOp::Less);
+    pipeline->enableDepthWrite(true);
+    pipeline->setCullMode(opal::CullMode::Back);
+    pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
+    pipeline->build();
 
-    patch_count = 4;
+    constexpr std::array<uint8_t, 16> checkerPixels = {
+        210, 210, 210, 255, 65, 65, 65, 255,
+        65, 65, 65, 255, 210, 210, 210, 255,
+    };
+    auto checker = opal::Texture::create(
+        opal::TextureType::Texture2D, opal::TextureFormat::Rgba8, 2, 2,
+        opal::TextureDataFormat::Rgba, checkerPixels.data(), 1);
+    checker->setWrapMode(opal::TextureAxis::S, opal::TextureWrapMode::Repeat);
+    checker->setWrapMode(opal::TextureAxis::T, opal::TextureWrapMode::Repeat);
+    checker->setFilterMode(opal::TextureFilterMode::Nearest,
+                           opal::TextureFilterMode::Nearest);
+
+    for (auto &biome : biomes) {
+        biome.condition(biome);
+    }
+
+    drawingState = std::move(state);
+    terrainPipeline = std::move(pipeline);
+    checkerTexture = std::move(checker);
+    vertexCount = static_cast<uint32_t>(mesh.vertices.size());
+    indexCount = static_cast<uint32_t>(mesh.indices.size());
     updateModelMatrix();
 }
 
 void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
-                     bool updatePipeline) {
-    (void)updatePipeline;
-    if (!isVisible) {
+                     bool) {
+    if (!isVisible || !drawingState) {
         return;
     }
     updateModelMatrix();
 
-    static std::shared_ptr<opal::Pipeline> terrainPipeline = nullptr;
-    if (terrainPipeline == nullptr) {
-        terrainPipeline = opal::Pipeline::create();
-    }
-    terrainPipeline = terrainShader.requestPipeline(terrainPipeline);
+    commandBuffer->bindPipeline(terrainPipeline);
+    terrainPipeline->setUniformMat4f("terrainTransform.model", model);
+    terrainPipeline->setUniformMat4f("terrainTransform.view", view);
+    terrainPipeline->setUniformMat4f("terrainTransform.projection", projection);
 
-    terrainPipeline->enableDepthTest(true);
-    terrainPipeline->setDepthCompareOp(opal::CompareOp::Less);
-    terrainPipeline->enableDepthWrite(true);
-    terrainPipeline->setCullMode(opal::CullMode::Back);
-    terrainPipeline->setFrontFace(opal::FrontFace::Clockwise);
-    terrainPipeline->setPrimitiveStyle(opal::PrimitiveStyle::Patches);
-    terrainPipeline->setPatchVertices(patch_count);
-    terrainPipeline->bind();
+    const Size2d extent = data->getExtent();
+    terrainPipeline->setUniform2f("terrain.textureRepeat",
+                                  std::max(extent.width / 8.0f, 1.0f),
+                                  std::max(extent.height / 8.0f, 1.0f));
+    auto surface = checkerTexture;
+    if (!biomes.empty() && biomes.front().useTexture &&
+        biomes.front().texture.texture) {
+        surface = biomes.front().texture.texture;
+    }
+    terrainPipeline->bindTexture("terrainSurface", surface, 0, id);
 
     commandBuffer->bindDrawingState(drawingState);
-
-    terrainPipeline->setUniformMat4f("model", model);
-    terrainPipeline->setUniformMat4f("view", view);
-    terrainPipeline->setUniformMat4f("projection", projection);
-
-    terrainPipeline->setUniform1f("maxPeak", maxPeak);
-    terrainPipeline->setUniform1f("seaLevel", seaLevel);
-    terrainPipeline->setUniform1i("isFromMap", createdWithMap ? 1 : 0);
-
-    terrainPipeline->bindTexture2D("heightMap", terrainTexture.id, 0, id);
-    terrainPipeline->bindTexture2D("moistureMap", moistureMapTexture.id, 1, id);
-    terrainPipeline->bindTexture2D("temperatureMap", temperatureMapTexture.id,
-                                   2, id);
-
-    for (int i = 0; i < 12; i++) {
-        terrainPipeline->setUniform1i("texture" + std::to_string(i), i + 4);
-    }
-
-    for (size_t i = 0; i < biomes.size(); i++) {
-        Biome &biome = biomes[i];
-        if (biome.useTexture) {
-            terrainPipeline->setUniform1i(
-                "biomes[" + std::to_string(i) + "].useTexture", 1);
-            terrainPipeline->setUniform1i(
-                "biomes[" + std::to_string(i) + "].textureId", i + 4);
-            terrainPipeline->bindTexture2D("biomeTexture" + std::to_string(i),
-                                           biome.texture.id, 3 + i, id);
-        } else {
-            terrainPipeline->setUniform1i(
-                "biomes[" + std::to_string(i) + "].useTexture", 0);
-        }
-        std::string baseName = "biomes[" + std::to_string(i) + "]";
-        terrainPipeline->setUniform1i(baseName + ".id", i);
-        terrainPipeline->setUniform4f(baseName + ".tintColor",
-                                      biomes[i].color.r, biomes[i].color.g,
-                                      biomes[i].color.b, biomes[i].color.a);
-        terrainPipeline->setUniform1f(baseName + ".minHeight",
-                                      biomes[i].minHeight);
-        terrainPipeline->setUniform1f(baseName + ".maxHeight",
-                                      biomes[i].maxHeight);
-        terrainPipeline->setUniform1f(baseName + ".minMoisture",
-                                      biomes[i].minMoisture);
-        terrainPipeline->setUniform1f(baseName + ".maxMoisture",
-                                      biomes[i].maxMoisture);
-        terrainPipeline->setUniform1f(baseName + ".minTemperature",
-                                      biomes[i].minTemperature);
-        terrainPipeline->setUniform1f(baseName + ".maxTemperature",
-                                      biomes[i].maxTemperature);
-    }
-    terrainPipeline->setUniform1i("biomesCount", biomes.size());
-    bool hasShadow = false;
-    Window *mainWindow = Window::mainWindow;
-    for (auto *dirLight : mainWindow->getCurrentScene()->directionalLights) {
-        terrainPipeline->setUniform3f("lightDir", dirLight->direction.x,
-                                      dirLight->direction.y,
-                                      dirLight->direction.z);
-        terrainPipeline->setUniform4f("directionalColor", dirLight->color.r,
-                                      dirLight->color.g, dirLight->color.b,
-                                      dirLight->color.a);
-        terrainPipeline->setUniform1f("directionalIntensity",
-                                      dirLight->color.a);
-        if (!dirLight->doesCastShadows)
-            continue;
-        hasShadow = true;
-        terrainPipeline->bindTexture2D(
-            "shadowMap", dirLight->shadowRenderTarget->texture.id, 3, id);
-        ShadowParams shadowParams =
-            dirLight->calculateLightSpaceMatrix(mainWindow->renderables);
-        terrainPipeline->setUniformMat4f("lightViewProj",
-                                         shadowParams.lightProjection *
-                                             shadowParams.lightView);
-        terrainPipeline->setUniform1f("shadowBias", shadowParams.bias);
-    }
-
-    if (mainWindow->getCurrentScene()->directionalLights.size() > 0) {
-        terrainPipeline->setUniform1i("hasLight", 1);
-    } else {
-        terrainPipeline->setUniform1i("hasLight", 0);
-    }
-
-    if (!hasShadow) {
-        terrainPipeline->setUniform1i("useShadowMap", 0);
-    } else {
-        terrainPipeline->setUniform1i("useShadowMap", 1);
-    }
-
-    Camera *camera = mainWindow->getCamera();
-    terrainPipeline->setUniform3f("viewDir", camera->getFrontVector().x,
-                                  camera->getFrontVector().y,
-                                  camera->getFrontVector().z);
-    AmbientLight ambient = mainWindow->getCurrentScene()->ambientLight;
-    terrainPipeline->setUniform1f("ambientStrength", ambient.intensity * 4.0);
-
-    commandBuffer->drawPatches(patch_count * rez * rez, 0, id);
+    commandBuffer->drawIndexed(indexCount, 1, 0, 0, 0, id);
     commandBuffer->unbindDrawingState();
-
-    terrainPipeline->setCullMode(opal::CullMode::Back);
-    terrainPipeline->setFrontFace(opal::FrontFace::CounterClockwise);
-    terrainPipeline->bind();
 
     if (TracerServices::getInstance().isOk()) {
         DebugObjectPacket debugPacket{};
         debugPacket.drawCallsForObject = 1;
         debugPacket.frameCount = Window::mainWindow->device->frameCount;
-        debugPacket.triangleCount =
-            static_cast<uint32_t>(patch_count * rez * rez) * 2;
+        debugPacket.triangleCount = indexCount / 3;
         debugPacket.vertexBufferSizeMb =
-            static_cast<float>(vertices.size() * sizeof(float)) /
+            static_cast<float>(vertexCount * sizeof(TerrainVertex)) /
             (1024.0f * 1024.0f);
-        debugPacket.indexBufferSizeMb = 0.0f;
-        debugPacket.textureCount = 3 + static_cast<uint32_t>(biomes.size());
+        debugPacket.indexBufferSizeMb =
+            static_cast<float>(indexCount * sizeof(uint32_t)) /
+            (1024.0f * 1024.0f);
+        debugPacket.textureCount = 1;
         debugPacket.materialCount = 0;
         debugPacket.objectType = DebugObjectType::Terrain;
-        debugPacket.objectId = this->id;
+        debugPacket.objectId = id;
         debugPacket.send();
     }
 }
