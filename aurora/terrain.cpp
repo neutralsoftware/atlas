@@ -84,6 +84,7 @@ void Terrain::initialize() {
         }
     }
 
+    collision.clear();
     chunks.clear();
     renderTick = 0;
     for (uint32_t row = 0; row < data->getChunkRows(); ++row) {

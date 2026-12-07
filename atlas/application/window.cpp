@@ -4514,6 +4514,7 @@ void Window::removeObjectInternal(Renderable *obj, bool clearEditorState) {
     if (obj == nullptr) {
         return;
     }
+    obj->onRemovedFromWorld();
     auto *gameObject = dynamic_cast<GameObject *>(obj);
     if (clearEditorState && gameObject != nullptr) {
         setEditorObjectParent(gameObject, nullptr);
