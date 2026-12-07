@@ -2,7 +2,9 @@
 
 #include "atlas/window.h"
 #include "bezel/bezel.h"
+#include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 #ifndef BEZEL_NATIVE
@@ -77,10 +79,23 @@ void Terrain::CollisionState::clear() {
 #endif
     chunks.clear();
     world.reset();
+    range = {};
     complete = false;
 }
 
 void Terrain::onRemovedFromWorld() { collision.clear(); }
+
+void Terrain::setCollisionFocus(std::optional<Position3d> center, float radius) {
+    if (!center) {
+        collisionFocus.reset();
+        return;
+    }
+    const auto point = center->toGlm();
+    if (!std::isfinite(radius) || radius <= 0.0f ||
+        !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        throw std::invalid_argument("Terrain collision focus requires a finite center and positive radius");
+    collisionFocus = CollisionFocus{point, radius};
+}
 
 void Terrain::beforePhysics() {
     GameObject::beforePhysics();
@@ -107,14 +122,56 @@ void Terrain::beforePhysics() {
         collision.world = world;
     }
 
-    const auto revision = data->getRevision();
-    if (collision.complete && collision.transform == model &&
-        collision.revision == revision)
-        return;
-
     const auto columns = data->getChunkColumns();
     const auto rows = data->getChunkRows();
+    CollisionState::Range active{0, 0, columns, rows};
+    if (collisionFocus) {
+        const auto inverse = glm::inverse(model);
+        const auto local = glm::vec3(inverse * glm::vec4(collisionFocus->center, 1.0f));
+        const auto extent = data->getExtent();
+        const auto spacing = data->getSpacing();
+        const auto row = glm::transpose(glm::mat3(inverse));
+        const auto radiusX = glm::length(row[0]) * collisionFocus->radius;
+        const auto radiusZ = glm::length(row[2]) * collisionFocus->radius;
+        const auto chunkCoordinate = [](float offset, float step, uint32_t count) {
+            return static_cast<uint32_t>(std::clamp(std::floor(offset / step),
+                                                     0.0f, static_cast<float>(count)));
+        };
+        const auto x = local.x + extent.width * 0.5f;
+        const auto z = local.z + extent.height * 0.5f;
+        const auto spanX = spacing.x * TerrainData::chunkCells;
+        const auto spanZ = spacing.y * TerrainData::chunkCells;
+        active = {
+            chunkCoordinate(x - radiusX, spanX, columns),
+            chunkCoordinate(z - radiusZ, spanZ, rows),
+            chunkCoordinate(x + radiusX + spanX, spanX, columns),
+            chunkCoordinate(z + radiusZ + spanZ, spanZ, rows),
+        };
+    }
+
+    const auto revision = data->getRevision();
+    if (collision.complete && collision.transform == model &&
+        collision.revision == revision && collision.range == active)
+        return;
+
     collision.chunks.resize(static_cast<size_t>(columns) * rows);
+    const auto getChunk = [&](uint32_t column, uint32_t row) -> CollisionState::ChunkBody & {
+        return collision.chunks[static_cast<size_t>(row) * columns + column];
+    };
+    if (collision.range != active) {
+        const auto previous = collision.range;
+        for (uint32_t row = previous.firstRow; row < previous.endRow; ++row) {
+            for (uint32_t column = previous.firstColumn; column < previous.endColumn; ++column) {
+                if (active.contains(column, row))
+                    continue;
+                auto &chunk = getChunk(column, row);
+                if (chunk.body)
+                    chunk.body->destroy(world);
+                chunk = {};
+            }
+        }
+        collision.range = active;
+    }
     const bool transformChanged = collision.transform != model;
     const bool scaleChanged = collision.scale != scaleVector;
     const glm::mat3 basis(glm::vec3(model[0]) / scaleVector.x,
@@ -135,9 +192,9 @@ void Terrain::beforePhysics() {
     bool complete = true;
     JPH::BodyIDVector newBodies;
     JPH::AABox newBounds;
-    for (uint32_t row = 0; row < rows; ++row) {
-        for (uint32_t column = 0; column < columns; ++column) {
-            auto &chunk = collision.chunks[static_cast<size_t>(row) * columns + column];
+    for (uint32_t row = active.firstRow; row < active.endRow; ++row) {
+        for (uint32_t column = active.firstColumn; column < active.endColumn; ++column) {
+            auto &chunk = getChunk(column, row);
             const auto heightRevision = data->getHeightRevision(column, row);
             const bool exists = chunk.body &&
                                 chunk.body->id.joltId != bezel::INVALID_JOLT_ID;
