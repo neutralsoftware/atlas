@@ -130,6 +130,47 @@ class Biome {
     BiomeFunction condition = [](Biome &) { return; };
 };
 
+struct TerrainDataDescriptor {
+    uint32_t width = 129;
+    uint32_t height = 129;
+
+    Magnitude2d spacing = {.x = 1.0f, .y = 1.0f};
+    float initialHeight = 0.0f;
+};
+
+class TerrainData {
+  public:
+    explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
+
+    uint32_t getWidth() const;
+    uint32_t getHeight() const;
+
+    Magnitude2d getSpacing() const;
+    Size2d getExtent() const;
+
+    float getElevation(uint32_t x, uint32_t z) const;
+
+    void setElevation(uint32_t x, uint32_t y, float elevation);
+
+    Position3d getSamplePosition(uint32_t x, uint32_t z) const;
+
+    std::span<const float> getSamples() const;
+
+    uint64_t getRevision() const;
+
+  private:
+    uint32_t width;
+    uint32_t height;
+
+    Magnitude2d spacing;
+
+    std::vector<float> elevations;
+
+    uint64_t revision = 0;
+
+    size_t getIndex(uint32_t x, uint32_t z) const;
+};
+
 /**
  * @brief Tessellated terrain surface that can be generated procedurally or
  * from heightmaps.
@@ -217,7 +258,7 @@ class Terrain : public GameObject {
      *
      * @param heightmapResource Resource pointing to the heightmap image.
      */
-    Terrain(Resource heightmapResource)
+    explicit Terrain(const Resource &heightmapResource)
         : heightmap(std::move(heightmapResource)), createdWithMap(true) {};
     /**
      * @brief Creates a procedurally generated terrain.
@@ -228,9 +269,13 @@ class Terrain : public GameObject {
      */
     template <typename T>
         requires std::is_base_of<TerrainGenerator, T>::value
-    Terrain(T generator, int width = 512, int height = 512)
+    explicit Terrain(T generator, int width = 512, int height = 512)
         : generator(std::make_shared<T>(generator)), width(width),
           height(height){};
+
+    explicit Terrain(std::shared_ptr<TerrainData> data)
+        : data(std::move(data)) {}
+
     Terrain() = default;
 
     /**
@@ -346,6 +391,9 @@ class Terrain : public GameObject {
      */
     float seaLevel = 16.f;
 
+    TerrainData &getData() { return *data; }
+    const TerrainData &getData() const { return *data; }
+
   private:
     std::shared_ptr<opal::DrawingState> drawingState;
     std::shared_ptr<opal::Buffer> vertexBuffer;
@@ -366,6 +414,8 @@ class Terrain : public GameObject {
 
     unsigned int patch_count;
     unsigned int rez;
+
+    std::shared_ptr<TerrainData> data;
 
     void generateBiomes(unsigned char *heightmapData, int width, int height,
                         int nChannels);
