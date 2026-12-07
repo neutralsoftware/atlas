@@ -35,6 +35,7 @@ TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
 
     elevations.resize(static_cast<size_t>(width) * height,
                       descriptor.initialHeight);
+    heightRevisions.resize(static_cast<size_t>(getChunkColumns()) * getChunkRows());
 }
 
 size_t TerrainData::getIndex(uint32_t x, uint32_t z) const {
@@ -54,8 +55,22 @@ void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
         throw std::invalid_argument("Elevation must be finite");
     }
 
-    elevations[getIndex(x, z)] = elevation;
-    revision++;
+    float &sample = elevations[getIndex(x, z)];
+    if (sample == elevation)
+        return;
+
+    sample = elevation;
+    ++revision;
+    const auto firstChunk = [](uint32_t coordinate) {
+        return coordinate > 1 ? (coordinate - 2) / chunkCells : 0u;
+    };
+    const auto lastColumn = std::min((x + 1) / chunkCells, getChunkColumns() - 1);
+    const auto lastRow = std::min((z + 1) / chunkCells, getChunkRows() - 1);
+    for (uint32_t row = firstChunk(z); row <= lastRow; ++row) {
+        for (uint32_t column = firstChunk(x); column <= lastColumn; ++column)
+            heightRevisions[static_cast<size_t>(row) * getChunkColumns() + column] =
+                revision;
+    }
 }
 
 std::shared_ptr<TerrainData>
@@ -173,6 +188,83 @@ TerrainMeshData TerrainData::generateMesh() const {
             uint32_t d = c + 1;
 
             mesh.indices.insert(mesh.indices.end(), {a, c, b, b, c, d});
+        }
+    }
+
+    return mesh;
+}
+
+
+TerrainChunkRegion TerrainData::getChunkRegion(uint32_t column, uint32_t row) const {
+    if (column >= getChunkColumns() || row >= getChunkRows())
+        throw std::out_of_range("Terrain chunk coordinates are out of bounds");
+
+    const uint32_t x = column * chunkCells;
+    const uint32_t z = row * chunkCells;
+    return {x, z, x + std::min(chunkCells, width - 1 - x),
+            z + std::min(chunkCells, height - 1 - z)};
+}
+
+uint64_t TerrainData::getHeightRevision(uint32_t column, uint32_t row) const {
+    return heightRevisions[static_cast<size_t>(row) * getChunkColumns() + column];
+}
+
+TerrainMeshData TerrainData::generateChunkMesh(TerrainChunkRegion region,
+                                               uint32_t lod) const {
+    if (region.endX >= width || region.endZ >= height ||
+        region.endX <= region.x || region.endZ <= region.z ||
+        region.endX - region.x > chunkCells || region.endZ - region.z > chunkCells)
+        throw std::out_of_range("Invalid terrain chunk region");
+
+    TerrainMeshData mesh;
+    const auto columns = region.endX - region.x + 1;
+    const auto rows = region.endZ - region.z + 1;
+    const uint32_t step = 1u << std::min(lod, lodCount - 1);
+    const uint32_t nextStep = std::min(step * 2, chunkCells);
+    const auto collapse = [&](uint32_t x, uint32_t z, uint32_t stride) {
+        if (x != 0 && z != 0 && x + 1 != columns && z + 1 != rows) {
+            x = 1 + (x - 1) / stride * stride;
+            z = 1 + (z - 1) / stride * stride;
+        }
+        return z * columns + x;
+    };
+
+    std::array<uint32_t, (chunkCells + 1) * (chunkCells + 1)> indices;
+    indices.fill(std::numeric_limits<uint32_t>::max());
+    const auto vertexIndex = [&](uint32_t sample) {
+        uint32_t &index = indices[sample];
+        if (index != std::numeric_limits<uint32_t>::max())
+            return index;
+
+        const auto x = sample % columns + region.x;
+        const auto z = sample / columns + region.z;
+        const auto target = collapse(sample % columns, sample / columns, nextStep);
+        index = static_cast<uint32_t>(mesh.vertices.size());
+        mesh.vertices.push_back({
+            .position = getSamplePosition(x, z),
+            .normal = getSampleNormal(x, z),
+            .uv = {static_cast<float>(x) / (width - 1),
+                   static_cast<float>(z) / (height - 1)},
+            .morphTarget = getSamplePosition(target % columns + region.x,
+                                             target / columns + region.z),
+        });
+        return index;
+    };
+    const auto addTriangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+        if (a == b || a == c || b == c)
+            return;
+        mesh.indices.insert(mesh.indices.end(),
+                            {vertexIndex(a), vertexIndex(b), vertexIndex(c)});
+    };
+
+    for (uint32_t z = 0; z + 1 < rows; ++z) {
+        for (uint32_t x = 0; x + 1 < columns; ++x) {
+            const auto a = collapse(x, z, step);
+            const auto b = collapse(x + 1, z, step);
+            const auto c = collapse(x, z + 1, step);
+            const auto d = collapse(x + 1, z + 1, step);
+            addTriangle(a, c, b);
+            addTriangle(b, c, d);
         }
     }
 
