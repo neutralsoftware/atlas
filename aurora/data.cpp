@@ -21,7 +21,9 @@ TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
     }
 
     if (!std::isfinite(spacing.x) || !std::isfinite(spacing.y) ||
-        spacing.x <= 0.0f || spacing.y <= 0.0f) {
+        spacing.x <= 0.0f || spacing.y <= 0.0f ||
+        !std::isfinite((width - 1) * spacing.x) ||
+        !std::isfinite((height - 1) * spacing.y)) {
         throw std::invalid_argument(
             "Spacing must be finite and greater than zero");
     }
@@ -39,6 +41,7 @@ TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
     const auto chunkCount = static_cast<size_t>(getChunkColumns()) * getChunkRows();
     heightRevisions.resize(chunkCount);
     paintRevisions.resize(chunkCount);
+    elevationRange = glm::vec2(descriptor.initialHeight);
 }
 
 size_t TerrainData::getIndex(uint32_t x, uint32_t z) const {
@@ -54,6 +57,37 @@ float TerrainData::getElevation(uint32_t x, uint32_t z) const {
 }
 
 void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
+    writeElevation(x, z, elevation);
+    sculptSamples.erase(getIndex(x, z));
+}
+
+float TerrainData::getHeightOffset(uint32_t x, uint32_t z) const {
+    const auto found = sculptSamples.find(getIndex(x, z));
+    return found == sculptSamples.end() ? 0.0f : found->second.offset;
+}
+
+void TerrainData::setHeightOffset(uint32_t x, uint32_t z, float offset) {
+    const auto index = getIndex(x, z);
+    const auto previous = sculptSamples.find(index);
+    const float base = previous == sculptSamples.end() ? elevations[index] :
+                                                         previous->second.base;
+    writeElevation(x, z, base + offset);
+    if (offset == 0.0f)
+        sculptSamples.erase(index);
+    else
+        sculptSamples.insert_or_assign(index, SculptSample{base, offset});
+}
+
+glm::vec2 TerrainData::getElevationRange() const {
+    if (elevationRangeRevision != revision) {
+        const auto [low, high] = std::ranges::minmax_element(elevations);
+        elevationRange = {*low, *high};
+        elevationRangeRevision = revision;
+    }
+    return elevationRange;
+}
+
+void TerrainData::writeElevation(uint32_t x, uint32_t z, float elevation) {
     if (!std::isfinite(elevation)) {
         throw std::invalid_argument("Elevation must be finite");
     }
@@ -160,6 +194,7 @@ TerrainData::fromHeightmap(const Resource &resource, float minElevation,
             std::lerp(minElevation, maxElevation, normalized);
     }
 
+    ++result->revision;
     return result;
 }
 

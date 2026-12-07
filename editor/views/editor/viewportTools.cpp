@@ -7,6 +7,8 @@
 
 #include <QActionGroup>
 #include <QColor>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -240,6 +242,79 @@ ViewportTools::ViewportTools(ViewportPanel *viewport,
     tools->addWidget(fpsLabel);
 
     layout->addWidget(toolbar);
+    auto *terrainTools = new QWidget(this);
+    terrainTools->setObjectName("viewportToolbar");
+    auto *terrainLayout = new QHBoxLayout(terrainTools);
+    terrainLayout->setContentsMargins(8, 3, 8, 3);
+    terrainLayout->setSpacing(6);
+    auto *operation = new QComboBox(terrainTools);
+    const QStringList operations{tr("Select"), tr("Raise"), tr("Lower"), tr("Smooth"),
+                                 tr("Flatten"), tr("Paint"), tr("Erase Paint")};
+    operation->addItems(operations);
+    operation->setAccessibleName(tr("Terrain tool"));
+    auto *radius = new QDoubleSpinBox(terrainTools);
+    radius->setRange(0.25, 1000.0);
+    radius->setSingleStep(0.5);
+    radius->setValue(4.0);
+    radius->setAccessibleName(tr("Brush radius"));
+    auto *strength = new QDoubleSpinBox(terrainTools);
+    strength->setRange(0.01, 4.0);
+    strength->setSingleStep(0.05);
+    strength->setValue(0.25);
+    strength->setAccessibleName(tr("Brush strength"));
+    auto *layer = new QComboBox(terrainTools);
+    layer->setAccessibleName(tr("Biome layer"));
+    auto *layerLabel = new QLabel(tr("Biome"), terrainTools);
+    terrainLayout->addWidget(operation);
+    terrainLayout->addWidget(new QLabel(tr("Radius"), terrainTools));
+    terrainLayout->addWidget(radius);
+    terrainLayout->addWidget(new QLabel(tr("Strength"), terrainTools));
+    terrainLayout->addWidget(strength);
+    terrainLayout->addWidget(layerLabel);
+    terrainLayout->addWidget(layer);
+    terrainLayout->addStretch();
+    terrainTools->hide();
+    layout->addWidget(terrainTools);
+
+    const auto setBrush = [viewport, operation, radius, strength, layer, layerLabel] {
+        const int mode = operation->currentIndex() - 1;
+        const bool painting = operation->currentIndex() == 5;
+        layerLabel->setVisible(painting);
+        layer->setVisible(painting);
+        radius->setEnabled(mode >= 0);
+        strength->setEnabled(mode >= 0);
+        viewport->setTerrainBrush(mode, static_cast<float>(radius->value()),
+                                  static_cast<float>(strength->value()), layer->currentIndex());
+    };
+    const auto refreshTerrain = [this, terrainTools, layer, setBrush] {
+        const auto layers = this->viewport->selectedTerrainLayers();
+        terrainTools->setVisible(!layers.isEmpty() && playbackState == 0);
+        QStringList previous;
+        for (int i = 0; i < layer->count(); ++i)
+            previous.append(layer->itemText(i));
+        if (previous != layers) {
+            const QSignalBlocker blocker(layer);
+            const int selected = layer->currentIndex();
+            layer->clear();
+            layer->addItems(layers);
+            if (selected >= 0 && selected < layer->count())
+                layer->setCurrentIndex(selected);
+        }
+        setBrush();
+    };
+    connect(operation, &QComboBox::currentIndexChanged, this, setBrush);
+    connect(radius, &QDoubleSpinBox::valueChanged, this, setBrush);
+    connect(strength, &QDoubleSpinBox::valueChanged, this, setBrush);
+    connect(layer, &QComboBox::currentIndexChanged, this, setBrush);
+    connect(viewport, &ViewportPanel::sceneSnapshotChanged, this, refreshTerrain);
+    connect(viewport, &ViewportPanel::runtimeObjectActivated, this, refreshTerrain);
+    connect(viewport, &ViewportPanel::playbackStateChanged, this,
+            [this, refreshTerrain](int state) {
+                updatePlaybackState(state);
+                refreshTerrain();
+            });
+    refreshTerrain();
+
     viewportHost = new ViewportHost(viewport, cameraAspect, this);
     layout->addWidget(viewportHost, 1);
     shortcutHint =
@@ -306,8 +381,6 @@ ViewportTools::ViewportTools(ViewportPanel *viewport,
             [this](float fps) {
                 fpsLabel->setText(QStringLiteral("%1 FPS").arg(fps, 0, 'f', 0));
             });
-    connect(viewport, &ViewportPanel::playbackStateChanged, this,
-            &ViewportTools::updatePlaybackState);
     connect(viewport, &ViewportPanel::transformHintChanged, shortcutHint,
             &QLabel::setText);
     connect(viewport, &ViewportPanel::runtimeAvailabilityChanged, this,

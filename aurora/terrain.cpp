@@ -58,7 +58,11 @@ bool chunkInFrustum(const glm::mat4 &rows, const glm::vec3 &center,
                     const glm::vec3 &extent) {
     for (int axis = 0; axis < 3; ++axis) {
         for (float sign : {-1.0f, 1.0f}) {
-            const glm::vec4 plane = rows[3] + sign * rows[axis];
+            glm::vec4 plane = rows[3] + sign * rows[axis];
+#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
+            if (axis == 2 && sign > 0.0f)
+                plane = rows[2];
+#endif
             if (glm::dot(plane, glm::vec4(center, 1.0f)) +
                     glm::dot(glm::abs(glm::vec3(plane)), extent) < 0.0f)
                 return false;
@@ -68,34 +72,35 @@ bool chunkInFrustum(const glm::mat4 &rows, const glm::vec3 &center,
 }
 }
 
-void Terrain::initialize() {
-    atlas_log("Initializing terrain");
+std::shared_ptr<TerrainData> Terrain::generateData() const {
+    if (createdWithMap)
+        return TerrainData::fromHeightmap(heightmap, 0.0f, maxPeak, sampleSpacing);
+    if (width < 2 || height < 2)
+        throw std::invalid_argument("Terrain dimensions must be at least 2");
 
-    if (!data) {
-        if (createdWithMap) {
-            data = TerrainData::fromHeightmap(heightmap, 0.0f, maxPeak);
-        } else {
-            if (width < 2 || height < 2) {
-                throw std::invalid_argument(
-                    "Terrain dimensions must be at least 2");
+    auto generated = std::make_shared<TerrainData>(TerrainDataDescriptor{
+        .width = static_cast<uint32_t>(width),
+        .height = static_cast<uint32_t>(height),
+        .spacing = sampleSpacing,
+    });
+    if (generator) {
+        for (uint32_t z = 0; z < generated->getHeight(); ++z) {
+            for (uint32_t x = 0; x < generated->getWidth(); ++x) {
+                const float elevation = std::clamp(
+                    generator->generateHeight(x, z), 0.0f, 1.0f);
+                generated->setElevation(x, z, elevation * maxPeak);
             }
-            auto generated = std::make_shared<TerrainData>(TerrainDataDescriptor{
-                .width = static_cast<uint32_t>(width),
-                .height = static_cast<uint32_t>(height),
-            });
-            if (generator) {
-                for (uint32_t z = 0; z < generated->getHeight(); ++z) {
-                    for (uint32_t x = 0; x < generated->getWidth(); ++x) {
-                        const float elevation = std::clamp(
-                            generator->generateHeight(x, z), 0.0f, 1.0f);
-                        generated->setElevation(x, z, elevation * maxPeak);
-                    }
-                }
-            }
-            data = std::move(generated);
         }
     }
+    return generated;
+}
 
+void Terrain::prepareData() {
+    if (!data)
+        data = generateData();
+}
+
+void Terrain::resetChunks() {
     collision.clear();
     chunks.clear();
     renderTick = 0;
@@ -103,6 +108,19 @@ void Terrain::initialize() {
         for (uint32_t column = 0; column < data->getChunkColumns(); ++column)
             chunks.push_back({.region = data->getChunkRegion(column, row)});
     }
+}
+
+void Terrain::replaceData(std::shared_ptr<TerrainData> replacement) {
+    if (!replacement)
+        throw std::invalid_argument("Terrain requires valid terrain data");
+    data = std::move(replacement);
+    resetChunks();
+}
+
+void Terrain::initialize() {
+    atlas_log("Initializing terrain");
+    prepareData();
+    resetChunks();
 
     auto program = ShaderProgram::fromDefaultShaders(
         AtlasVertexShader::Terrain, AtlasFragmentShader::Terrain);
@@ -229,6 +247,11 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
     terrainPipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
     bindTerrainMaterials();
+    const auto *window = Window::mainWindow;
+    const bool showBrush = window && window->getSelectedEditorObject() == this;
+    terrainPipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
+                                  brushPreview.z, showBrush ? brushPreview.w : 0.0f);
+    terrainPipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
 
     uint32_t uploadsRemaining = 8;
     uint32_t drawCount = 0;
@@ -236,7 +259,14 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     uint64_t indexCount = 0;
     for (const auto &[chunk, distance] : visible) {
         const float threshold = std::max(lodDistance, 1.0f);
-        const float continuousLod = std::log2(std::max(distance / threshold, 1.0f));
+        const glm::vec2 brushOffset = glm::max(
+            glm::max(glm::vec2(chunk->minimum.x, chunk->minimum.z) - glm::vec2(brushPreview),
+                     glm::vec2(brushPreview) - glm::vec2(chunk->maximum.x, chunk->maximum.z)),
+            glm::vec2(0.0f)) * glm::abs(glm::vec2(scale.x, scale.z));
+        const bool brushing = showBrush && brushPreview.w > 0.0f &&
+                              glm::length(brushOffset) <= brushPreview.z;
+        const float continuousLod = brushing ? 0.0f :
+            std::log2(std::max(distance / threshold, 1.0f));
         const auto level = static_cast<uint32_t>(
             std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));
         auto &requested = chunk->lods[level];
