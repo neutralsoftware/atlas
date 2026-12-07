@@ -26,6 +26,12 @@ const std::vector<opal::VertexAttribute> &terrainAttributes() {
          .location = 0,
          .size = 3,
          .stride = sizeof(TerrainVertex)},
+        {.name = "normal",
+         .type = opal::VertexAttributeType::Float,
+         .offset = offsetof(TerrainVertex, normal),
+         .location = 1,
+         .size = 3,
+         .stride = sizeof(TerrainVertex)},
         {.name = "uv",
          .type = opal::VertexAttributeType::Float,
          .offset = offsetof(TerrainVertex, uv),
@@ -36,6 +42,12 @@ const std::vector<opal::VertexAttribute> &terrainAttributes() {
          .type = opal::VertexAttributeType::Float,
          .offset = offsetof(TerrainVertex, morphTarget),
          .location = 3,
+         .size = 3,
+         .stride = sizeof(TerrainVertex)},
+        {.name = "morphNormal",
+         .type = opal::VertexAttributeType::Float,
+         .offset = offsetof(TerrainVertex, morphNormal),
+         .location = 4,
          .size = 3,
          .stride = sizeof(TerrainVertex)},
     };
@@ -106,24 +118,19 @@ void Terrain::initialize() {
     pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
     pipeline->build();
 
-    constexpr std::array<uint8_t, 16> checkerPixels = {
-        210, 210, 210, 255, 65, 65, 65, 255,
-        65, 65, 65, 255, 210, 210, 210, 255,
+    const auto solidTexture = [](const std::array<uint8_t, 4> &pixel) {
+        return opal::Texture::create(
+            opal::TextureType::Texture2D, opal::TextureFormat::Rgba8, 1, 1,
+            opal::TextureDataFormat::Rgba, pixel.data(), 1);
     };
-    auto checker = opal::Texture::create(
-        opal::TextureType::Texture2D, opal::TextureFormat::Rgba8, 2, 2,
-        opal::TextureDataFormat::Rgba, checkerPixels.data(), 1);
-    checker->setWrapMode(opal::TextureAxis::S, opal::TextureWrapMode::Repeat);
-    checker->setWrapMode(opal::TextureAxis::T, opal::TextureWrapMode::Repeat);
-    checker->setFilterMode(opal::TextureFilterMode::Nearest,
-                           opal::TextureFilterMode::Nearest);
+    whiteTexture = solidTexture({255, 255, 255, 255});
+    emptyPaintTexture = solidTexture({0, 0, 0, 0});
 
     for (auto &biome : biomes) {
         biome.condition(biome);
     }
 
     terrainPipeline = std::move(pipeline);
-    checkerTexture = std::move(checker);
     updateModelMatrix();
 }
 
@@ -170,6 +177,10 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
             if (lod.state && renderTick - lod.lastUsed > 90)
                 lod = {};
         }
+        if (std::ranges::none_of(chunk.lods, [](const auto &lod) { return lod.state != nullptr; })) {
+            chunk.paintTexture.reset();
+            chunk.paintRevision = 0;
+        }
         if (!isVisible)
             continue;
 
@@ -215,15 +226,9 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     const Size2d extent = data->getExtent();
     terrainPipeline->setUniform2f("terrainTransform.inverseExtent",
                                   1.0f / extent.width, 1.0f / extent.height);
-    terrainPipeline->setUniform2f("terrain.textureRepeat",
-                                  std::max(extent.width / 8.0f, 1.0f),
-                                  std::max(extent.height / 8.0f, 1.0f));
-    auto surface = checkerTexture;
-    if (!biomes.empty() && biomes.front().useTexture &&
-        biomes.front().texture.texture) {
-        surface = biomes.front().texture.texture;
-    }
-    terrainPipeline->bindTexture("terrainSurface", surface, 0, id);
+    const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
+    terrainPipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
+    bindTerrainMaterials();
 
     uint32_t uploadsRemaining = 8;
     uint32_t drawCount = 0;
@@ -253,6 +258,22 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         if (!draw->state)
             continue;
 
+        const auto &region = chunk->region;
+        const auto paintRevision = data->getPaintRevision(region.x / TerrainData::chunkCells,
+                                                         region.z / TerrainData::chunkCells);
+        if (chunk->paintRevision != paintRevision) {
+            updateChunkPaint(*chunk);
+            chunk->paintRevision = paintRevision;
+        }
+        const float paintWidth = static_cast<float>(region.endX - region.x + 1);
+        const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
+        terrainPipeline->setUniform4f(
+            "terrain.paintUV", (data->getWidth() - 1) / paintWidth,
+            (data->getHeight() - 1) / paintHeight,
+            (0.5f - region.x) / paintWidth, (0.5f - region.z) / paintHeight);
+        terrainPipeline->bindTexture("terrainPaint",
+            chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
+
         const float blend = draw == &requested
             ? glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level))
             : 0.0f;
@@ -277,8 +298,10 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         debugPacket.indexBufferSizeMb =
             static_cast<float>(indexCount * sizeof(uint32_t)) /
             (1024.0f * 1024.0f);
-        debugPacket.textureCount = 1;
-        debugPacket.materialCount = 0;
+        debugPacket.textureCount = static_cast<uint32_t>(
+            std::ranges::count_if(biomes, [](const Biome &b) { return b.useTexture; }));
+        debugPacket.materialCount = static_cast<uint32_t>(
+            biomes.empty() ? maxBiomeLayers : std::min(biomes.size(), maxBiomeLayers));
         debugPacket.objectType = DebugObjectType::Terrain;
         debugPacket.objectId = id;
         debugPacket.send();

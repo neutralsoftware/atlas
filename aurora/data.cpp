@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
@@ -35,7 +36,9 @@ TerrainData::TerrainData(const TerrainDataDescriptor &descriptor)
 
     elevations.resize(static_cast<size_t>(width) * height,
                       descriptor.initialHeight);
-    heightRevisions.resize(static_cast<size_t>(getChunkColumns()) * getChunkRows());
+    const auto chunkCount = static_cast<size_t>(getChunkColumns()) * getChunkRows();
+    heightRevisions.resize(chunkCount);
+    paintRevisions.resize(chunkCount);
 }
 
 size_t TerrainData::getIndex(uint32_t x, uint32_t z) const {
@@ -71,6 +74,40 @@ void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
             heightRevisions[static_cast<size_t>(row) * getChunkColumns() + column] =
                 revision;
     }
+}
+
+TerrainPaint TerrainData::getPaint(uint32_t x, uint32_t z) const {
+    const auto found = paintSamples.find(getIndex(x, z));
+    return found == paintSamples.end() ? TerrainPaint{} : found->second;
+}
+
+void TerrainData::setPaint(uint32_t x, uint32_t z, const TerrainPaint &weights) {
+    const int coverage = std::accumulate(weights.begin(), weights.end(), 0);
+    if (coverage > 255)
+        throw std::invalid_argument("Terrain paint weights exceed full coverage");
+    const auto index = getIndex(x, z);
+    if (getPaint(x, z) == weights)
+        return;
+    if (coverage == 0)
+        paintSamples.erase(index);
+    else
+        paintSamples.insert_or_assign(index, weights);
+
+    ++paintRevision;
+    const auto firstColumn = x == 0 ? 0u : (x - 1) / chunkCells;
+    const auto firstRow = z == 0 ? 0u : (z - 1) / chunkCells;
+    const auto lastColumn = std::min(x / chunkCells, getChunkColumns() - 1);
+    const auto lastRow = std::min(z / chunkCells, getChunkRows() - 1);
+    for (uint32_t row = firstRow; row <= lastRow; ++row) {
+        for (uint32_t column = firstColumn; column <= lastColumn; ++column)
+            paintRevisions[static_cast<size_t>(row) * getChunkColumns() + column] =
+                paintRevision;
+    }
+}
+
+uint64_t TerrainData::getPaintRevision(uint32_t column, uint32_t row) const {
+    getChunkRegion(column, row);
+    return paintRevisions[static_cast<size_t>(row) * getChunkColumns() + column];
 }
 
 std::shared_ptr<TerrainData>
@@ -206,6 +243,7 @@ TerrainChunkRegion TerrainData::getChunkRegion(uint32_t column, uint32_t row) co
 }
 
 uint64_t TerrainData::getHeightRevision(uint32_t column, uint32_t row) const {
+    getChunkRegion(column, row);
     return heightRevisions[static_cast<size_t>(row) * getChunkColumns() + column];
 }
 
@@ -247,6 +285,8 @@ TerrainMeshData TerrainData::generateChunkMesh(TerrainChunkRegion region,
                    static_cast<float>(z) / (height - 1)},
             .morphTarget = getSamplePosition(target % columns + region.x,
                                              target / columns + region.z),
+            .morphNormal = getSampleNormal(target % columns + region.x,
+                                           target / columns + region.z),
         });
         return index;
     };

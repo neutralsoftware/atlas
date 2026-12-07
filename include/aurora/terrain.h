@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -133,6 +134,12 @@ class Biome {
     Biome(const std::string &biomeName = "", const Color &biomeColor = Color())
         : name(biomeName), color(biomeColor) {}
 
+    float minSlope = -1.0f;
+    float maxSlope = -1.0f;
+    float heightBlend = 4.0f;
+    float slopeBlend = 0.1f;
+    float textureSize = 8.0f;
+
     /**
      * @brief Optional hook executed before the biome is rasterized.
      */
@@ -144,12 +151,15 @@ struct TerrainVertex {
     Normal3d normal;
     Position2d uv;
     Position3d morphTarget;
+    Normal3d morphNormal;
 };
 
 struct TerrainMeshData {
     std::vector<TerrainVertex> vertices;
     std::vector<uint32_t> indices;
 };
+
+using TerrainPaint = std::array<uint8_t, 4>;
 
 struct TerrainChunkRegion {
     uint32_t x, z, endX, endZ;
@@ -181,6 +191,9 @@ class TerrainData {
     }
 
     float getElevation(uint32_t x, uint32_t z) const;
+    TerrainPaint getPaint(uint32_t x, uint32_t z) const;
+    void setPaint(uint32_t x, uint32_t z, const TerrainPaint &weights);
+    uint64_t getPaintRevision(uint32_t column, uint32_t row) const;
 
     void setElevation(uint32_t x, uint32_t z, float elevation);
 
@@ -210,6 +223,9 @@ class TerrainData {
 
     uint64_t revision = 0;
     std::vector<uint64_t> heightRevisions;
+    std::unordered_map<size_t, TerrainPaint> paintSamples;
+    std::vector<uint64_t> paintRevisions;
+    uint64_t paintRevision = 0;
 
     size_t getIndex(uint32_t x, uint32_t z) const;
 };
@@ -274,6 +290,8 @@ class Terrain : public GameObject {
     /**
      * @brief Registers a biome definition for later map generation.
      */
+    static constexpr size_t maxBiomeLayers = TerrainPaint{}.size();
+    static const std::array<Biome, maxBiomeLayers> &defaultBiomes();
     void addBiome(const Biome &biome) { this->biomes.push_back(biome); };
 
     /**
@@ -461,6 +479,8 @@ class Terrain : public GameObject {
         glm::vec3 maximum;
         uint64_t boundsRevision = 0;
         bool boundsReady = false;
+        uint64_t paintRevision = 0;
+        std::shared_ptr<opal::Texture> paintTexture;
         std::array<ChunkLod, TerrainData::lodCount> lods;
     };
 
@@ -468,22 +488,15 @@ class Terrain : public GameObject {
     uint64_t renderTick = 0;
     ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
     std::shared_ptr<opal::Pipeline> terrainPipeline;
-    std::shared_ptr<opal::Texture> checkerTexture;
-    Texture biomesTexture;
-
+    std::shared_ptr<opal::Texture> whiteTexture;
+    std::shared_ptr<opal::Texture> emptyPaintTexture;
+    void updateChunkPaint(Chunk &chunk);
+    void bindTerrainMaterials();
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
 
-    std::vector<uint8_t> moistureData;
-    std::vector<uint8_t> temperatureData;
-
     std::shared_ptr<TerrainData> data;
-
-    void generateBiomes(unsigned char *heightmapData, int width, int height,
-                        int nChannels);
-    void generateMaps(unsigned char *heightmapData, int width, int height,
-                      int generationParameter, int nChannels);
 };
 
 namespace aurora {
