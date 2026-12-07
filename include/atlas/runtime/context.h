@@ -28,6 +28,7 @@
 using json = nlohmann::json;
 
 class Context;
+struct TerrainBrush;
 
 class RuntimeScene : public Scene {
   public:
@@ -162,6 +163,10 @@ class Context {
     bool toggleEditorTransformSpace();
     bool toggleEditorTransformSnapping();
     float changeEditorTransformSnapIncrement(float factor);
+    std::vector<std::string> terrainLayerNames(int id) const;
+    bool terrainBrush(int id, float x, float y, TerrainBrush &brush,
+                      json *before = nullptr, json *after = nullptr);
+    void clearTerrainBrush(int id);
     int selectedObjectId() const;
     std::string selectedObjectName() const;
     std::string sceneObjectsJson() const;

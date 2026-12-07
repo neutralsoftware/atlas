@@ -54,6 +54,25 @@ G, R, and S start a modal transform. X, Y, and Z constrain axes; multiple axis k
 
 Shift-click selects multiple hierarchy objects. Dropping OBJ, FBX, glTF, GLB, or DAE files from the Content Browser onto the viewport imports a model.
 
+## Editing terrain
+
+Add a **Terrain** from the hierarchy's **3D Object** menu. In the Inspector,
+choose a heightmap or a procedural preset. Set the sample spacing to change
+the distance between vertices. The same Inspector exposes the terrain's
+render distances, collision switch, and biome layers.
+
+Select the terrain to show the brush controls above the viewport. Choose
+**Raise**, **Lower**, **Smooth**, or **Flatten** and drag over the ground.
+Flatten uses the height at the start of the stroke. For material edits, choose
+**Paint** and select a biome, or use **Erase Paint** to restore automatic
+blending. The brush ring shows the current radius. Each stroke is one
+undoable scene edit.
+
+Use **Choose Albedo Texture** on a biome layer to assign a tiling image. Its
+height and slope limits control where the layer appears automatically. Paint
+can place it elsewhere. Switch the tool to **Select** to use the usual scene
+selection and transform controls.
+
 ## Runtime and discovery
 
 | Command               | Shortcut        |

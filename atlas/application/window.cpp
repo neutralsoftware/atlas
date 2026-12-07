@@ -27,6 +27,7 @@
 #include "finewave/audio.h"
 #include "graphite/text.h"
 #include <atlas/window.h>
+#include "aurora/terrain.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -236,6 +237,9 @@ bool objectBounds(GameObject *object, glm::vec3 &boundsMin,
     if (object == nullptr) {
         return false;
     }
+
+    if (auto *terrain = dynamic_cast<Terrain *>(object))
+        return terrain->getWorldBounds(boundsMin, boundsMax);
 
     if (auto *compound = dynamic_cast<CompoundObject *>(object);
         compound != nullptr && !compound->objects.empty()) {
@@ -2953,6 +2957,33 @@ void Window::setEditorObjectParent(GameObject *child, GameObject *parent) {
     }
 }
 
+std::optional<glm::vec3> Window::editorTerrainHit(const Terrain &terrain,
+                                                  float x, float y, float *depth) {
+    if (!editorControlsEnabled || editorSimulationEnabled || !camera ||
+        width <= 0 || height <= 0)
+        return std::nullopt;
+
+    const auto viewProjection = calculateProjectionMatrix() * camera->calculateViewMatrix();
+    const auto fromClip = glm::inverse(viewProjection);
+    const glm::vec2 ndc(2.0f * x / width - 1.0f, 2.0f * y / height - 1.0f);
+#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
+    constexpr float nearPlane = 0.0f;
+#else
+    constexpr float nearPlane = -1.0f;
+#endif
+    const auto nearPoint = fromClip * glm::vec4(ndc, nearPlane, 1.0f);
+    const auto farPoint = fromClip * glm::vec4(ndc, 1.0f, 1.0f);
+    if (nearPoint.w == 0.0f || farPoint.w == 0.0f)
+        return std::nullopt;
+    const auto hit = terrain.intersectSurface(glm::vec3(nearPoint) / nearPoint.w,
+                                              glm::vec3(farPoint) / farPoint.w);
+    if (depth && hit) {
+        const auto clip = viewProjection * terrain.getModelMatrix() * glm::vec4(*hit, 1.0f);
+        *depth = clip.z / clip.w;
+    }
+    return hit;
+}
+
 void Window::editorPointerEvent(int action, float x, float y, int button,
                                 float scale) {
     if (!editorControlsEnabled) {
@@ -3177,6 +3208,14 @@ void Window::selectEditorObjectAt(float x, float y, float scale) {
         }
         seen.insert(object);
 
+        if (auto *terrain = dynamic_cast<Terrain *>(object)) {
+            float depth = 0.0f;
+            if (editorTerrainHit(*terrain, x, y, &depth) && depth < bestDistance) {
+                bestDistance = depth;
+                bestObject = terrain;
+            }
+            continue;
+        }
         glm::vec3 boundsMin;
         glm::vec3 boundsMax;
         if (!objectBounds(object, boundsMin, boundsMax)) {
@@ -4514,6 +4553,7 @@ void Window::removeObjectInternal(Renderable *obj, bool clearEditorState) {
     if (obj == nullptr) {
         return;
     }
+    obj->onRemovedFromWorld();
     auto *gameObject = dynamic_cast<GameObject *>(obj);
     if (clearEditorState && gameObject != nullptr) {
         setEditorObjectParent(gameObject, nullptr);

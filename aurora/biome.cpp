@@ -7,13 +7,12 @@
 // Copyright (c) 2025 Max Van den Eynde
 //
 
-#include "atlas/texture.h"
 #include "aurora/terrain.h"
-#include "opal/opal.h"
+
+#include "atlas/scene.h"
+#include "atlas/window.h"
 #include <algorithm>
-#include <cstdint>
-#include <cstdlib>
-#include <vector>
+#include <cmath>
 
 float aurora::computeSlope(const uint8_t *heightMap, int width, int height,
                            int x, int y) {
@@ -30,101 +29,111 @@ float aurora::computeSlope(const uint8_t *heightMap, int width, int height,
     return std::sqrt((dzdx * dzdx) + (dzdy * dzdy)) / 255.0f;
 }
 
-void Terrain::generateMaps(unsigned char *heightmapData, int width, int height,
-                           int generationParameter, int nChannels) {
-    const float maxHeight = 255.0f;
-
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            int idx = x + (y * width);
-
-            uint8_t heightValue;
-            if (nChannels == 1) {
-                heightValue = heightmapData[idx];
-            } else if (nChannels >= 3) {
-                int r = heightmapData[(idx * nChannels) + 0];
-                int g = heightmapData[(idx * nChannels) + 1];
-                int b = heightmapData[(idx * nChannels) + 2];
-                heightValue = static_cast<uint8_t>((r + g + b) / 3);
-            } else {
-                heightValue = 0;
-            }
-
-            if (generationParameter == 1) {
-                float temperature = std::max(
-                    0.0f, 1.0f - (float(heightValue) / float(maxHeight)));
-                uint8_t temperatureValue =
-                    static_cast<uint8_t>(temperature * 255.0f);
-                this->temperatureData.push_back(temperatureValue);
-            }
-
-            if (generationParameter == 2) {
-                float slope =
-                    aurora::computeSlope(heightmapData, width, height, x, y);
-                float moisture = (1.0f - slope) *
-                                 (1.0f - float(heightValue) / float(maxHeight));
-                moisture = std::clamp(moisture, 0.0f, 1.0f);
-                uint8_t moistureValue = static_cast<uint8_t>(moisture * 255.0f);
-
-                this->moistureData.push_back(moistureValue);
-            }
-        }
-    }
+const std::array<Biome, Terrain::maxBiomeLayers> &Terrain::defaultBiomes() {
+    static const std::array<Biome, maxBiomeLayers> layers = [] {
+        std::array<Biome, maxBiomeLayers> result = {
+            Biome("Grass", Color{0.25f, 0.38f, 0.14f, 1.0f}),
+            Biome("Rock", Color{0.36f, 0.33f, 0.29f, 1.0f}),
+            Biome("Snow", Color{0.86f, 0.9f, 0.94f, 1.0f}),
+            Biome("Dirt", Color{0.37f, 0.23f, 0.12f, 1.0f}),
+        };
+        result[1].minSlope = 0.35f;
+        result[2].minHeight = 26.0f;
+        result[2].maxSlope = 0.40f;
+        return result;
+    }();
+    return layers;
 }
 
-void Terrain::generateBiomes(unsigned char *heightmapData, int width,
-                             int height, int nChannels) {
-    if (moistureTexture.id == 0) {
-        generateMaps(heightmapData, width, height, 2, nChannels);
-    } else {
-        std::vector<uint8_t> data(width * height * 4);
-        moistureTexture.texture->readData(data.data(),
-                                          opal::TextureDataFormat::Rgba);
-
-        for (int i = 0; i < width * height; ++i) {
-            this->moistureData.push_back(data[i * 4]);
+void Terrain::updateChunkPaint(Chunk &chunk) {
+    const auto &region = chunk.region;
+    const auto columns = region.endX - region.x + 1;
+    const auto rows = region.endZ - region.z + 1;
+    std::vector<TerrainPaint> pixels;
+    pixels.reserve(columns * rows);
+    bool painted = false;
+    for (uint32_t z = region.z; z <= region.endZ; ++z) {
+        for (uint32_t x = region.x; x <= region.endX; ++x) {
+            const auto weights = data->getPaint(x, z);
+            painted |= weights != TerrainPaint{};
+            pixels.push_back(weights);
         }
     }
 
-    if (temperatureTexture.id == 0) {
-        generateMaps(heightmapData, width, height, 1, nChannels);
-    } else {
-        std::vector<uint8_t> data(width * height * 4);
-        temperatureTexture.texture->readData(data.data(),
-                                             opal::TextureDataFormat::Rgba);
-
-        for (int i = 0; i < width * height; ++i) {
-            this->temperatureData.push_back(data[i * 4]);
-        }
-    }
-
-    if (biomesTexture.id != 0) {
+    if (!painted) {
+        chunk.paintTexture.reset();
         return;
     }
 
-    moistureTexture.texture = opal::Texture::create(
-        opal::TextureType::Texture2D, opal::TextureFormat::Red8, width, height,
-        opal::TextureDataFormat::Red, moistureData.data(), 1);
-    moistureTexture.texture->setWrapMode(opal::TextureAxis::S,
-                                         opal::TextureWrapMode::Repeat);
-    moistureTexture.texture->setWrapMode(opal::TextureAxis::T,
-                                         opal::TextureWrapMode::Repeat);
-    moistureTexture.texture->setFilterMode(opal::TextureFilterMode::Linear,
-                                           opal::TextureFilterMode::Linear);
-    moistureTexture.id = moistureTexture.texture->textureID;
+    auto texture = opal::Texture::create(
+        opal::TextureType::Texture2D, opal::TextureFormat::Rgba8, columns, rows,
+        opal::TextureDataFormat::Rgba, pixels.data(), 1);
+    texture->setWrapMode(opal::TextureAxis::S, opal::TextureWrapMode::ClampToEdge);
+    texture->setWrapMode(opal::TextureAxis::T, opal::TextureWrapMode::ClampToEdge);
+    texture->setFilterMode(opal::TextureFilterMode::Linear,
+                           opal::TextureFilterMode::Linear);
+    chunk.paintTexture = std::move(texture);
+}
 
-    temperatureTexture.texture = opal::Texture::create(
-        opal::TextureType::Texture2D, opal::TextureFormat::Red8, width, height,
-        opal::TextureDataFormat::Red, temperatureData.data(), 1);
-    temperatureTexture.texture->setWrapMode(opal::TextureAxis::S,
-                                            opal::TextureWrapMode::Repeat);
-    temperatureTexture.texture->setWrapMode(opal::TextureAxis::T,
-                                            opal::TextureWrapMode::Repeat);
-    temperatureTexture.texture->setFilterMode(opal::TextureFilterMode::Linear,
-                                              opal::TextureFilterMode::Linear);
-    temperatureTexture.id = temperatureTexture.texture->textureID;
+void Terrain::bindTerrainMaterials() {
+    const auto bindTexture = [&](const std::string &name, const Texture &texture, int slot) {
+        terrainPipeline->bindTexture(name, texture.texture ? texture.texture : whiteTexture,
+                                     slot, id);
+    };
+    const auto setColor = [&](const std::string &name, Color color) {
+        terrainPipeline->setUniform3f(name, color.r, color.g, color.b);
+    };
 
-    for (auto &biome : biomes) {
-        biome.condition(biome);
+    for (size_t i = 0; i < maxBiomeLayers; ++i) {
+        const auto suffix = std::to_string(i);
+        const auto name = "terrain.layer" + suffix;
+        const Biome *layer = biomes.empty() ? &defaultBiomes()[i] :
+                            i < biomes.size() ? &biomes[i] : nullptr;
+        const bool textured = layer && layer->useTexture && layer->texture.texture;
+        terrainPipeline->bindTexture("terrainLayer" + suffix,
+                                     textured ? layer->texture.texture : whiteTexture,
+                                     static_cast<int>(i), id);
+        if (!layer) {
+            terrainPipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
+            continue;
+        }
+        terrainPipeline->setUniform4f(name + ".tint",
+                                     layer->color.r, layer->color.g, layer->color.b, 1.0f);
+        terrainPipeline->setUniform4f(name + ".heightSlope", layer->minHeight,
+                                     layer->maxHeight, layer->minSlope, layer->maxSlope);
+        terrainPipeline->setUniform4f(name + ".climate", layer->minMoisture,
+                                     layer->maxMoisture, layer->minTemperature,
+                                     layer->maxTemperature);
+        terrainPipeline->setUniform4f(name + ".mapping",
+                                     1.0f / std::max(layer->textureSize, 0.01f),
+                                     std::max(layer->heightBlend, 0.0001f),
+                                     std::max(layer->slopeBlend, 0.0001f),
+                                     textured ? 1.0f : 0.0f);
     }
+
+    bindTexture("terrainMoisture", moistureTexture, 5);
+    bindTexture("terrainTemperature", temperatureTexture, 6);
+    terrainPipeline->setUniform2f("terrain.climateMaps", moistureTexture.texture ? 1.0f : 0.0f,
+                                  temperatureTexture.texture ? 1.0f : 0.0f);
+
+    Color ambient{0.35f, 0.35f, 0.35f, 1.0f};
+    Color direct{0.0f, 0.0f, 0.0f, 1.0f};
+    glm::vec3 lightDirection(0.0f, 1.0f, 0.0f);
+    auto *window = Window::mainWindow;
+    if (auto *scene = window ? window->getCurrentScene() : nullptr) {
+        ambient = scene->isAutomaticAmbientEnabled()
+            ? scene->getAutomaticAmbientColor() * scene->getAutomaticAmbientIntensity()
+            : scene->getAmbientColor() * scene->getAmbientIntensity();
+        const auto &lights = scene->getDirectionalLights();
+        if (const auto found = std::ranges::find_if(lights, [](const auto *light) {
+                return light && light->intensity > 0.0f;
+            }); found != lights.end()) {
+            direct = (*found)->color * (*found)->intensity;
+            lightDirection = -(*found)->direction.toGlm();
+        }
+    }
+    setColor("terrain.ambient", ambient);
+    setColor("terrain.directColor", direct);
+    terrainPipeline->setUniform3f("terrain.lightDirection", lightDirection.x,
+                                  lightDirection.y, lightDirection.z);
 }
