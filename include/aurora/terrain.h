@@ -476,6 +476,8 @@ class Terrain : public GameObject {
     float seaLevel = 16.f;
 
     Magnitude2d sampleSpacing{1.0f, 1.0f};
+    void setCollisionFocus(std::optional<Position3d> center, float radius = 96.0f);
+
     bool collisionEnabled = true;
     float lodDistance = 96.0f;
     float renderDistance = 2048.0f;
@@ -492,7 +494,24 @@ class Terrain : public GameObject {
     const TerrainData &getData() const { return *data; }
 
   private:
+    struct CollisionFocus {
+        glm::vec3 center;
+        float radius;
+    };
+    std::optional<CollisionFocus> collisionFocus;
+
     struct CollisionState {
+        struct Range {
+            uint32_t firstColumn = 0, firstRow = 0;
+            uint32_t endColumn = 0, endRow = 0;
+
+            bool contains(uint32_t column, uint32_t row) const {
+                return column >= firstColumn && column < endColumn &&
+                       row >= firstRow && row < endRow;
+            }
+            bool operator==(const Range &) const = default;
+        };
+        Range range;
         struct ChunkBody {
             std::shared_ptr<bezel::Rigidbody> body;
             uint64_t revision = 0;
