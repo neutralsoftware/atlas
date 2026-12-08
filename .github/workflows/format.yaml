@@ -6,14 +6,14 @@ on:
 
 jobs:
   format:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install clang-format
-        run: brew install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format
 
       - name: Format code
         run: |
-          find atlas test \( -name '*.cpp' -o -name '*.h' \) -print0 \
+          find atlas tests \( -name '*.cpp' -o -name '*.h' \) -print0 \
             | xargs -0 clang-format -i
