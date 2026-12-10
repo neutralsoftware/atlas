@@ -309,10 +309,8 @@ class Terrain : public GameObject {
      * @brief Indicates if the renderer should attempt deferred shading paths.
      */
     bool usesDeferredRendering = true;
-    /**
-     * @brief Terrains render forward-only regardless of the window setting.
-     */
-    bool canUseDeferredRendering() override { return false; }
+    bool canUseDeferredRendering() override { return usesDeferredRendering; }
+    void renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer);
 
     /**
      * @brief Stores the view matrix used for terrain rendering.
@@ -562,7 +560,11 @@ class Terrain : public GameObject {
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
     void updateChunkPaint(Chunk &chunk);
-    void bindTerrainMaterials();
+    void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
+                              bool deferred);
+    void renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                      const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred);
+    std::shared_ptr<opal::Pipeline> deferredTerrainPipeline;
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);

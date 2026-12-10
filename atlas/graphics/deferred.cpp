@@ -1,3 +1,4 @@
+#include "aurora/terrain.h"
 //
 // deferred.cpp
 // As part of the Atlas project
@@ -373,6 +374,13 @@ void Window::deferredRendering(
     const glm::mat4 clipFromWorld = deferredProjection * deferredView;
     auto renderDeferredRenderable = [&](Renderable *obj) {
         if (obj == nullptr || !obj->canUseDeferredRendering()) {
+            return;
+        }
+
+        if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+            terrain->setViewMatrix(deferredView);
+            terrain->setProjectionMatrix(deferredProjection);
+            terrain->renderDeferred(commandBuffer);
             return;
         }
 
