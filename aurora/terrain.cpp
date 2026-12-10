@@ -298,7 +298,8 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
                                   brushPreview.z, showBrush ? brushPreview.w : 0.0f);
     terrainPipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
 
-    uint32_t uploadsRemaining = 8;
+    uint32_t detailUploadsRemaining = 8;
+    uint32_t coverageUploadsRemaining = 64;
     uint32_t drawCount = 0;
     uint64_t vertexCount = 0;
     uint64_t indexCount = 0;
@@ -319,19 +320,22 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         const auto level = static_cast<uint32_t>(
             std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));
         auto &requested = chunk->lods[level];
-        if ((!requested.state || requested.revision != chunk->boundsRevision) &&
-            uploadsRemaining > 0) {
-            requested = uploadChunk(*chunk, level);
-            --uploadsRemaining;
-        }
-
         auto *draw = &requested;
-        if (!draw->state) {
+        if (!requested.state || requested.revision != chunk->boundsRevision) {
             for (auto &alternative : chunk->lods) {
-                if (alternative.state) {
+                if (alternative.state && alternative.revision == chunk->boundsRevision) {
                     draw = &alternative;
                     break;
                 }
+            }
+            if (!draw->state && distance > threshold && coverageUploadsRemaining > 0) {
+                draw = &chunk->lods.back();
+                *draw = uploadChunk(*chunk, TerrainData::lodCount - 1);
+                --coverageUploadsRemaining;
+            } else if (detailUploadsRemaining > 0) {
+                requested = uploadChunk(*chunk, level);
+                draw = &requested;
+                --detailUploadsRemaining;
             }
         }
         if (!draw->state)
