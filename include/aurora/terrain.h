@@ -124,7 +124,7 @@ class Biome {
     Biome(const std::string &biomeName = "",
           const Texture &biomeTexture = Texture(),
           const Color &biomeColor = Color())
-        : name(biomeName), texture(biomeTexture), color(biomeColor) {}
+        : name(biomeName), texture(biomeTexture), color(biomeColor), useTexture(true) {}
 
     /**
      * @brief Creates a color-only biome configuration.
@@ -140,6 +140,13 @@ class Biome {
     float heightBlend = 4.0f;
     float slopeBlend = 0.1f;
     float textureSize = 8.0f;
+    Material material = [] {
+        Material value;
+        value.roughness = 0.85f;
+        return value;
+    }();
+    Texture normalTexture;
+    Texture pbrPackTexture;
 
     /**
      * @brief Optional hook executed before the biome is rasterized.

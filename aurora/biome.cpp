@@ -94,12 +94,25 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
         pipeline->bindTexture("terrainLayer" + suffix,
                                      textured ? layer->texture.texture : whiteTexture,
                                      static_cast<int>(i), id);
+        bindTexture("terrainPbr" + suffix, layer ? layer->pbrPackTexture : Texture{},
+                    7 + static_cast<int>(i));
+        bindTexture("terrainNormal" + suffix, layer ? layer->normalTexture : Texture{},
+                    11 + static_cast<int>(i));
         if (!layer) {
             pipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
             continue;
         }
         pipeline->setUniform4f(name + ".tint",
-                                     layer->color.r, layer->color.g, layer->color.b, 1.0f);
+                                     layer->color.r * layer->material.albedo.r,
+                                     layer->color.g * layer->material.albedo.g,
+                                     layer->color.b * layer->material.albedo.b, 1.0f);
+        const auto &material = layer->material;
+        pipeline->setUniform4f(name + ".pbr", material.metallic, material.roughness,
+                               material.ao, material.reflectivity);
+        const auto emissive = material.emissiveColor * std::max(material.emissiveIntensity, 0.0f);
+        pipeline->setUniform4f(name + ".emissionNormal", emissive.r, emissive.g, emissive.b,
+                               layer->normalTexture.texture && material.useNormalMap
+                                   ? std::max(material.normalMapStrength, 0.0f) : 0.0f);
         pipeline->setUniform4f(name + ".heightSlope", layer->minHeight,
                                      layer->maxHeight, layer->minSlope, layer->maxSlope);
         pipeline->setUniform4f(name + ".climate", layer->minMoisture,
