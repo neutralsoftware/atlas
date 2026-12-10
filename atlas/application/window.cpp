@@ -5294,10 +5294,13 @@ void Window::renderLightsToShadowMaps(
 
     const bool cascaded = camera && hasShadows(directionalLights);
     const auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+    const auto cameraDirection = camera
+        ? Normal3d::fromGlm(glm::normalize(camera->target.toGlm() - camera->position.toGlm()))
+        : Normal3d{};
     const bool shadowCameraChanged = cascaded &&
         (!lastShadowCameraPosition || !lastShadowCameraDirection ||
          glm::distance(lastShadowCameraPosition->toGlm(), camera->position.toGlm()) > 0.1f ||
-         glm::distance(lastShadowCameraDirection->toGlm(), camera->getFrontVector().toGlm()) > 0.005f ||
+         glm::distance(lastShadowCameraDirection->toGlm(), cameraDirection.toGlm()) > 0.005f ||
          lastDirectionalShadowProjection != cameraProjection);
     if (lightsChanged || castersMoved || shadowCameraChanged) {
         this->shadowMapsDirty = true;
@@ -5364,7 +5367,6 @@ void Window::renderLightsToShadowMaps(
             const int x = (tile % 2) * tileSize;
             const int y = (tile / 2) * tileSize;
             auto pipeline = opal::Pipeline::create();
-            pipeline->setViewport(x, y, tileSize, tileSize);
             pipeline->setCullMode(opal::CullMode::None);
             pipeline->setFrontFace(frontFace);
             pipeline->enableDepthTest(true);
@@ -5373,6 +5375,7 @@ void Window::renderLightsToShadowMaps(
             pipeline->enablePolygonOffset(true);
             pipeline->setPolygonOffset(1.0f, 1.0f);
             pipeline = depthProgram.requestPipeline(pipeline);
+            pipeline->setViewport(x, y, tileSize, tileSize);
             for (auto *obj : shadowCasters) {
                 if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
                     terrain->renderShadow(commandBuffer, params.lightView, params.lightProjection,
@@ -5441,9 +5444,6 @@ void Window::renderLightsToShadowMaps(
             continue;
         }
         renderedShadows = true;
-        spotlightsPipeline->setViewport(
-            0, 0, shadowRenderTarget->texture.creationData.width,
-            shadowRenderTarget->texture.creationData.height);
         spotlightsPipeline->setCullMode(opal::CullMode::None);
         spotlightsPipeline->setFrontFace(this->frontFace);
         spotlightsPipeline->enableDepthTest(true);
@@ -5453,6 +5453,9 @@ void Window::renderLightsToShadowMaps(
         spotlightsPipeline->setPolygonOffset(1.0f, 1.0f);
         spotlightsPipeline =
             this->depthProgram.requestPipeline(spotlightsPipeline);
+        spotlightsPipeline->setViewport(
+            0, 0, shadowRenderTarget->texture.creationData.width,
+            shadowRenderTarget->texture.creationData.height);
 
         // Set up render pass for shadow framebuffer
         auto shadowRenderPass = opal::RenderPass::create();
@@ -5503,9 +5506,6 @@ void Window::renderLightsToShadowMaps(
             continue;
         }
         renderedShadows = true;
-        areaLightsPipeline->setViewport(
-            0, 0, shadowRenderTarget->texture.creationData.width,
-            shadowRenderTarget->texture.creationData.height);
         areaLightsPipeline->setCullMode(opal::CullMode::None);
         areaLightsPipeline->setFrontFace(this->frontFace);
         areaLightsPipeline->enableDepthTest(true);
@@ -5515,6 +5515,9 @@ void Window::renderLightsToShadowMaps(
         areaLightsPipeline->setPolygonOffset(1.0f, 1.0f);
         areaLightsPipeline =
             this->depthProgram.requestPipeline(areaLightsPipeline);
+        areaLightsPipeline->setViewport(
+            0, 0, shadowRenderTarget->texture.creationData.width,
+            shadowRenderTarget->texture.creationData.height);
 
         auto shadowRenderPass = opal::RenderPass::create();
         shadowRenderPass->setFramebuffer(shadowRenderTarget->getFramebuffer());
@@ -5559,9 +5562,6 @@ void Window::renderLightsToShadowMaps(
             continue;
         }
         renderedShadows = true;
-        pointLightPipeline->setViewport(
-            0, 0, shadowRenderTarget->texture.creationData.width,
-            shadowRenderTarget->texture.creationData.height);
         pointLightPipeline->setCullMode(opal::CullMode::None);
         pointLightPipeline->setFrontFace(this->frontFace);
         pointLightPipeline->enableDepthTest(true);
@@ -5571,6 +5571,9 @@ void Window::renderLightsToShadowMaps(
         pointLightPipeline->setPolygonOffset(1.0f, 1.0f);
         pointLightPipeline =
             this->pointDepthProgram.requestPipeline(pointLightPipeline);
+        pointLightPipeline->setViewport(
+            0, 0, shadowRenderTarget->texture.creationData.width,
+            shadowRenderTarget->texture.creationData.height);
 
         std::vector<glm::mat4> shadowTransforms =
             light->calculateShadowTransforms();
@@ -5620,7 +5623,7 @@ void Window::renderLightsToShadowMaps(
 
     if (this->camera != nullptr) {
         this->lastShadowCameraPosition = this->camera->position;
-        this->lastShadowCameraDirection = this->camera->getFrontVector();
+        this->lastShadowCameraDirection = cameraDirection;
     }
 
     this->cachedDirectionalLightDirections.clear();

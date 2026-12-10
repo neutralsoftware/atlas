@@ -285,14 +285,10 @@ void Window::deferredRendering(
     auto gBufferRenderPass = opal::RenderPass::create();
 
     gBufferRenderPass->setFramebuffer(this->gBuffer->getFramebuffer());
-#ifdef VULKAN
-    this->gBuffer->getFramebuffer()->setDrawBuffers(6);
-#else
-    const bool needsPhotonMaterialBuffers =
-        (this->realtimePBRFeatureFlags & photon::Transmission) != 0;
-    this->gBuffer->getFramebuffer()->setDrawBuffers(
-        needsPhotonMaterialBuffers ? 6 : 4);
-#endif
+    const auto features = this->realtimePBRFeatureFlags;
+    const int attachments = (features & photon::EmissiveLighting) != 0 ? 7
+        : (features & photon::Transmission) != 0 ? 6 : 4;
+    this->gBuffer->getFramebuffer()->setDrawBuffers(attachments);
     commandBuffer->beginPass(gBufferRenderPass);
 
     this->gBuffer->bind();
@@ -651,7 +647,7 @@ void Window::deferredRendering(
     Scene *scene = this->currentScene;
     const bool useAtmosphericSky = scene->isUsingAtmosphereSkybox();
     bindAtmosphericSky(*lightPipeline, scene);
-    const auto cameraForward = camera->getFrontVector().toGlm();
+    const glm::vec3 cameraForward(-deferredView[0][2], -deferredView[1][2], -deferredView[2][2]);
     lightPipeline->setUniform3f("uniforms.cameraForward", cameraForward.x,
                                 cameraForward.y, cameraForward.z);
     lightPipeline->setUniformMat4f("uniforms.worldFromClip",
