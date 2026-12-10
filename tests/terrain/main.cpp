@@ -6,9 +6,8 @@
 #include "aurora/terrain.h"
 
 #include <chrono>
+#include <cmath>
 #include <iostream>
-
-#include "graphite/text.h"
 
 #ifndef BEZEL_NATIVE
 
@@ -26,7 +25,6 @@ class MainScene : public Scene {
     Camera camera;
     Terrain terrain;
     Position3d spawn;
-    Text fpsText;
     bool flyAround = false;
     bool mouseCaptured = true;
     JPH::TempAllocatorMalloc characterScratch;
@@ -141,7 +139,7 @@ class MainScene : public Scene {
             "terrain/alpsHeightmap.png", "Heightmap", ResourceType::Heightmap);
 
         importStarted = Clock::now();
-        auto data = TerrainData::fromHeightmap(heightmap);
+        auto data = TerrainData::fromHeightmap(heightmap, 0.0f, 1800.0f, {8.0f, 8.0f});
         const auto importTime =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now() - importStarted);
@@ -149,28 +147,49 @@ class MainScene : public Scene {
                   << data->getHeight() << " decoded and imported in "
                   << importTime.count() << " ms\n";
 
-        Resource fontResource = Workspace::get().createResource(
-            "arial.ttf", "Arial", ResourceType::Font);
-        Font font = Font::fromResource("Arial", fontResource, 12);
-        fpsText = Text("Hello, World", font);
-        window.addUIObject(&fpsText);
-
         terrain = Terrain(data);
-        terrain.setPosition({0.0f, -20.0f, 0.0f});
-        spawn = data->getSamplePosition(data->getWidth() / 2,
-                                        data->getHeight() / 2) +
-                terrain.getPosition() + Position3d{0.0f, 0.08f, 0.0f};
+        terrain.lodDistance = 160.0f;
+        terrain.renderDistance = 0.0f;
+
+        auto layers = Terrain::defaultBiomes();
+        const auto ground = Workspace::get().createResource(
+            "ground.jpg", "Alpine ground", ResourceType::Image);
+        const auto groundTexture = Texture::fromResource(ground, TextureType::Color);
+        layers[0].attachTexture(groundTexture);
+        layers[0].color = Color{0.42f, 0.47f, 0.23f, 1.0f};
+        layers[0].textureSize = 12.0f;
+        layers[1].attachTexture(groundTexture);
+        layers[1].color = Color{0.53f, 0.49f, 0.44f, 1.0f};
+        layers[1].minSlope = 0.17f;
+        layers[1].slopeBlend = 0.12f;
+        layers[1].textureSize = 26.0f;
+        layers[1].material.roughness = 0.94f;
+        layers[2].minHeight = 1070.0f;
+        layers[2].heightBlend = 165.0f;
+        layers[2].maxSlope = 0.44f;
+        layers[2].material.roughness = 0.7f;
+        for (const auto &layer : layers)
+            terrain.addBiome(layer);
+
+        spawn = data->getSamplePosition(345, 205) + Position3d{0.0f, 0.08f, 0.0f};
         terrain.setCollisionFocus(spawn, collisionRadius);
         window.addObject(&terrain);
 
         camera.setPosition(spawn + Position3d{0.0f, eyeHeight, 0.0f});
-        camera.lookAt(camera.position + Position3d{0.0f, 0.0f, 1.0f});
-        camera.farClip = 200.0f;
+        const float heading = glm::radians(195.0f);
+        const float pitch = glm::radians(21.0f);
+        camera.lookAt(camera.position + Position3d{std::cos(heading), std::tan(pitch),
+                                                   std::sin(heading)});
+        camera.fov = 70.0f;
+        camera.nearClip = 0.25f;
+        camera.farClip = 6500.0f;
         window.setCamera(&camera);
 
         atmosphere.enable();
         atmosphere.cycle = false;
+        atmosphere.setTime(15, 30, 0);
         atmosphere.useGlobalLight();
+        atmosphere.castShadowsFromSunlight(4096);
         setUseAtmosphereSkybox(true);
 
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
