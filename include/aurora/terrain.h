@@ -233,6 +233,7 @@ class TerrainData {
     std::span<const float> getSamples() const { return elevations; }
 
     uint64_t getRevision() const { return revision; }
+    uint64_t getPaintRevision() const { return paintRevision; }
     glm::vec2 getElevationRange() const;
     glm::vec2 getConservativeElevationRange() const { return elevationEnvelope; }
 
@@ -491,6 +492,9 @@ class Terrain : public GameObject {
     bool collisionEnabled = true;
     float lodDistance = 96.0f;
     float renderDistance = 2048.0f;
+    bool rayTracingEnabled = true;
+    uint32_t rayTracingLod = 2;
+    std::span<const std::shared_ptr<CoreObject>> getRayTracingMeshes();
 
     const glm::mat4 &getModelMatrix() const { return model; }
     bool getWorldBounds(glm::vec3 &minimum, glm::vec3 &maximum) const;
@@ -583,6 +587,16 @@ class Terrain : public GameObject {
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
+
+    struct RayTracingGeometry {
+        const Terrain *owner = nullptr;
+        uint64_t heightRevision = 0;
+        uint64_t paintRevision = 0;
+        uint32_t lod = 0;
+        std::array<std::array<float, 12>, maxBiomeLayers> layerSettings{};
+        std::vector<std::shared_ptr<CoreObject>> meshes;
+        std::vector<size_t> materialLayers;
+    } rayTracingGeometry;
 
     std::shared_ptr<TerrainData> data;
 };
