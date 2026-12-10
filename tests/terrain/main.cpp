@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <numbers>
+#include <string_view>
 
 #ifndef BEZEL_NATIVE
 
@@ -240,10 +242,27 @@ class MainScene : public Scene {
 
         atmosphere.enable();
         atmosphere.cycle = false;
-        atmosphere.setTime(15, 30, 0);
+        atmosphere.setTime(15.5f);
         atmosphere.useGlobalLight();
         atmosphere.castShadowsFromSunlight(4096);
         setUseAtmosphereSkybox(true);
+
+        const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
+        const std::string_view renderer = rendererSetting ? rendererSetting : "deferred";
+        window.useDeferredRendering();
+        if (renderer == "ddgi") {
+            window.enableGlobalIllumination();
+            if (!window.usesGlobalIllumination)
+                std::cerr << "DDGI is unavailable on the selected graphics device.\n";
+        } else if (renderer == "path") {
+            window.enablePathTracing();
+            if (window.usePathTracing)
+                window.configurePathTracing(1, 5, true, 96, photon::AllPathTracingFeatures, false);
+            else
+                std::cerr << window.getPathTracingError() << '\n';
+        } else if (renderer != "deferred") {
+            std::cerr << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
+        }
 
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
                      "release mouse, Enter capture mouse, F toggle flight\n";
@@ -265,7 +284,6 @@ int main() {
     Window window(settings);
     MainScene scene;
     window.setScene(&scene);
-    window.useDeferredRendering();
     window.run();
 #endif
 }
