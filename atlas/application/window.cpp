@@ -1153,6 +1153,9 @@ computeShadowCasterSignature(const std::vector<Renderable *> &shadowCasters) {
         }
         hashCombine(signature, reinterpret_cast<std::uintptr_t>(obj));
 
+        if (auto *terrain = dynamic_cast<Terrain *>(obj))
+            hashCombine(signature, terrain->getHeightRevision());
+
         const Position3d position = obj->getPosition();
         hashCombine(signature, position.x);
         hashCombine(signature, position.y);
@@ -5355,6 +5358,11 @@ void Window::renderLightsToShadowMaps(
                 continue;
             }
 
+            if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                terrain->renderShadow(commandBuffer, lightView, lightProjection, 0, 0,
+                                      shadowRenderTarget->getWidth(), shadowRenderTarget->getHeight());
+                continue;
+            }
             obj->setPipeline(depthPipeline);
 
             obj->setProjectionMatrix(lightProjection);
@@ -5412,6 +5420,11 @@ void Window::renderLightsToShadowMaps(
                 continue;
             }
 
+            if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                terrain->renderShadow(commandBuffer, lightView, lightProjection, 0, 0,
+                                      shadowRenderTarget->getWidth(), shadowRenderTarget->getHeight());
+                continue;
+            }
             obj->setPipeline(spotlightsPipeline);
 
             obj->setProjectionMatrix(lightProjection);
@@ -5464,6 +5477,11 @@ void Window::renderLightsToShadowMaps(
                 continue;
             }
 
+            if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                terrain->renderShadow(commandBuffer, lightView, lightProjection, 0, 0,
+                                      shadowRenderTarget->getWidth(), shadowRenderTarget->getHeight());
+                continue;
+            }
             obj->setPipeline(areaLightsPipeline);
             obj->setProjectionMatrix(lightProjection);
             obj->setViewMatrix(lightView);
@@ -5529,6 +5547,12 @@ void Window::renderLightsToShadowMaps(
                     continue;
                 }
 
+                if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                    terrain->renderShadow(commandBuffer, glm::mat4(1.0f), shadowTransforms.at(face),
+                                          0, 0, shadowRenderTarget->getWidth(), shadowRenderTarget->getHeight(),
+                                          glm::vec4(light->position.toGlm(), light->distance));
+                    continue;
+                }
                 obj->setProjectionMatrix(glm::mat4(1.0));
                 obj->setViewMatrix(glm::mat4(1.0));
                 obj->setPipeline(pointLightPipeline);
