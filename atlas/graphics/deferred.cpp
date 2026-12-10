@@ -286,8 +286,12 @@ void Window::deferredRendering(
 
     gBufferRenderPass->setFramebuffer(this->gBuffer->getFramebuffer());
     const auto features = this->realtimePBRFeatureFlags;
+#ifdef VULKAN
+    const int attachments = (features & photon::EmissiveLighting) != 0 ? 7 : 6;
+#else
     const int attachments = (features & photon::EmissiveLighting) != 0 ? 7
         : (features & photon::Transmission) != 0 ? 6 : 4;
+#endif
     this->gBuffer->getFramebuffer()->setDrawBuffers(attachments);
     commandBuffer->beginPass(gBufferRenderPass);
 
