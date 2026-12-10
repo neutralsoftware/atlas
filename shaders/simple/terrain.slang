@@ -5,6 +5,7 @@ struct TerrainVaryings
     [[vk::location(1)]] float3 localPosition : TEXCOORD1;
     [[vk::location(2)]] float3 localNormal : TEXCOORD2;
     [[vk::location(3)]] float3 normal : TEXCOORD3;
+    [[vk::location(4)]] float3 worldPosition : TEXCOORD4;
 };
 
 #if defined(ATLAS_VERTEX)
@@ -39,6 +40,7 @@ TerrainVaryings vertexMain(TerrainVertexInput input)
     output.position = mul(viewPosition, terrainTransform.projection);
     output.uv = input.uv + (position.xz - input.position.xz) * terrainTransform.inverseExtent;
     output.localPosition = position;
+    output.worldPosition = worldPosition.xyz;
     output.localNormal = lerp(input.normal, input.morphNormal, terrainTransform.morph);
     output.normal = mul(float4(output.localNormal, 0.0), terrainTransform.normalTransform).xyz;
     return output;
@@ -57,8 +59,7 @@ TerrainVaryings vertexMain(TerrainVertexInput input)
 [[vk::binding(5, 2)]] Sampler2D terrainMoisture;
 [[vk::binding(6, 2)]] Sampler2D terrainTemperature;
 
-[shader("fragment")]
-float4 fragmentMain(TerrainVaryings input) : SV_Target0
+float3 terrainSurface(TerrainVaryings input, out float ring)
 {
     float3 normal = normalize(input.localNormal);
     float slope = 1.0 - abs(normal.y);
@@ -96,16 +97,51 @@ float4 fragmentMain(TerrainVaryings input) : SV_Target0
     if (weights.w > 0.0)
         albedo += weights.w * terrainAlbedo(terrain.layer3, terrainLayer3, input.localPosition, triplanar, positionDx, positionDy);
 
-    float lighting = saturate(dot(normalize(input.normal), terrain.lightDirection));
-    float3 shaded = albedo * (terrain.ambient + terrain.directColor * lighting);
+    ring = 0.0;
     if (terrain.brush.w > 0.0)
     {
         float distanceFromCenter = length((input.localPosition.xz - terrain.brush.xy) * terrain.brushScale);
         float edge = abs(distanceFromCenter - terrain.brush.z);
         float thickness = max(fwidth(distanceFromCenter), 0.01);
-        float ring = 1.0 - smoothstep(thickness, 2.0 * thickness, edge);
-        shaded = lerp(shaded, float3(1.0, 0.68, 0.12), ring * 0.85);
+        ring = 1.0 - smoothstep(thickness, 2.0 * thickness, edge);
     }
-    return float4(shaded, 1.0);
+    return albedo;
+}
+
+[shader("fragment")]
+float4 fragmentMain(TerrainVaryings input) : SV_Target0
+{
+    float ring;
+    float3 albedo = terrainSurface(input, ring);
+    float lighting = saturate(dot(normalize(input.normal), terrain.lightDirection));
+    float3 shaded = albedo * (terrain.ambient + terrain.directColor * lighting);
+    return float4(lerp(shaded, float3(1.0, 0.68, 0.12), ring * 0.85), 1.0);
+}
+
+struct TerrainGBuffer
+{
+    float4 position : SV_Target0;
+    float4 normal : SV_Target1;
+    float4 albedo : SV_Target2;
+    float4 material : SV_Target3;
+    float4 optical : SV_Target4;
+    float4 medium : SV_Target5;
+    float4 emission : SV_Target6;
+};
+
+[shader("fragment")]
+TerrainGBuffer deferredMain(TerrainVaryings input)
+{
+    float ring;
+    float3 albedo = terrainSurface(input, ring);
+    TerrainGBuffer result;
+    result.position = float4(input.worldPosition, input.position.z);
+    result.normal = float4(normalize(input.normal), 1.0);
+    result.albedo = float4(lerp(albedo, float3(1.0, 0.68, 0.12), ring * 0.85), 1.0);
+    result.material = float4(0.0, 0.85, 1.0, 0.0);
+    result.optical = float4(0.0, 1.5, 0.0, 1.0);
+    result.medium = float4(1.0, 1.0, 1.0, 0.0);
+    result.emission = float4(0.0, 0.0, 0.0, 1.0);
+    return result;
 }
 #endif

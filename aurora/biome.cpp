@@ -75,13 +75,14 @@ void Terrain::updateChunkPaint(Chunk &chunk) {
     chunk.paintTexture = std::move(texture);
 }
 
-void Terrain::bindTerrainMaterials() {
+void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
+                                   bool deferred) {
     const auto bindTexture = [&](const std::string &name, const Texture &texture, int slot) {
-        terrainPipeline->bindTexture(name, texture.texture ? texture.texture : whiteTexture,
+        pipeline->bindTexture(name, texture.texture ? texture.texture : whiteTexture,
                                      slot, id);
     };
     const auto setColor = [&](const std::string &name, Color color) {
-        terrainPipeline->setUniform3f(name, color.r, color.g, color.b);
+        pipeline->setUniform3f(name, color.r, color.g, color.b);
     };
 
     for (size_t i = 0; i < maxBiomeLayers; ++i) {
@@ -90,21 +91,21 @@ void Terrain::bindTerrainMaterials() {
         const Biome *layer = biomes.empty() ? &defaultBiomes()[i] :
                             i < biomes.size() ? &biomes[i] : nullptr;
         const bool textured = layer && layer->useTexture && layer->texture.texture;
-        terrainPipeline->bindTexture("terrainLayer" + suffix,
+        pipeline->bindTexture("terrainLayer" + suffix,
                                      textured ? layer->texture.texture : whiteTexture,
                                      static_cast<int>(i), id);
         if (!layer) {
-            terrainPipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
+            pipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
             continue;
         }
-        terrainPipeline->setUniform4f(name + ".tint",
+        pipeline->setUniform4f(name + ".tint",
                                      layer->color.r, layer->color.g, layer->color.b, 1.0f);
-        terrainPipeline->setUniform4f(name + ".heightSlope", layer->minHeight,
+        pipeline->setUniform4f(name + ".heightSlope", layer->minHeight,
                                      layer->maxHeight, layer->minSlope, layer->maxSlope);
-        terrainPipeline->setUniform4f(name + ".climate", layer->minMoisture,
+        pipeline->setUniform4f(name + ".climate", layer->minMoisture,
                                      layer->maxMoisture, layer->minTemperature,
                                      layer->maxTemperature);
-        terrainPipeline->setUniform4f(name + ".mapping",
+        pipeline->setUniform4f(name + ".mapping",
                                      1.0f / std::max(layer->textureSize, 0.01f),
                                      std::max(layer->heightBlend, 0.0001f),
                                      std::max(layer->slopeBlend, 0.0001f),
@@ -113,8 +114,11 @@ void Terrain::bindTerrainMaterials() {
 
     bindTexture("terrainMoisture", moistureTexture, 5);
     bindTexture("terrainTemperature", temperatureTexture, 6);
-    terrainPipeline->setUniform2f("terrain.climateMaps", moistureTexture.texture ? 1.0f : 0.0f,
+    pipeline->setUniform2f("terrain.climateMaps", moistureTexture.texture ? 1.0f : 0.0f,
                                   temperatureTexture.texture ? 1.0f : 0.0f);
+
+    if (deferred)
+        return;
 
     Color ambient{0.35f, 0.35f, 0.35f, 1.0f};
     Color direct{0.0f, 0.0f, 0.0f, 1.0f};
@@ -134,6 +138,6 @@ void Terrain::bindTerrainMaterials() {
     }
     setColor("terrain.ambient", ambient);
     setColor("terrain.directColor", direct);
-    terrainPipeline->setUniform3f("terrain.lightDirection", lightDirection.x,
+    pipeline->setUniform3f("terrain.lightDirection", lightDirection.x,
                                   lightDirection.y, lightDirection.z);
 }

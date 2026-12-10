@@ -126,19 +126,24 @@ void Terrain::initialize() {
     prepareData();
     resetChunks();
 
-    auto program = ShaderProgram::fromDefaultShaders(
-        AtlasVertexShader::Terrain, AtlasFragmentShader::Terrain);
-    auto pipeline = opal::Pipeline::create();
-    pipeline->setShaderProgram(program.shader);
-    pipeline->setVertexAttributes(
-        terrainAttributes(), {sizeof(TerrainVertex), opal::VertexBindingInputRate::Vertex});
-    pipeline->setPrimitiveStyle(opal::PrimitiveStyle::Triangles);
-    pipeline->enableDepthTest(true);
-    pipeline->setDepthCompareOp(opal::CompareOp::Less);
-    pipeline->enableDepthWrite(true);
-    pipeline->setCullMode(opal::CullMode::Back);
-    pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
-    pipeline->build();
+    const auto createPipeline = [](AtlasFragmentShader fragment) {
+        auto program = ShaderProgram::fromDefaultShaders(
+            AtlasVertexShader::Terrain, fragment);
+        auto pipeline = opal::Pipeline::create();
+        pipeline->setShaderProgram(program.shader);
+        pipeline->setVertexAttributes(
+            terrainAttributes(), {sizeof(TerrainVertex), opal::VertexBindingInputRate::Vertex});
+        pipeline->setPrimitiveStyle(opal::PrimitiveStyle::Triangles);
+        pipeline->enableDepthTest(true);
+        pipeline->setDepthCompareOp(opal::CompareOp::Less);
+        pipeline->enableDepthWrite(true);
+        pipeline->setCullMode(opal::CullMode::Back);
+        pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
+        pipeline->build();
+        return pipeline;
+    };
+    terrainPipeline = createPipeline(AtlasFragmentShader::Terrain);
+    deferredTerrainPipeline = createPipeline(AtlasFragmentShader::TerrainDeferred);
 
     const auto solidTexture = [](const std::array<uint8_t, 4> &pixel) {
         return opal::Texture::create(
@@ -152,7 +157,6 @@ void Terrain::initialize() {
         biome.condition(biome);
     }
 
-    terrainPipeline = std::move(pipeline);
     updateModelMatrix();
 }
 
@@ -186,7 +190,16 @@ Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level) {
 
 void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
                      bool) {
-    if (!terrainPipeline) {
+    renderChunks(commandBuffer, terrainPipeline, false);
+}
+
+void Terrain::renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer) {
+    renderChunks(commandBuffer, deferredTerrainPipeline, true);
+}
+
+void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                           const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred) {
+    if (!pipeline) {
         return;
     }
     ++renderTick;
@@ -280,23 +293,23 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         return;
 
     std::ranges::sort(visible, {}, &VisibleChunk::distance);
-    terrainPipeline->setFrontFace(determinant < 0.0f
+    pipeline->setFrontFace(determinant < 0.0f
         ? opal::FrontFace::Clockwise : opal::FrontFace::CounterClockwise);
-    commandBuffer->bindPipeline(terrainPipeline);
-    terrainPipeline->setUniformMat4f("terrainTransform.model", model);
-    terrainPipeline->setUniformMat4f("terrainTransform.view", view);
-    terrainPipeline->setUniformMat4f("terrainTransform.projection", projection);
+    commandBuffer->bindPipeline(pipeline);
+    pipeline->setUniformMat4f("terrainTransform.model", model);
+    pipeline->setUniformMat4f("terrainTransform.view", view);
+    pipeline->setUniformMat4f("terrainTransform.projection", projection);
 
     const Size2d extent = data->getExtent();
-    terrainPipeline->setUniform2f("terrainTransform.inverseExtent",
+    pipeline->setUniform2f("terrainTransform.inverseExtent",
                                   1.0f / extent.width, 1.0f / extent.height);
     const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
-    terrainPipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
-    bindTerrainMaterials();
+    pipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
+    bindTerrainMaterials(pipeline, deferred);
     const bool showBrush = window && window->getSelectedEditorObject() == this;
-    terrainPipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
+    pipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
                                   brushPreview.z, showBrush ? brushPreview.w : 0.0f);
-    terrainPipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
+    pipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
 
     uint32_t detailUploadsRemaining = 8;
     uint32_t coverageUploadsRemaining = 64;
@@ -350,17 +363,17 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         }
         const float paintWidth = static_cast<float>(region.endX - region.x + 1);
         const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
-        terrainPipeline->setUniform4f(
+        pipeline->setUniform4f(
             "terrain.paintUV", (data->getWidth() - 1) / paintWidth,
             (data->getHeight() - 1) / paintHeight,
             (0.5f - region.x) / paintWidth, (0.5f - region.z) / paintHeight);
-        terrainPipeline->bindTexture("terrainPaint",
+        pipeline->bindTexture("terrainPaint",
             chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
 
         const float blend = draw == &requested
             ? glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level))
             : 0.0f;
-        terrainPipeline->setUniform1f("terrainTransform.morph", blend);
+        pipeline->setUniform1f("terrainTransform.morph", blend);
         commandBuffer->bindDrawingState(draw->state);
         commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
         draw->lastUsed = renderTick;
