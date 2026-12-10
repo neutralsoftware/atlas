@@ -1517,6 +1517,20 @@ std::vector<Biome> loadTerrainBiomes(const json &value,
         tryReadFloatAny(biomeData, {"minTemperature"}, biome.minTemperature);
         tryReadFloatAny(biomeData, {"maxTemperature"}, biome.maxTemperature);
 
+        if (const auto *material = findField(biomeData, {"material"});
+            material && !material->is_null() && !isEmptyStringValue(*material)) {
+            auto definitionMaterial = loadMaterialDefinition(*material, definition.baseDir);
+            biome.material = definitionMaterial.material;
+            for (const auto &texture : definitionMaterial.textures) {
+                if (texture.type == TextureType::Color)
+                    biome.attachTexture(texture);
+                else if (texture.type == TextureType::Normal)
+                    biome.normalTexture = texture;
+                else if (texture.type == TextureType::PBRPack)
+                    biome.pbrPackTexture = texture;
+            }
+        }
+
         const json *textureField = findField(biomeData, {"texture"});
         if (textureField != nullptr && !isEmptyStringValue(*textureField)) {
             biome.attachTexture(loadTextureDefinition(
@@ -1547,6 +1561,8 @@ void readTerrainSource(Terrain &terrain, const json &source, const std::string &
     tryReadIntAny(source, {"width"}, terrain.width);
     tryReadIntAny(source, {"height"}, terrain.height);
     tryReadFloatAny(source, {"maxPeak"}, terrain.maxPeak);
+    tryReadFloatAny(source, {"lodDistance"}, terrain.lodDistance);
+    tryReadFloatAny(source, {"renderDistance"}, terrain.renderDistance);
     if (const auto *spacing = findField(source, {"spacing"}); spacing && !spacing->is_null()) {
         if (!spacing->is_array() || spacing->size() != 2)
             throw std::invalid_argument("Terrain spacing requires two numbers");
