@@ -651,6 +651,9 @@ void Window::deferredRendering(
     Scene *scene = this->currentScene;
     const bool useAtmosphericSky = scene->isUsingAtmosphereSkybox();
     bindAtmosphericSky(*lightPipeline, scene);
+    const auto cameraForward = camera->getFrontVector().toGlm();
+    lightPipeline->setUniform3f("uniforms.cameraForward", cameraForward.x,
+                                cameraForward.y, cameraForward.z);
     lightPipeline->setUniformMat4f("uniforms.worldFromClip",
                                    glm::inverse(clipFromWorld));
     lightPipeline->setUniform1i("uniforms.useAutomaticAtmosphericAmbient",
@@ -786,19 +789,32 @@ void Window::deferredRendering(
         lightPipeline->bindTexture2D(
             "texture" + std::to_string(shadow2DSamplerIndex + 1),
             light->shadowRenderTarget->texture.id, boundTextures);
-        ShadowParams shadowParams = light->lastShadowParams;
-        GPUShadowParams gpuShadow{};
-        gpuShadow.lightView = shadowParams.lightView;
-        gpuShadow.lightProjection = shadowParams.lightProjection;
-        gpuShadow.bias = shadowParams.bias;
-        gpuShadow.textureIndex = shadow2DSamplerIndex;
-        gpuShadow.farPlane = 0.0f;
-        gpuShadow.lightIndex = static_cast<int>(lightIndex);
-        gpuShadow.lightPos = glm::vec3(0.0f);
-        gpuShadow.lightType = 0;
-        gpuShadowParams.push_back(gpuShadow);
+        const auto appendShadow = [&](const ShadowParams &params, glm::vec4 rect,
+                                      glm::vec4 range) {
+            GPUShadowParams shadow{};
+            shadow.lightView = params.lightView;
+            shadow.lightProjection = params.lightProjection;
+            shadow.bias = params.bias;
+            shadow.textureIndex = shadow2DSamplerIndex;
+            shadow.lightIndex = static_cast<int>(lightIndex);
+            shadow.lightType = 0;
+            shadow.atlasRect = rect;
+            shadow.cascadeRange = range;
+            gpuShadowParams.push_back(shadow);
+            ++boundParameters;
+        };
+        if (light->shadowAtlasReady) {
+            const float scale = static_cast<float>(light->shadowRenderTarget->getWidth() / 2) /
+                                light->shadowRenderTarget->getWidth();
+            for (size_t i = 0; i < light->shadowCascades.size(); ++i) {
+                const auto &cascade = light->shadowCascades[i];
+                appendShadow(cascade.params, glm::vec4((i % 2) * scale, (i / 2) * scale,
+                                                       scale, scale), cascade.range);
+            }
+        } else {
+            appendShadow(light->lastShadowParams, glm::vec4(0.0f, 0.0f, 1.0f, 1.0f), glm::vec4(0.0f));
+        }
 
-        boundParameters++;
         shadow2DSamplerIndex++;
         boundTextures++;
     }
@@ -1030,6 +1046,11 @@ void Window::deferredRendering(
             "volume.lightFromWorld",
             hasShadow ? sun->lastShadowParams.lightProjection * sun->lastShadowParams.lightView
                       : glm::mat4(1.0f));
+        const float atlasScale = hasShadow && sun->shadowAtlasReady
+            ? static_cast<float>(sun->shadowRenderTarget->getWidth() / 2) /
+              sun->shadowRenderTarget->getWidth() : 1.0f;
+        const float atlasOffset = atlasScale < 1.0f ? atlasScale : 0.0f;
+        volumetricPipeline->setUniform3f("volume.shadowTile", atlasOffset, atlasOffset, atlasScale);
         volumetricPipeline->setUniform1i("volume.hasShadow", hasShadow);
         volumetricPipeline->setUniform1f("volume.shadowBias",
                                          hasShadow ? sun->lastShadowParams.bias : 0.0f);

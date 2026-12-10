@@ -5292,7 +5292,14 @@ void Window::renderLightsToShadowMaps(
         !this->hasShadowCasterSignature ||
         this->lastShadowCasterSignature != shadowCasterSignature;
 
-    if (lightsChanged || castersMoved) {
+    const bool cascaded = camera && hasShadows(directionalLights);
+    const auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+    const bool shadowCameraChanged = cascaded &&
+        (!lastShadowCameraPosition || !lastShadowCameraDirection ||
+         glm::distance(lastShadowCameraPosition->toGlm(), camera->position.toGlm()) > 0.1f ||
+         glm::distance(lastShadowCameraDirection->toGlm(), camera->getFrontVector().toGlm()) > 0.005f ||
+         lastDirectionalShadowProjection != cameraProjection);
+    if (lightsChanged || castersMoved || shadowCameraChanged) {
         this->shadowMapsDirty = true;
     }
 
@@ -5315,63 +5322,111 @@ void Window::renderLightsToShadowMaps(
         }
     }
 
-    std::shared_ptr<opal::Pipeline> depthPipeline = opal::Pipeline::create();
+    const auto worldFromCameraClip = cascaded
+        ? glm::inverse(cameraProjection * camera->calculateViewMatrix()) : glm::mat4(1.0f);
+    std::array<glm::vec3, 4> cameraNearCorners{}, cameraFarCorners{};
+    if (cascaded) {
+        for (int corner = 0; corner < 4; ++corner) {
+            const float x = corner & 1 ? 1.0f : -1.0f;
+            const float y = corner & 2 ? 1.0f : -1.0f;
+#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
+            constexpr float nearZ = 0.0f;
+#else
+            constexpr float nearZ = -1.0f;
+#endif
+            const auto nearPoint = worldFromCameraClip * glm::vec4(x, y, nearZ, 1.0f);
+            const auto farPoint = worldFromCameraClip * glm::vec4(x, y, 1.0f, 1.0f);
+            cameraNearCorners[corner] = glm::vec3(nearPoint) / nearPoint.w;
+            cameraFarCorners[corner] = glm::vec3(farPoint) / farPoint.w;
+        }
+    }
 
     for (auto *light : directionalLights) {
-        if (!light || !light->doesCastShadows) {
+        if (!light || !light->doesCastShadows || !light->shadowRenderTarget ||
+            !light->shadowRenderTarget->getFramebuffer())
             continue;
-        }
-        RenderTarget *shadowRenderTarget = light->shadowRenderTarget;
-        if (shadowRenderTarget == nullptr ||
-            shadowRenderTarget->getFramebuffer() == nullptr) {
-            continue;
-        }
+
         renderedShadows = true;
+        auto *target = light->shadowRenderTarget;
+        const int atlasSize = target->getWidth();
+        const int tileSize = cascaded ? atlasSize / 2 : atlasSize;
+        const auto wholeScene = light->calculateLightSpaceMatrix(shadowCasters);
+        light->lastShadowParams = wholeScene;
+        light->shadowAtlasReady = cascaded;
 
-        depthPipeline->setViewport(
-            0, 0, shadowRenderTarget->texture.creationData.width,
-            shadowRenderTarget->texture.creationData.height);
-        depthPipeline->setCullMode(opal::CullMode::None);
-        depthPipeline->setFrontFace(this->frontFace);
-        depthPipeline->enableDepthTest(true);
-        depthPipeline->enableDepthWrite(true);
-        depthPipeline->setDepthCompareOp(opal::CompareOp::Less);
-        depthPipeline->enablePolygonOffset(true);
-        depthPipeline->setPolygonOffset(1.0f, 1.0f);
-
-        depthPipeline = this->depthProgram.requestPipeline(depthPipeline);
-
-        // Set up render pass for shadow framebuffer
-        auto shadowRenderPass = opal::RenderPass::create();
-        shadowRenderPass->setFramebuffer(shadowRenderTarget->getFramebuffer());
-        commandBuffer->beginPass(shadowRenderPass);
-
-        shadowRenderTarget->bind();
+        auto pass = opal::RenderPass::create();
+        pass->setFramebuffer(target->getFramebuffer());
+        commandBuffer->beginPass(pass);
+        target->bind();
         commandBuffer->clearDepth(1.0f);
-        ShadowParams lightParams =
-            light->calculateLightSpaceMatrix(shadowCasters);
-        glm::mat4 lightView = lightParams.lightView;
-        glm::mat4 lightProjection = lightParams.lightProjection;
-        light->lastShadowParams = lightParams;
-        for (auto *obj : shadowCasters) {
-            if (!obj->canCastShadows()) {
-                continue;
-            }
 
-            if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
-                terrain->renderShadow(commandBuffer, lightView, lightProjection, 0, 0,
-                                      shadowRenderTarget->getWidth(), shadowRenderTarget->getHeight());
-                continue;
+        const auto renderTile = [&](int tile, const ShadowParams &params) {
+            const int x = (tile % 2) * tileSize;
+            const int y = (tile / 2) * tileSize;
+            auto pipeline = opal::Pipeline::create();
+            pipeline->setViewport(x, y, tileSize, tileSize);
+            pipeline->setCullMode(opal::CullMode::None);
+            pipeline->setFrontFace(frontFace);
+            pipeline->enableDepthTest(true);
+            pipeline->enableDepthWrite(true);
+            pipeline->setDepthCompareOp(opal::CompareOp::Less);
+            pipeline->enablePolygonOffset(true);
+            pipeline->setPolygonOffset(1.0f, 1.0f);
+            pipeline = depthProgram.requestPipeline(pipeline);
+            for (auto *obj : shadowCasters) {
+                if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                    terrain->renderShadow(commandBuffer, params.lightView, params.lightProjection,
+                                          x, y, tileSize, tileSize);
+                    continue;
+                }
+                obj->setPipeline(pipeline);
+                obj->setViewMatrix(params.lightView);
+                obj->setProjectionMatrix(params.lightProjection);
+                obj->render(getDeltaTime(), commandBuffer, false);
             }
-            obj->setPipeline(depthPipeline);
+        };
 
-            obj->setProjectionMatrix(lightProjection);
-            obj->setViewMatrix(lightView);
-            obj->render(getDeltaTime(), commandBuffer, false);
+        if (cascaded) {
+            constexpr std::array<float, 4> splits{0.0f, 0.04f, 0.20f, 1.0f};
+            const float depthSpan = camera->farClip - camera->nearClip;
+            for (size_t i = 0; i < light->shadowCascades.size(); ++i) {
+                const float end = splits[i + 1];
+                const float start = i == 0 ? 0.0f
+                    : glm::mix(splits[i - 1], splits[i], 0.88f);
+                std::array<glm::vec3, 8> corners;
+                glm::vec3 center(0.0f);
+                for (int j = 0; j < 4; ++j) {
+                    corners[j] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], start);
+                    corners[j + 4] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], end);
+                    center += corners[j] + corners[j + 4];
+                }
+                center /= 8.0f;
+                float radius = 1.0f;
+                for (const auto &corner : corners)
+                    radius = std::max(radius, glm::distance(corner, center));
+                radius = std::ceil(radius * 1.04f);
+                const float texel = 2.0f * radius / static_cast<float>(tileSize);
+                const glm::vec2 lightCenter(wholeScene.lightView * glm::vec4(center, 1.0f));
+                const auto snapped = glm::round(lightCenter / texel) * texel;
+                auto params = wholeScene;
+                params.lightProjection[0][0] = 1.0f / radius;
+                params.lightProjection[1][1] = 1.0f / radius;
+                params.lightProjection[3][0] = -snapped.x / radius;
+                params.lightProjection[3][1] = -snapped.y / radius;
+                params.bias = std::max(0.00002f, wholeScene.bias *
+                    static_cast<float>(std::min(1.0f, radius / 256.0f)));
+                const float fadeOut = i + 1 < light->shadowCascades.size()
+                    ? glm::mix(splits[i], end, 0.88f) : end;
+                const auto range = glm::vec4(start, splits[i], fadeOut, end) * depthSpan +
+                                   glm::vec4(camera->nearClip);
+                light->shadowCascades[i] = {params, range};
+                renderTile(static_cast<int>(i), params);
+            }
         }
-
+        renderTile(cascaded ? 3 : 0, wholeScene);
         commandBuffer->endPass();
     }
+    lastDirectionalShadowProjection = cameraProjection;
 
     std::shared_ptr<opal::Pipeline> spotlightsPipeline =
         opal::Pipeline::create();

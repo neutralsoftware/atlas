@@ -17,6 +17,8 @@ struct ShadowParameters {
     int lightIndex;
     float3 lightPos;
     int lightType;
+    float4 atlasRect;
+    float4 cascadeRange;
 };
 
 struct DirectionalLight {
@@ -64,6 +66,7 @@ struct UBO {
     int useRayTracedShadows;
     int useAutomaticAtmosphericAmbient;
     row_major float4x4 worldFromClip;
+    float3 cameraForward;
 };
 
 struct Environment {
@@ -256,16 +259,26 @@ float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, f
         }
     }
     float shadow = 0.0;
+    float cameraDepth = dot(position - uniforms.cameraPosition, uniforms.cameraForward);
     for (int index = 0; index < parameters.shadowParamCount; ++index) {
         ShadowParameters data = ShadowParams[index];
         if (data.lightType != lightType || data.lightIndex != lightIndex) continue;
+        float cascadeWeight = 1.0;
+        if (data.cascadeRange.w > 0.0) {
+            float4 range = data.cascadeRange;
+            if (cameraDepth < range.x || cameraDepth > range.w) continue;
+            if (range.x < range.y)
+                cascadeWeight *= smoothstep(range.x, range.y, cameraDepth);
+            if (range.z < range.w)
+                cascadeWeight *= 1.0 - smoothstep(range.z, range.w, cameraDepth);
+        }
         float value = lightType == 3
             ? calculatePointShadow(data, position, texture1, texture2, texture3,
                                    texture4, texture5, cubeMap1, cubeMap2, cubeMap3, cubeMap4, cubeMap5)
             : calculateShadow(data, position, normal, texture1, texture2, texture3,
                               texture4, texture5, uniforms,
                               lightType == 2 ? AreaLights[lightIndex].size : float2(0.0));
-        shadow = max(shadow, value);
+        shadow += value * cascadeWeight;
     }
     return 1.0 - saturate(shadow);
 }

@@ -16,6 +16,7 @@
 #include "atlas/texture.h"
 #include "atlas/units.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <array>
 #include <memory>
 #include <tuple>
 #include <vector>
@@ -114,6 +115,8 @@ struct alignas(16) GPUShadowParams {
     int lightIndex;
     glm::vec3 lightPos;
     int lightType;
+    glm::vec4 atlasRect{0.0f, 0.0f, 1.0f, 1.0f};
+    glm::vec4 cascadeRange{0.0f};
 };
 
 // ============================================================================
@@ -408,6 +411,13 @@ class DirectionalLight {
 
   private:
     bool doesCastShadows = false;
+
+    struct ShadowCascade {
+        ShadowParams params;
+        glm::vec4 range{0.0f};
+    };
+    std::array<ShadowCascade, 3> shadowCascades;
+    bool shadowAtlasReady = false;
 
     ShadowParams calculateLightSpaceMatrix(
         const std::vector<Renderable *> &renderable) const;

@@ -26,6 +26,7 @@ struct VolumeParameters
     float fogMaxDistance;
     float3 fogColor;
     float3 cloudAmbient;
+    float3 shadowTile;
 };
 
 struct FragmentInput
@@ -54,6 +55,11 @@ float sunVisibility(float3 position)
     float2 uv = projected.xy * float2(0.5, -0.5) + 0.5;
     if (any(uv < 0.0) || any(uv > 1.0) || projected.z < 0.0 || projected.z > 1.0)
         return 1.0;
+    uint width, height;
+    sunShadow.GetDimensions(width, height);
+    float2 halfTexel = 0.5 / float2(width, height);
+    uv = clamp(uv * volume.shadowTile.z + volume.shadowTile.xy,
+               volume.shadowTile.xy + halfTexel, volume.shadowTile.xy + volume.shadowTile.z - halfTexel);
     return float(projected.z - volume.shadowBias <= sunShadow.SampleLevel(uv, 0).x);
 }
 

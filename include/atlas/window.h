@@ -1061,6 +1061,7 @@ class Window {
     float shadowUpdateInterval = 1.0f / 30.0f;
     float shadowUpdateCooldown = 0.0f;
     bool shadowMapsDirty = true;
+    glm::mat4 lastDirectionalShadowProjection{0.0f};
     std::optional<Position3d> lastShadowCameraPosition;
     std::optional<Normal3d> lastShadowCameraDirection;
     std::vector<glm::vec3> cachedDirectionalLightDirections;
