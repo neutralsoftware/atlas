@@ -215,6 +215,7 @@ void DirectionalLight::castShadows(Window &window, int resolution) {
             new RenderTarget(window, RenderTargetType::Shadow, resolution);
     }
     this->doesCastShadows = true;
+    window.shadowMapsDirty = true;
 }
 
 ShadowParams DirectionalLight::calculateLightSpaceMatrix(
