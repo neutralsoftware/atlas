@@ -311,6 +311,11 @@ class Terrain : public GameObject {
     bool usesDeferredRendering = true;
     bool canUseDeferredRendering() override { return usesDeferredRendering; }
     void renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer);
+    void renderShadow(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                      const glm::mat4 &lightView, const glm::mat4 &lightProjection,
+                      int x, int y, int width, int height,
+                      const glm::vec4 &pointLight = glm::vec4(0.0f));
+    uint64_t getHeightRevision() const { return data ? data->getRevision() : 0; }
 
     /**
      * @brief Stores the view matrix used for terrain rendering.
@@ -563,7 +568,10 @@ class Terrain : public GameObject {
     void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                               bool deferred);
     void renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
-                      const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred);
+                      const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred,
+                      bool shadow = false);
+    std::shared_ptr<opal::Pipeline> shadowTerrainPipeline;
+    std::shared_ptr<opal::Pipeline> pointShadowTerrainPipeline;
     std::shared_ptr<opal::Pipeline> deferredTerrainPipeline;
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);

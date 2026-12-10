@@ -421,6 +421,7 @@ enum class AtlasFragmentShader {
      */
     Terrain,
     TerrainDeferred,
+    TerrainPointShadow,
     /**
      * @brief Fragment shader used for volumetric lighting integration.
      */

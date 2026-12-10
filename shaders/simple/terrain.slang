@@ -47,7 +47,7 @@ TerrainVaryings vertexMain(TerrainVertexInput input)
 }
 #endif
 
-#if defined(ATLAS_FRAGMENT)
+#if defined(ATLAS_FRAGMENT) && !defined(ATLAS_TERRAIN_POINT_SHADOW)
 #include "../utils/terrain.slang"
 
 [[vk::binding(0, 1)]] ConstantBuffer<TerrainParameters> terrain;

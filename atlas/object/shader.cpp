@@ -421,6 +421,12 @@ FragmentShader FragmentShader::fromDefaultShader(AtlasFragmentShader shader) {
         fragmentShaderCache[shader] = fragmentShader;
         break;
     }
+    case AtlasFragmentShader::TerrainPointShadow: {
+        fragmentShader = FragmentShader::fromSource(TERRAIN_POINT_SHADOW_FRAG);
+        fragmentShader.fromDefaultShaderType = shader;
+        fragmentShaderCache[shader] = fragmentShader;
+        break;
+    }
     case AtlasFragmentShader::TerrainDeferred:
     case AtlasFragmentShader::Terrain: {
         fragmentShader = FragmentShader::fromSource(
