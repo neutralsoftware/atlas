@@ -716,6 +716,7 @@ target_link_libraries(aurora
 )
 target_include_directories(aurora PRIVATE ${ATLAS_DEP_INCLUDE_DIRS})
 add_dependencies(aurora generate_shaders)
+target_link_libraries(photon PRIVATE aurora)
 
 if (BACKEND_VULKAN)
     target_link_libraries(aurora PRIVATE Vulkan::Vulkan)

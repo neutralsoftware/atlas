@@ -14,6 +14,7 @@
 #include "atlas/texture.h"
 #include "atlas/units.h"
 #include "atlas/window.h"
+#include "aurora/terrain.h"
 #include "opal/opal.h"
 #include "photon/illuminate.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -141,6 +142,7 @@ uint64_t computeDdgiLayoutSignature(const std::vector<CoreObject *> &objects,
         signature = hashCombineU64(
             signature,
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(object)));
+        signature = hashCombineU64(signature, object->getId());
         signature = hashCombineU64(
             signature, static_cast<uint64_t>(object->vertices.size()));
         signature = hashCombineU64(
@@ -269,6 +271,13 @@ void collectDdgiObject(Renderable *renderable,
                        std::unordered_set<CoreObject *> &seen,
                        std::vector<CoreObject *> &objects) {
     if (renderable == nullptr) {
+        return;
+    }
+    if (auto *terrain = dynamic_cast<Terrain *>(renderable)) {
+        for (const auto &mesh : terrain->getRayTracingMeshes()) {
+            if (seen.insert(mesh.get()).second)
+                objects.push_back(mesh.get());
+        }
         return;
     }
     if (auto *object = dynamic_cast<CoreObject *>(renderable)) {

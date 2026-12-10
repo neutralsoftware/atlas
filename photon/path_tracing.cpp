@@ -8,6 +8,7 @@
 */
 
 #include "atlas/window.h"
+#include "aurora/terrain.h"
 #include "atlas/core/atmospheric_sky.h"
 #include "atlas/core/shader.h"
 #include "atlas/core/workers.h"
@@ -203,6 +204,13 @@ void collectPathTracingObject(Renderable *renderable,
                               std::unordered_set<CoreObject *> &seen,
                               std::vector<CoreObject *> &objects) {
     if (renderable == nullptr || renderable->editorOnly) {
+        return;
+    }
+    if (auto *terrain = dynamic_cast<Terrain *>(renderable)) {
+        for (const auto &mesh : terrain->getRayTracingMeshes()) {
+            if (seen.insert(mesh.get()).second)
+                objects.push_back(mesh.get());
+        }
         return;
     }
     if (auto *object = dynamic_cast<CoreObject *>(renderable)) {

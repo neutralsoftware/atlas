@@ -95,6 +95,7 @@ void Terrain::prepareData() {
 
 void Terrain::resetChunks() {
     collision.clear();
+    rayTracingGeometry = {};
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     chunkIndexBuffers.clear();

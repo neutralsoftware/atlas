@@ -1563,6 +1563,11 @@ void readTerrainSource(Terrain &terrain, const json &source, const std::string &
     tryReadFloatAny(source, {"maxPeak"}, terrain.maxPeak);
     tryReadFloatAny(source, {"lodDistance"}, terrain.lodDistance);
     tryReadFloatAny(source, {"renderDistance"}, terrain.renderDistance);
+    tryReadBoolAny(source, {"rayTracingEnabled"}, terrain.rayTracingEnabled);
+    int rayTracingLod = static_cast<int>(terrain.rayTracingLod);
+    if (tryReadIntAny(source, {"rayTracingLod"}, rayTracingLod))
+        terrain.rayTracingLod = static_cast<uint32_t>(
+            std::clamp(rayTracingLod, 0, static_cast<int>(TerrainData::lodCount) - 1));
     if (const auto *spacing = findField(source, {"spacing"}); spacing && !spacing->is_null()) {
         if (!spacing->is_array() || spacing->size() != 2)
             throw std::invalid_argument("Terrain spacing requires two numbers");
