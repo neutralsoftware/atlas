@@ -2180,6 +2180,15 @@ void InspectorPanel::showObject(const QJsonObject &object) {
                 updated.insert("useTexture", true);
                 update("object", -1, field, updated);
             });
+            auto *material = new QPushButton(tr("Choose Biome Material…"), body);
+            body->layout()->addWidget(material);
+            connect(material, &QPushButton::clicked, this, [this, update, field] {
+                const auto path = QFileDialog::getOpenFileName(
+                    this, tr("Choose Biome Material"), QFileInfo(projectFile).absolutePath(),
+                    tr("Materials (*.amat *.material *.json)"));
+                if (!path.isEmpty())
+                    update("object", -1, field + "/material", path);
+            });
             contentLayout->addWidget(card);
         }
     }
