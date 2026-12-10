@@ -5,9 +5,11 @@
 #include "atlas/window.h"
 #include "aurora/terrain.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 
 #ifndef BEZEL_NATIVE
 
@@ -21,6 +23,9 @@ class MainScene : public Scene {
     static constexpr float eyeHeight = 1.65f;
     static constexpr float capsuleRadius = 0.35f;
     static constexpr float halfCylinderHeight = 0.55f;
+    static constexpr float movementStep = 1.0f / 120.0f;
+    static constexpr float walkSpeed = 1.85f;
+    static constexpr float runSpeed = 4.25f;
 
     Camera camera;
     Terrain terrain;
@@ -30,6 +35,28 @@ class MainScene : public Scene {
     JPH::TempAllocatorMalloc characterScratch;
     std::unique_ptr<JPH::CharacterVirtual> character;
     Clock::time_point importStarted;
+    float movementAccumulator = 0.0f;
+    float jumpBuffer = 0.0f;
+    float cameraHeight = 0.0f;
+    float stridePhase = 0.0f;
+    float bobAmount = 0.0f;
+    glm::vec3 previousFeet{0.0f};
+
+    glm::vec3 feetPosition() const {
+        const auto feet = character->GetPosition();
+        return {static_cast<float>(feet.GetX()), static_cast<float>(feet.GetY()),
+                static_cast<float>(feet.GetZ())};
+    }
+
+    void resetCameraMotion() {
+        movementAccumulator = 0.0f;
+        jumpBuffer = 0.0f;
+        stridePhase = 0.0f;
+        bobAmount = 0.0f;
+        previousFeet = feetPosition();
+        cameraHeight = previousFeet.y + eyeHeight;
+        camera.setPositionKeepingOrientation({previousFeet.x, cameraHeight, previousFeet.z});
+    }
 
     void startWalking(Window &window) {
         JPH::CharacterVirtualSettings settings;
@@ -37,12 +64,14 @@ class MainScene : public Scene {
             JPH::Vec3(0.0f, halfCylinderHeight + capsuleRadius, 0.0f),
             JPH::Quat::sIdentity(),
             new JPH::CapsuleShape(halfCylinderHeight, capsuleRadius));
+        settings.mMaxSlopeAngle = glm::radians(48.0f);
         settings.mSupportingVolume =
             JPH::Plane(JPH::Vec3::sAxisY(), -capsuleRadius);
 
         character = std::make_unique<JPH::CharacterVirtual>(
             &settings, JPH::RVec3(spawn.x, spawn.y, spawn.z),
             JPH::Quat::sIdentity(), &window.physicsWorld->physicsSystem);
+        resetCameraMotion();
         const auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now() - importStarted);
@@ -61,71 +90,95 @@ class MainScene : public Scene {
         } else if (window.isKeyPressed(Key::Enter)) {
             window.captureMouse();
             mouseCaptured = true;
-        } else if (window.isKeyPressed(Key::F)) {
-            flyAround = true;
         }
 
-        if (flyAround) {
-            camera.update(window);
-            return;
-        }
-
-        const float dt = window.getDeltaTime();
-        if (dt <= 0.0f)
-            return;
-
-        if (window.isKeyPressed(Key::R) ||
-            character->GetPosition().GetY() < spawn.y - 100.0f) {
+        if (window.isKeyPressed(Key::R) || feetPosition().y < -30.0f) {
             character->SetPosition(JPH::RVec3(spawn.x, spawn.y, spawn.z));
             character->SetLinearVelocity(JPH::Vec3::sZero());
             terrain.setCollisionFocus(spawn, collisionRadius);
-            camera.setPositionKeepingOrientation(
-                spawn + Position3d{0.0f, eyeHeight, 0.0f});
+            flyAround = false;
+            resetCameraMotion();
+        } else if (mouseCaptured && window.isKeyPressed(Key::F)) {
+            flyAround = !flyAround;
+            if (!flyAround)
+                resetCameraMotion();
+        }
+        if (flyAround) {
+            if (mouseCaptured)
+                camera.update(window);
             return;
         }
 
-        auto forward = camera.target.toGlm() - camera.position.toGlm();
-        forward.y = 0.0f;
-        forward = glm::normalize(forward);
-        const auto right = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
-        glm::vec3 move(0.0f);
+        const float dt = std::clamp(window.getDeltaTime(), 0.0f, 0.1f);
+        const auto look = camera.getFrontVector().toGlm();
+        const auto forward = glm::normalize(glm::vec2(look.x, look.z));
+        const glm::vec2 right(-forward.y, forward.x);
+        glm::vec2 desired(0.0f);
         if (mouseCaptured) {
-            move += forward * static_cast<float>(window.isKeyActive(Key::W) -
-                                                 window.isKeyActive(Key::S));
-            move += right * static_cast<float>(window.isKeyActive(Key::D) -
-                                               window.isKeyActive(Key::A));
+            desired = forward * static_cast<float>(window.isKeyActive(Key::W) -
+                                                     window.isKeyActive(Key::S)) +
+                      right * static_cast<float>(window.isKeyActive(Key::D) -
+                                                   window.isKeyActive(Key::A));
+            if (glm::dot(desired, desired) > 0.0f)
+                desired = glm::normalize(desired) *
+                    (window.isKeyActive(Key::LeftShift) ? runSpeed : walkSpeed);
+            if (window.isKeyPressed(Key::Space))
+                jumpBuffer = 0.12f;
         }
-        if (glm::dot(move, move) > 0.0f) {
-            const float speed =
-                window.isKeyActive(Key::LeftShift) ? 7.0f : 4.0f;
-            move = glm::normalize(move) * speed;
-        }
-
-        const bool grounded = character->GetGroundState() ==
-                              JPH::CharacterVirtual::EGroundState::OnGround;
-        float vertical = character->GetLinearVelocity().GetY();
-        if (grounded && vertical <= 0.0f)
-            vertical =
-                mouseCaptured && window.isKeyPressed(Key::Space) ? 5.0f : 0.0f;
 
         auto &physics = window.physicsWorld->physicsSystem;
         const auto gravity = physics.GetGravity();
-        character->SetLinearVelocity(JPH::Vec3(move.x, vertical, move.z) +
-                                     gravity * dt);
         constexpr auto playerLayer = bezel::jolt::layers::MOVING;
-        character->ExtendedUpdate(
-            dt, gravity, JPH::CharacterVirtual::ExtendedUpdateSettings{},
-            physics.GetDefaultBroadPhaseLayerFilter(playerLayer),
-            physics.GetDefaultLayerFilter(playerLayer), {}, {},
-            characterScratch);
+        JPH::CharacterVirtual::ExtendedUpdateSettings stepSettings;
+        stepSettings.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.28f, 0.0f);
+        stepSettings.mStickToFloorStepDown = JPH::Vec3(0.0f, -0.32f, 0.0f);
+        movementAccumulator += dt;
+        while (movementAccumulator >= movementStep) {
+            previousFeet = feetPosition();
+            const auto velocity = character->GetLinearVelocity();
+            const bool grounded = character->GetGroundState() ==
+                                      JPH::CharacterVirtual::EGroundState::OnGround &&
+                                  velocity.GetY() <= character->GetGroundVelocity().GetY() + 0.1f;
+            const auto supportVelocity = grounded ? character->GetGroundVelocity() : JPH::Vec3::sZero();
+            glm::vec2 horizontal(velocity.GetX() - supportVelocity.GetX(),
+                                 velocity.GetZ() - supportVelocity.GetZ());
+            if (grounded || glm::dot(desired, desired) > 0.0f) {
+                const auto change = desired - horizontal;
+                const float rate = grounded
+                    ? (glm::dot(desired, desired) > 0.0f ? 12.0f : 16.0f) : 2.8f;
+                horizontal += change * std::min(1.0f, rate * movementStep /
+                                                          std::max(glm::length(change), 0.0001f));
+            }
 
-        const auto feet = character->GetPosition();
-        const Position3d position{static_cast<float>(feet.GetX()),
-                                  static_cast<float>(feet.GetY()),
-                                  static_cast<float>(feet.GetZ())};
-        terrain.setCollisionFocus(position, collisionRadius);
-        camera.setPositionKeepingOrientation(position +
-                                             Position3d{0.0f, eyeHeight, 0.0f});
+            float vertical = grounded ? 0.0f : velocity.GetY();
+            if (grounded && jumpBuffer > 0.0f) {
+                vertical = 4.1f;
+                jumpBuffer = 0.0f;
+            }
+            character->SetLinearVelocity(JPH::Vec3(horizontal.x, vertical, horizontal.y) +
+                                         supportVelocity + gravity * movementStep);
+            character->ExtendedUpdate(
+                movementStep, gravity, stepSettings,
+                physics.GetDefaultBroadPhaseLayerFilter(playerLayer),
+                physics.GetDefaultLayerFilter(playerLayer), {}, {}, characterScratch);
+            movementAccumulator -= movementStep;
+            jumpBuffer = std::max(0.0f, jumpBuffer - movementStep);
+        }
+
+        const auto feet = feetPosition();
+        terrain.setCollisionFocus(Position3d{feet.x, feet.y, feet.z}, collisionRadius);
+        const auto pose = glm::mix(previousFeet, feet, movementAccumulator / movementStep);
+        const auto velocity = character->GetLinearVelocity();
+        const float speed = glm::length(glm::vec2(velocity.GetX(), velocity.GetZ()));
+        const float motion = character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround
+            ? std::min(speed / walkSpeed, 1.0f) : 0.0f;
+        constexpr float revolution = 2.0f * std::numbers::pi_v<float>;
+        stridePhase = std::fmod(stridePhase + speed * dt * revolution / 0.90f,
+                                revolution);
+        bobAmount = glm::mix(bobAmount, motion, 1.0f - std::exp(-dt * 14.0f));
+        cameraHeight = glm::mix(cameraHeight, pose.y + eyeHeight, 1.0f - std::exp(-dt * 24.0f));
+        camera.setPositionKeepingOrientation(
+            {pose.x, cameraHeight + std::sin(stridePhase) * bobAmount * 0.026f, pose.z});
     }
 
     void onMouseMove(Window &window, Movement2d movement) override {
@@ -193,7 +246,7 @@ class MainScene : public Scene {
         setUseAtmosphereSkybox(true);
 
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
-                     "release mouse, Enter capture mouse\n";
+                     "release mouse, Enter capture mouse, F toggle flight\n";
     }
 };
 #endif
