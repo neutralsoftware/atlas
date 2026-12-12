@@ -4,8 +4,8 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(
     name = "atlas",
-    version = "Beta 3 Pictor",
-    about = "Atlas (Beta 3 Pictor)",
+    version = "Beta 4 Gaia",
+    about = "Atlas (Beta 4 Gaia)",
     arg_required_else_help = true
 )]
 pub struct Cli {

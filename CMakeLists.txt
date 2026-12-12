@@ -7,14 +7,14 @@ option(ATLAS_UPDATE_SUBMODULES "Synchronize and initialize Atlas submodules duri
 if (ATLAS_UPDATE_SUBMODULES)
     find_package(Git REQUIRED)
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} submodule sync --recursive
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        COMMAND_ERROR_IS_FATAL ANY
+            COMMAND ${GIT_EXECUTABLE} submodule sync --recursive
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMAND_ERROR_IS_FATAL ANY
     )
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} submodule update --init --recursive
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        COMMAND_ERROR_IS_FATAL ANY
+            COMMAND ${GIT_EXECUTABLE} submodule update --init --recursive
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMAND_ERROR_IS_FATAL ANY
     )
 endif ()
 
@@ -33,12 +33,12 @@ set(ATLAS_BUILD_REVISION "unknown")
 find_package(Git QUIET)
 if (GIT_FOUND)
     execute_process(
-        COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-        OUTPUT_VARIABLE ATLAS_GIT_REVISION
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-        RESULT_VARIABLE ATLAS_GIT_RESULT
+            COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            OUTPUT_VARIABLE ATLAS_GIT_REVISION
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+            RESULT_VARIABLE ATLAS_GIT_RESULT
     )
     if (ATLAS_GIT_RESULT EQUAL 0 AND ATLAS_GIT_REVISION MATCHES "^[0-9a-f]+$")
         set(ATLAS_BUILD_REVISION "${ATLAS_GIT_REVISION}")
@@ -46,7 +46,7 @@ if (GIT_FOUND)
 endif ()
 
 add_compile_definitions(
-        ATLAS_VERSION="Beta 3 Pictor"
+        ATLAS_VERSION="Beta 4 Gaia"
         ATLAS_BUILD_REVISION="${ATLAS_BUILD_REVISION}"
 )
 if (WIN32)
@@ -135,11 +135,11 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build dependencies as static libraries" FO
 
 # ─── FetchContent ────────────────────────────────────────────────────────────
 include(FetchContent)
-foreach(ATLAS_CMAKE_POLICY IN ITEMS CMP0135 CMP0169)
-    if(POLICY ${ATLAS_CMAKE_POLICY})
+foreach (ATLAS_CMAKE_POLICY IN ITEMS CMP0135 CMP0169)
+    if (POLICY ${ATLAS_CMAKE_POLICY})
         cmake_policy(SET ${ATLAS_CMAKE_POLICY} NEW)
-    endif()
-endforeach()
+    endif ()
+endforeach ()
 
 # Doxygen CSS
 FetchContent_Declare(
@@ -181,21 +181,21 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(SDL3)
 
 # Freetype
-if(WIN32)
+if (WIN32)
     set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
-else()
+else ()
     set(FT_DISABLE_ZLIB OFF CACHE BOOL "" FORCE)
-endif()
+endif ()
 set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
-    freetype
-    GIT_REPOSITORY https://github.com/freetype/freetype.git
-    GIT_TAG VER-2-13-3
-    GIT_SHALLOW TRUE
+        freetype
+        GIT_REPOSITORY https://github.com/freetype/freetype.git
+        GIT_TAG VER-2-13-3
+        GIT_SHALLOW TRUE
 )
 
 FetchContent_GetProperties(freetype)
@@ -225,94 +225,94 @@ if (APPLE AND TARGET zlibstatic AND CMAKE_C_COMPILER_ID MATCHES "Clang")
 endif ()
 
 set(ASSIMP_POLY2TRI_SHAPES
-    "${assimp_SOURCE_DIR}/contrib/poly2tri/poly2tri/common/shapes.h"
+        "${assimp_SOURCE_DIR}/contrib/poly2tri/poly2tri/common/shapes.h"
 )
 if (EXISTS "${ASSIMP_POLY2TRI_SHAPES}")
     file(READ "${ASSIMP_POLY2TRI_SHAPES}" ASSIMP_POLY2TRI_SHAPES_CONTENT)
     if (NOT ASSIMP_POLY2TRI_SHAPES_CONTENT MATCHES "#include <ostream>")
         string(
-            REPLACE
-            "#include <stdexcept>"
-            "#include <ostream>\n#include <stdexcept>"
-            ASSIMP_POLY2TRI_SHAPES_CONTENT
-            "${ASSIMP_POLY2TRI_SHAPES_CONTENT}"
+                REPLACE
+                "#include <stdexcept>"
+                "#include <ostream>\n#include <stdexcept>"
+                ASSIMP_POLY2TRI_SHAPES_CONTENT
+                "${ASSIMP_POLY2TRI_SHAPES_CONTENT}"
         )
         file(WRITE "${ASSIMP_POLY2TRI_SHAPES}"
-             "${ASSIMP_POLY2TRI_SHAPES_CONTENT}")
+                "${ASSIMP_POLY2TRI_SHAPES_CONTENT}")
     endif ()
 endif ()
 
 set(TINYUSDZ_IO_HEADER
-    "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/io-util.hh"
+        "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/io-util.hh"
 )
 if (EXISTS "${TINYUSDZ_IO_HEADER}")
     file(READ "${TINYUSDZ_IO_HEADER}" TINYUSDZ_IO_CONTENT)
     string(REPLACE "#if defined(WIN32)" "#if defined(_WIN32)"
-        TINYUSDZ_IO_PATCHED "${TINYUSDZ_IO_CONTENT}")
+            TINYUSDZ_IO_PATCHED "${TINYUSDZ_IO_CONTENT}")
     if (NOT TINYUSDZ_IO_PATCHED STREQUAL TINYUSDZ_IO_CONTENT)
         file(WRITE "${TINYUSDZ_IO_HEADER}" "${TINYUSDZ_IO_PATCHED}")
     endif ()
 endif ()
 
 set(TINYUSDZ_VALUE_TYPES
-    "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/value-types.hh"
+        "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/value-types.hh"
 )
 
-if(EXISTS "${TINYUSDZ_VALUE_TYPES}")
+if (EXISTS "${TINYUSDZ_VALUE_TYPES}")
     file(READ "${TINYUSDZ_VALUE_TYPES}" TINYUSDZ_VALUE_TYPES_CONTENT)
 
-    if(NOT TINYUSDZ_VALUE_TYPES_CONTENT MATCHES "#include <cstdint>")
+    if (NOT TINYUSDZ_VALUE_TYPES_CONTENT MATCHES "#include <cstdint>")
         string(
-            REPLACE
-            "#pragma once"
-            "#pragma once\n#include <cstdint>"
-            TINYUSDZ_VALUE_TYPES_CONTENT
-            "${TINYUSDZ_VALUE_TYPES_CONTENT}"
+                REPLACE
+                "#pragma once"
+                "#pragma once\n#include <cstdint>"
+                TINYUSDZ_VALUE_TYPES_CONTENT
+                "${TINYUSDZ_VALUE_TYPES_CONTENT}"
         )
 
         file(
-            WRITE
-            "${TINYUSDZ_VALUE_TYPES}"
-            "${TINYUSDZ_VALUE_TYPES_CONTENT}"
+                WRITE
+                "${TINYUSDZ_VALUE_TYPES}"
+                "${TINYUSDZ_VALUE_TYPES_CONTENT}"
         )
 
         message(STATUS "Patched tinyusdz value-types.hh with <cstdint>")
-    endif()
-endif()
+    endif ()
+endif ()
 
 set(TINYUSDZ_RENDER_DATA
-    "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/tydra/render-data.cc"
+        "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/tydra/render-data.cc"
 )
 if (EXISTS "${TINYUSDZ_RENDER_DATA}")
     file(READ "${TINYUSDZ_RENDER_DATA}" TINYUSDZ_RENDER_DATA_CONTENT)
     if (NOT TINYUSDZ_RENDER_DATA_CONTENT MATCHES "#include <iterator>")
         string(
-            REPLACE
-            "#include <numeric>"
-            "#include <iterator>\n#include <numeric>"
-            TINYUSDZ_RENDER_DATA_CONTENT
-            "${TINYUSDZ_RENDER_DATA_CONTENT}"
+                REPLACE
+                "#include <numeric>"
+                "#include <iterator>\n#include <numeric>"
+                TINYUSDZ_RENDER_DATA_CONTENT
+                "${TINYUSDZ_RENDER_DATA_CONTENT}"
         )
         file(WRITE "${TINYUSDZ_RENDER_DATA}"
-             "${TINYUSDZ_RENDER_DATA_CONTENT}")
+                "${TINYUSDZ_RENDER_DATA_CONTENT}")
     endif ()
 endif ()
 
 set(TINYUSDZ_VALUE_PPRINT
-    "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/value-pprint.cc"
+        "${assimp_SOURCE_DIR}/contrib/tinyusdz/autoclone/tinyusdz_repo-src/src/value-pprint.cc"
 )
 if (EXISTS "${TINYUSDZ_VALUE_PPRINT}")
     file(READ "${TINYUSDZ_VALUE_PPRINT}" TINYUSDZ_VALUE_PPRINT_CONTENT)
     if (NOT TINYUSDZ_VALUE_PPRINT_CONTENT MATCHES "#include <iterator>")
         string(
-            REPLACE
-            "#include <sstream>"
-            "#include <iterator>\n#include <sstream>"
-            TINYUSDZ_VALUE_PPRINT_CONTENT
-            "${TINYUSDZ_VALUE_PPRINT_CONTENT}"
+                REPLACE
+                "#include <sstream>"
+                "#include <iterator>\n#include <sstream>"
+                TINYUSDZ_VALUE_PPRINT_CONTENT
+                "${TINYUSDZ_VALUE_PPRINT_CONTENT}"
         )
         file(WRITE "${TINYUSDZ_VALUE_PPRINT}"
-             "${TINYUSDZ_VALUE_PPRINT_CONTENT}")
+                "${TINYUSDZ_VALUE_PPRINT_CONTENT}")
     endif ()
 endif ()
 
@@ -337,52 +337,52 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(openal_soft)
 
 file(GLOB OPENAL_EFFECT_SOURCES "${openal_soft_SOURCE_DIR}/alc/effects/*.cpp")
-foreach(OPENAL_EFFECT_SOURCE IN LISTS OPENAL_EFFECT_SOURCES)
+foreach (OPENAL_EFFECT_SOURCE IN LISTS OPENAL_EFFECT_SOURCES)
     file(READ "${OPENAL_EFFECT_SOURCE}" OPENAL_EFFECT_CONTENT)
     set(OPENAL_EFFECT_ORIGINAL "${OPENAL_EFFECT_CONTENT}")
     string(REPLACE
-        "auto &upsampler = mUpsampler.emplace();"
-        "using upsampler_t = decltype(mUpsampler)::value_type;\n        auto &upsampler = mUpsampler.emplace(upsampler_t{});"
-        OPENAL_EFFECT_CONTENT
-        "${OPENAL_EFFECT_CONTENT}"
+            "auto &upsampler = mUpsampler.emplace();"
+            "using upsampler_t = decltype(mUpsampler)::value_type;\n        auto &upsampler = mUpsampler.emplace(upsampler_t{});"
+            OPENAL_EFFECT_CONTENT
+            "${OPENAL_EFFECT_CONTENT}"
     )
     string(REPLACE
-        "std::ranges::for_each(mAmbiSplitter | std::views::join, &BandSplitter::clear);"
-        "std::ranges::for_each(mAmbiSplitter | std::views::join, [](BandSplitter &splitter) { splitter.clear(); });"
-        OPENAL_EFFECT_CONTENT
-        "${OPENAL_EFFECT_CONTENT}"
+            "std::ranges::for_each(mAmbiSplitter | std::views::join, &BandSplitter::clear);"
+            "std::ranges::for_each(mAmbiSplitter | std::views::join, [](BandSplitter &splitter) { splitter.clear(); });"
+            OPENAL_EFFECT_CONTENT
+            "${OPENAL_EFFECT_CONTENT}"
     )
     if (NOT OPENAL_EFFECT_CONTENT STREQUAL OPENAL_EFFECT_ORIGINAL)
         file(WRITE "${OPENAL_EFFECT_SOURCE}" "${OPENAL_EFFECT_CONTENT}")
     endif ()
-endforeach()
+endforeach ()
 
 set(OPENAL_ALC_SOURCE "${openal_soft_SOURCE_DIR}/alc/alc.cpp")
-if(EXISTS "${OPENAL_ALC_SOURCE}")
+if (EXISTS "${OPENAL_ALC_SOURCE}")
     file(READ "${OPENAL_ALC_SOURCE}" OPENAL_ALC_CONTENT)
     set(OPENAL_ALC_ORIGINAL "${OPENAL_ALC_CONTENT}")
     string(REPLACE
-        "std::views::transform(&ContextBase::EffectSlotCluster::operator*)"
-        "std::views::transform([](ContextBase::EffectSlotCluster &cluster) -> auto& { return *cluster; })"
-        OPENAL_ALC_CONTENT
-        "${OPENAL_ALC_CONTENT}"
+            "std::views::transform(&ContextBase::EffectSlotCluster::operator*)"
+            "std::views::transform([](ContextBase::EffectSlotCluster &cluster) -> auto& { return *cluster; })"
+            OPENAL_ALC_CONTENT
+            "${OPENAL_ALC_CONTENT}"
     )
     if (NOT OPENAL_ALC_CONTENT STREQUAL OPENAL_ALC_ORIGINAL)
         file(WRITE "${OPENAL_ALC_SOURCE}" "${OPENAL_ALC_CONTENT}")
     endif ()
-endif()
+endif ()
 
-if(TARGET OpenAL AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if (TARGET OpenAL AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(OpenAL PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:-Wno-error=function-effects>
+            $<$<COMPILE_LANGUAGE:CXX>:-Wno-error=function-effects>
     )
-    if(APPLE)
+    if (APPLE)
         target_compile_options(OpenAL PRIVATE
-            $<$<COMPILE_LANGUAGE:CXX>:-Wno-elaborated-enum-base>
-            $<$<COMPILE_LANGUAGE:CXX>:-Wno-undef>
+                $<$<COMPILE_LANGUAGE:CXX>:-Wno-elaborated-enum-base>
+                $<$<COMPILE_LANGUAGE:CXX>:-Wno-undef>
         )
-    endif()
-endif()
+    endif ()
+endif ()
 
 # Jolt
 if (NOT BEZEL_NATIVE)
@@ -410,11 +410,11 @@ if (NOT BEZEL_NATIVE)
     set(JPH_OBJECT_STREAM ON CACHE BOOL "" FORCE)
     set(JPH_ENABLE_IPO OFF CACHE BOOL "" FORCE)
     set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
-    if(WIN32)
-        foreach(ATLAS_JOLT_CPU_FEATURE SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
+    if (WIN32)
+        foreach (ATLAS_JOLT_CPU_FEATURE SSE4_1 SSE4_2 AVX AVX2 AVX512 LZCNT TZCNT F16C FMADD)
             set(USE_${ATLAS_JOLT_CPU_FEATURE} OFF CACHE BOOL "" FORCE)
-        endforeach()
-    endif()
+        endforeach ()
+    endif ()
 
     set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "Disable Jolt LTO" FORCE)
 
@@ -681,7 +681,7 @@ else ()
     target_link_libraries(bezel PRIVATE Jolt::Jolt)
     if (ENABLE_FTET_WILD)
         target_include_directories(bezel SYSTEM PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/extern/fTetWild/src)
+                ${CMAKE_CURRENT_SOURCE_DIR}/extern/fTetWild/src)
         target_link_libraries(bezel PRIVATE FloatTetwild)
         target_compile_definitions(bezel PRIVATE ENABLE_FTET_WILD)
     endif ()
