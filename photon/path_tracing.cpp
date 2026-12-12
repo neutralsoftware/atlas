@@ -16,6 +16,7 @@
 #include "atlas/tracer/log.h"
 #include "photon/illuminate.h"
 #include "opal/opal.h"
+#include "opal/ray_denoise.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -1854,17 +1855,9 @@ bool photon::PathTracing::render(
         reconstructionDepth = opal::Texture::create(opal::TextureType::Texture2D,
             opal::TextureFormat::Red16F, depthWidth, depthHeight, opal::TextureDataFormat::Red, nullptr, 1);
     auto *camera = Window::mainWindow->getCamera();
-    auto halton = [](unsigned index, unsigned base) {
-        float value = 0.f, factor = 1.f;
-        while (index) {
-            factor /= float(base);
-            value += factor * float(index % base);
-            index /= base;
-        }
-        return value - .5f;
-    };
     jitterIndex = jitterIndex % 128 + 1;
-    const float jx = halton(jitterIndex, 2), jy = halton(jitterIndex, 3);
+    const float jx = opal::SuperResolution::jitter(jitterIndex, 2);
+    const float jy = opal::SuperResolution::jitter(jitterIndex, 3);
     pathTracingPipeline->bindTexture("upscaleDepth", reconstructionDepth, 59);
     pathTracingPipeline->setUniformMat4f("cam.view", view);
     pathTracingPipeline->setUniform4f("cam.upscale", jx, jy,
@@ -2055,50 +2048,23 @@ bool photon::PathTracing::render(
     commandBuffer->computeBarrier();
     historyReadIndex = historyWriteIndex;
 
+    nativeTemporal = false;
     if (denoisingEnabled && pathDenoisePipeline != nullptr &&
         denoiseTextures[0] != nullptr && denoiseTextures[1] != nullptr) {
-        const auto denoiseSteps = cinematicMode ? std::array{0, 1, 2} : std::array{1, 2, 4};
-        const size_t denoisePassCount = !cinematicMode && interactive ? 2 : denoiseSteps.size();
-        for (size_t pass = 0; pass < denoisePassCount; ++pass) {
-            const auto &input =
-                pass == 0 ? output : denoiseTextures[(pass - 1) % 2]->texture;
-            const auto &denoisedOutput =
-                pass + 1 == denoisePassCount
-                    ? output
-                    : denoiseTextures[pass % 2]->texture;
-            commandBuffer->bindPipeline(pathDenoisePipeline);
-            pathDenoisePipeline->bindTexture("inputTexture", input, 0);
-            pathDenoisePipeline->bindTexture("outputTexture", denoisedOutput,
-                                             1);
-            pathDenoisePipeline->bindTexture("brightTexture", brightOutput, 2);
-            pathDenoisePipeline->bindTexture(
-                "guideTexture", pathTracingAovTextures[1]->texture, 3);
-            pathDenoisePipeline->bindTexture("albedoRoughnessTexture",
-                                             pathTracingAovTextures[0]->texture,
-                                             4);
-            const bool temporal = denoiseSteps[pass] == 0;
-            const auto &samples = pathTracingHistoryTextures[historyReadIndex]->texture;
-            pathDenoisePipeline->bindTexture("momentsTexture",
-                temporal ? samples : pathTracingHistoryMoments[historyReadIndex]->texture, 5);
-            pathDenoisePipeline->bindTexture("historyTexture",
-                temporal ? denoiseTextures[1]->texture : samples, 6);
-            pathDenoisePipeline->bindTexture("motionTexture", pathTracingAovTextures[2]->texture, 7);
-            pathDenoisePipeline->bindTexture("currentGuideTexture",
-                pathTracingHistoryGuides[historyReadIndex]->texture, 8);
-            pathDenoisePipeline->bindTexture("previousGuideTexture",
-                pathTracingHistoryGuides[1 - historyReadIndex]->texture, 9);
-            pathDenoisePipeline->setUniform1i("parameters.historyValid", temporalReady ? 1 : 0);
-            pathDenoisePipeline->setUniform1i("parameters.stepWidth",
-                                              denoiseSteps[pass]);
-            pathDenoisePipeline->setUniform1f(
-                "parameters.bloomThreshold", bloomThreshold);
-            commandBuffer->dispatch(outputWidth, outputHeight, 1);
-            commandBuffer->computeBarrier();
-        }
+        const opal::RayDenoiseFrame frame{
+            output, brightOutput, pathTracingAovTextures[1]->texture,
+            pathTracingAovTextures[0]->texture,
+            pathTracingHistoryMoments[historyReadIndex]->texture,
+            pathTracingHistoryTextures[historyReadIndex]->texture,
+            pathTracingAovTextures[2]->texture,
+            pathTracingHistoryGuides[historyReadIndex]->texture,
+            pathTracingHistoryGuides[1 - historyReadIndex]->texture,
+            {denoiseTextures[0]->texture, denoiseTextures[1]->texture},
+            bloomThreshold, cinematicMode, temporalReady};
+        nativeTemporal = cinematicMode && temporalDenoiser.dispatch(*commandBuffer, frame);
+        opal::denoiseRays(*commandBuffer, pathDenoisePipeline, frame, nativeTemporal);
     }
 
-    const bool resetReconstruction = !temporalReady;
-    temporalReady = true;
     backend = opal::Reconstruction::None;
 #ifdef VULKAN
     if (reconstructed) {
@@ -2106,10 +2072,11 @@ bool photon::PathTracing::render(
             output.get(), reconstructionDepth.get(), pathTracingAovTextures[2]->texture.get(),
             reconstructed.get(), jx, jy, camera->nearClip, camera->farClip,
             glm::radians(camera->fov), Window::mainWindow->getDeltaTime() * 1000.f,
-            resetReconstruction});
+            !temporalReady});
         commandBuffer->computeBarrier();
     }
 #endif
+    temporalReady = true;
     previousViewProj = viewProj;
     accumulatedSamples += effectiveSamples;
     frameIndex++;
