@@ -58,10 +58,12 @@ class MainScene : public Scene {
         if ((!renderer || std::string_view(renderer) == "path") &&
             (!window.usePathTracing || !window.getPathTracingError().empty()))
             return false;
-        const auto &image = frameBuffer.presentationColor ? frameBuffer.presentationColor
-                                                          : frameBuffer.texture.texture;
+        const auto &image = frameBuffer.presentationColor
+                                ? frameBuffer.presentationColor
+                                : frameBuffer.texture.texture;
         if (!image || (active != opal::Reconstruction::None &&
-            (image->width <= frameBuffer.getWidth() || image->height <= frameBuffer.getHeight())))
+                       (image->width <= frameBuffer.getWidth() ||
+                        image->height <= frameBuffer.getHeight())))
             return false;
         std::vector<float> pixels(size_t(image->width) * image->height * 4);
         image->readData(pixels.data());
@@ -70,12 +72,15 @@ class MainScene : public Scene {
         std::ofstream capture;
         if (const char *path = std::getenv("ATLAS_RECONSTRUCTION_CAPTURE")) {
             capture.open(path, std::ios::binary);
-            capture << "P6\n" << image->width << " " << image->height << "\n255\n";
+            capture << "P6\n"
+                    << image->width << " " << image->height << "\n255\n";
         }
         for (size_t i = 0; i < pixels.size(); ++i) {
-            if (i % 4 == 3) continue;
+            if (i % 4 == 3)
+                continue;
             const float value = std::max(pixels[i], 0.f);
-            if (!std::isfinite(value)) return false;
+            if (!std::isfinite(value))
+                return false;
             peak = std::max(peak, value);
             sum += value;
             if (capture.is_open())
@@ -83,9 +88,10 @@ class MainScene : public Scene {
                     255.f * std::pow(value / (1.f + value), 1.f / 2.2f))));
         }
         const double mean = sum / (image->width * image->height * 3.0);
-        std::cout << "HDR " << frameBuffer.getWidth() << "x" << frameBuffer.getHeight()
-                  << " to " << image->width << "x" << image->height
-                  << " mean " << mean << " peak " << peak << std::endl;
+        std::cout << "HDR " << frameBuffer.getWidth() << "x"
+                  << frameBuffer.getHeight() << " to " << image->width << "x"
+                  << image->height << " mean " << mean << " peak " << peak
+                  << std::endl;
         return mean > 0.00001 && peak > mean * 1.05;
     }
 
@@ -97,11 +103,14 @@ class MainScene : public Scene {
             if (smokeFrames == 15) {
                 const auto active = window.getActiveUpscaler();
                 std::cout << "Reconstruction backend "
-                          << (active == opal::Reconstruction::DLSS ? "DLSS" :
-                              active == opal::Reconstruction::FSR2 ? "FSR2" : "None")
-                          << " path " << window.usePathTracing
-                          << " OptiX " << (window.pathTracer && window.pathTracer->usingOptix())
-                          << " error " << window.getPathTracingError() << std::endl;
+                          << (active == opal::Reconstruction::DLSS   ? "DLSS"
+                              : active == opal::Reconstruction::FSR2 ? "FSR2"
+                                                                     : "None")
+                          << " path " << window.usePathTracing << " OptiX "
+                          << (window.pathTracer &&
+                              window.pathTracer->usingOptix())
+                          << " error " << window.getPathTracingError()
+                          << std::endl;
                 smokePassed = verifyFrame(window);
                 window.close();
             }
@@ -137,7 +146,8 @@ class MainScene : public Scene {
     }
 
     void onMouseMove(Window &window, Movement2d movement) override {
-        if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) return;
+        if (std::getenv("ATLAS_RECONSTRUCTION_TEST"))
+            return;
         if (!doesUpdate) {
             return;
         }
@@ -291,8 +301,9 @@ class MainScene : public Scene {
         // window.pathTracer->pathTracingTexture->display(window);
         if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
             const bool cinematic = std::getenv("ATLAS_CINEMATIC") != nullptr;
-            window.configurePathTracing(cinematic ? 64 : 1, 4, true, 16,
-                                        photon::AllPathTracingFeatures, cinematic);
+            window.configurePathTracing(cinematic ? 64 : 4, 4, true, 16,
+                                        photon::AllPathTracingFeatures,
+                                        cinematic);
         } else {
             window.pathTracer->raysPerPixel = 1;
         }

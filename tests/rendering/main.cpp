@@ -193,8 +193,8 @@ class MainScene : public Scene {
             return;
         }
         window.enablePathTracing();
-        window.configurePathTracing(1, 4, true, 8,
-                                    photon::AllPathTracingFeatures, false);
+        window.configurePathTracing(406, 4, true, 8,
+                                    photon::AllPathTracingFeatures, true);
 
         if (!window.usePathTracing || !window.pathTracer) {
             std::cerr << window.getPathTracingError() << '\n';
@@ -208,7 +208,7 @@ int main() {
     Window window({.title = "My Window",
                    .width = 1600,
                    .height = 1200,
-                   .renderScale = 0.8f,
+                   .renderScale = 0.5f,
                    .mouseCaptured = true,
                    .multisampling = false,
                    .ssaoScale = 0.4f});
