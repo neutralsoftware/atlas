@@ -271,6 +271,12 @@ Texture Texture::fromResource(const Resource& resource, TextureType type,
         }
 
         int channels = requestedChannels > 0 ? requestedChannels : channelsInFile;
+        if (channels == 2) {
+            const size_t pixelCount = static_cast<size_t>(width) * height;
+            for (size_t i = 0; i < pixelCount; ++i)
+                data[i] = data[2 * i];
+            channels = 1;
+        }
         creationData = TextureCreationData{
             .width = width, .height = height, .channels = channels};
 

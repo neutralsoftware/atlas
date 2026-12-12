@@ -1,7 +1,10 @@
 #if defined(ATLAS_FRAGMENT)
 #include "utils/atmosphericSky.slang"
+#include "utils/global_clouds.slang"
+#include "utils/environment_reflection.slang"
 
 [[vk::binding(2, 1)]] ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
+[[vk::binding(3, 1)]] ConstantBuffer<GlobalCloudParameters> globalClouds;
 
 struct Uniforms
 {
@@ -344,7 +347,8 @@ float3 environmentReflection(float3 position, float3 direction, float3 normal, f
     if (sSRParameters.environmentEnabled == 0)
         return float3(0.0);
     float3 radiance = atmosphericSky.enabled != 0
-        ? evaluateAtmosphericSkyReflection(position, direction, normal, roughness, atmosphericSky)
+        ? cloudFilteredSkyLight(evaluateAtmosphericSkyReflection(position, direction, normal, roughness, atmosphericSky),
+                                position, direction, globalClouds)
         : max(skybox.SampleLevel(direction, 0).xyz, 0.0);
     if (atmosphericSky.enabled == 0 && dot(radiance, float3(0.2126, 0.7152, 0.0722)) <= 0.0001)
         radiance = uniforms.ambientSpecular;
@@ -373,7 +377,8 @@ FragmentOutput fragmentMain(FragmentInput input)
     float dielectricF0 = powr((ior - 1.0) / (ior + 1.0), 2.0);
     float confidence = 0.0;
     float3 correction = float3(0.0);
-    if (sSRParameters.reflectionsEnabled != 0 && roughness < sSRParameters.maxRoughness)
+    if (sSRParameters.reflectionsEnabled != 0 && roughness < sSRParameters.maxRoughness &&
+        (metallic > 0.0 || reflectivity > 0.0 || transmission > 0.0))
     {
         float3 direction = reflect(-viewDirection, normal);
         float4 hit = traceReflection(uv, position.xyz, normal, direction, roughness);
@@ -382,7 +387,8 @@ FragmentOutput fragmentMain(FragmentInput input)
         {
             float4 albedoAO = gAlbedoSpec.SampleLevel(uv, 0);
             float3 f0 = lerp(float3(max(dielectricF0, reflectivity)), saturate(albedoAO.xyz), metallic);
-            float3 fresnel = fresnelSchlick(saturate(dot(normal, viewDirection)), f0);
+            float3 fresnel = environmentReflectionFresnel(dot(normal, viewDirection), f0,
+                                                            roughness, metallic, reflectivity, transmission);
             float occlusion = sSRParameters.ssaoEnabled != 0
                 ? lerp(0.05, 1.0, pow(saturate(ssao.SampleLevel(uv, 0).x), 1.1))
                 : 1.0;

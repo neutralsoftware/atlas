@@ -744,6 +744,8 @@ void CoreObject::renderUsingProgram(
         }
     }
     if (shaderSupportsTextures) {
+        this->pipeline->setUniform1f("alphaCutoff", material.alphaCutoff);
+        this->pipeline->setUniform1f("albedoAlpha", material.albedo.a);
         this->pipeline->setUniform1f("normalMapStrength",
                                      material.normalMapStrength);
         this->pipeline->setUniform1i("useNormalMap",

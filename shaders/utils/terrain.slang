@@ -8,6 +8,7 @@ struct TerrainLayer
     float4 mapping;
     float4 pbr;
     float4 emissionNormal;
+    float4 detailMaps;
 };
 
 struct TerrainParameters
@@ -24,6 +25,8 @@ struct TerrainParameters
     float4 brush;
     float2 brushScale;
     row_major float4x4 normalTransform;
+    float3 localCamera;
+    float4 localViewDirection;
 };
 
 float terrainRange(float value, float minimum, float maximum, float feather)
@@ -52,9 +55,46 @@ struct TerrainSurface
     float3 perturbation;
 };
 
+float sampleTerrainScalar(Texture2D<float4> map, float2 uv, float2 dx, float2 dy)
+{
+    uint width, height, levels;
+    map.GetDimensions(0, width, height, levels);
+    float2 size = float2(width, height);
+    float footprint = max(length(dx * size), length(dy * size));
+    uint mip = uint(clamp(log2(max(footprint, 1.0)) + 0.5, 0.0, float(levels - 1)));
+    map.GetDimensions(mip, width, height, levels);
+
+    int2 extent = int2(width, height);
+    float2 pixel = frac(uv) * float2(extent) - 0.5;
+    int2 lower = (int2(floor(pixel)) + extent) % extent;
+    int2 upper = (lower + 1) % extent;
+    float2 blend = frac(pixel);
+    float low = lerp(map.Load(int3(lower, mip)).r,
+                     map.Load(int3(upper.x, lower.y, mip)).r, blend.x);
+    float high = lerp(map.Load(int3(lower.x, upper.y, mip)).r,
+                      map.Load(int3(upper, mip)).r, blend.x);
+    return lerp(low, high, blend.y);
+}
+
+float sampleTerrainScalarTriplanar(Texture2D<float4> map, float3 uv,
+                                   float3 dx, float3 dy, float3 weights)
+{
+    float value = 0.0;
+    if (weights.x > 0.0)
+        value += weights.x * sampleTerrainScalar(map, uv.zy, dx.zy, dy.zy);
+    if (weights.y > 0.0)
+        value += weights.y * sampleTerrainScalar(map, uv.xz, dx.xz, dy.xz);
+    if (weights.z > 0.0)
+        value += weights.z * sampleTerrainScalar(map, uv.xy, dx.xy, dy.xy);
+    return value;
+}
+
 void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
                      Sampler2D albedoMap, Sampler2D pbrMap, Sampler2D normalMap,
-                     float weight, float3 triplanar, float3 position,
+                     Texture2D<float4> metallicMap, Texture2D<float4> roughnessMap,
+                     Texture2D<float4> aoMap, Texture2D<float4> displacementMap,
+                     float weight, float3 triplanar, float3 normal, float3 viewDirection,
+                     float3 position,
                      float3 positionDx, float3 positionDy)
 {
     if (weight <= 0.0)
@@ -63,6 +103,14 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     float3 uv = position * layer.mapping.x;
     float3 dx = positionDx * layer.mapping.x;
     float3 dy = positionDy * layer.mapping.x;
+    if (layer.detailMaps.w > 0.0) {
+        float facing = dot(viewDirection, normal);
+        float3 tangentView = viewDirection - normal * facing;
+        float fade = 1.0 - smoothstep(0.05, 0.20, max(length(dx), length(dy)));
+        float3 offset = tangentView * (layer.detailMaps.w * fade / max(facing, 0.25));
+        float height = sampleTerrainScalarTriplanar(displacementMap, uv, dx, dy, triplanar);
+        uv += offset * (height - 1.0);
+    }
     float3 albedo = float3(1.0);
     if (layer.mapping.w > 0.0) {
         albedo = albedoMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
@@ -72,6 +120,12 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     float3 orm = pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
                  pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
                  pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+    if (layer.detailMaps.x > 0.0)
+        orm.x = sampleTerrainScalarTriplanar(aoMap, uv, dx, dy, triplanar);
+    if (layer.detailMaps.y > 0.0)
+        orm.y = sampleTerrainScalarTriplanar(roughnessMap, uv, dx, dy, triplanar);
+    if (layer.detailMaps.z > 0.0)
+        orm.z = sampleTerrainScalarTriplanar(metallicMap, uv, dx, dy, triplanar);
     surface.albedo += weight * albedo * layer.tint.rgb;
     surface.pbr += weight * layer.pbr * float4(orm.zyx, 1.0);
     surface.emission += weight * layer.emissionNormal.rgb;

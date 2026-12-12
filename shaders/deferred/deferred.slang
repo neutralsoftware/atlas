@@ -102,6 +102,8 @@ struct UBO
     uint useNormalMap;
     float2 textureScale;
     float2 textureOffset;
+    float alphaCutoff;
+    float albedoAlpha;
 };
 
 struct MaterialPush
@@ -398,27 +400,18 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     float4 sampledColor = enableTextures(param_2, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
     bool hasColorTexture = any(sampledColor != float4(-1.0));
     float4 baseColor = float4(material.albedo[0], material.albedo[1], material.albedo[2], 1.0);
-    int param_3 = 0;
-    float4 albedoTex = enableTextures(param_3, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
-    if (any(albedoTex != float4(-1.0)))
+    if (hasColorTexture)
+        baseColor *= sampledColor;
+    if (uniforms.alphaCutoff >= 0.0)
     {
-        baseColor *= albedoTex;
-    }
-    int param_3a = 12;
-    float4 opacityTex = enableTextures(param_3a, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
-    if (any(opacityTex != float4(-1.0)))
-    {
-        if (opacityTex.x < 0.100000001)
-        {
+        if (baseColor.a * uniforms.albedoAlpha < uniforms.alphaCutoff)
             discard;
-        }
     }
     else
     {
-        if ((baseColor.w < 0.100000001) && (material.albedo[3] < 0.999000013))
-        {
+        float4 opacityTex = enableTextures(12, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+        if (any(opacityTex != float4(-1.0)) && opacityTex.r < 0.1)
             discard;
-        }
     }
     int param_4 = 5;
     float4 normTexture = enableTextures(param_4, uniforms, texture1, texCoord + input.textureUvOffsets.xy * uniforms.textureScale, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);

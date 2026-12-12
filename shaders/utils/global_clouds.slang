@@ -42,6 +42,21 @@ float cloudCoverage(float2 position, GlobalCloudParameters clouds)
     return smoothstep(threshold - 0.05, threshold + 0.26, weather);
 }
 
+float3 cloudFilteredSkyLight(float3 radiance, float3 position, float3 direction,
+                            GlobalCloudParameters clouds)
+{
+    if (clouds.enabled == 0 || position.y >= clouds.layer.x + clouds.layer.y)
+        return radiance;
+
+    float layerHeight = clouds.layer.x + 0.45 * clouds.layer.y;
+    float distance = max(layerHeight - position.y, 0.0) / max(direction.y, 0.25);
+    float cover = cloudCoverage(position.xz + direction.xz * distance, clouds);
+    float opacity = cover * (1.0 - exp(-clouds.layer.z * 2.4));
+    opacity *= 1.0 - smoothstep(clouds.layer.x, clouds.layer.x + clouds.layer.y, position.y);
+    float luminance = dot(radiance, float3(0.2126, 0.7152, 0.0722));
+    return ATLAS_CLOUD_MIX(radiance, float3(luminance), opacity);
+}
+
 float globalCloudDensity(float3 position, GlobalCloudParameters clouds, float footprint)
 {
     float h = (position.y - clouds.layer.x) / clouds.layer.y;

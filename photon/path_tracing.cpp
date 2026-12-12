@@ -930,11 +930,6 @@ bool photon::PathTracing::buildAccelerationStructure(
                 normalTextureIndex = findTextureSlotForType(
                     object->textures, TextureType::Normal, materialTextures,
                     textureSlots);
-                if (normalTextureIndex < 0) {
-                    normalTextureIndex = findTextureSlotForType(
-                        object->textures, TextureType::Parallax,
-                        materialTextures, textureSlots);
-                }
             }
             data.normalTextureIndex = normalTextureIndex;
             const int pbrPackTextureIndex =

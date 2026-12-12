@@ -1512,6 +1512,7 @@ std::vector<Biome> loadTerrainBiomes(const json &value,
         tryReadFloatAny(biomeData, {"heightBlend"}, biome.heightBlend);
         tryReadFloatAny(biomeData, {"slopeBlend"}, biome.slopeBlend);
         tryReadFloatAny(biomeData, {"textureSize"}, biome.textureSize);
+        tryReadFloatAny(biomeData, {"displacementStrength"}, biome.displacementStrength);
         tryReadFloatAny(biomeData, {"minMoisture"}, biome.minMoisture);
         tryReadFloatAny(biomeData, {"maxMoisture"}, biome.maxMoisture);
         tryReadFloatAny(biomeData, {"minTemperature"}, biome.minTemperature);
@@ -1521,14 +1522,8 @@ std::vector<Biome> loadTerrainBiomes(const json &value,
             material && !material->is_null() && !isEmptyStringValue(*material)) {
             auto definitionMaterial = loadMaterialDefinition(*material, definition.baseDir);
             biome.material = definitionMaterial.material;
-            for (const auto &texture : definitionMaterial.textures) {
-                if (texture.type == TextureType::Color)
-                    biome.attachTexture(texture);
-                else if (texture.type == TextureType::Normal)
-                    biome.normalTexture = texture;
-                else if (texture.type == TextureType::PBRPack)
-                    biome.pbrPackTexture = texture;
-            }
+            for (const auto &texture : definitionMaterial.textures)
+                biome.attachTexture(texture);
         }
 
         const json *textureField = findField(biomeData, {"texture"});

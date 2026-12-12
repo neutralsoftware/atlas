@@ -7,6 +7,7 @@
 #include "utils/image.slang"
 #include "utils/atmosphericSky.slang"
 #include "utils/global_clouds.slang"
+#include "utils/environment_reflection.slang"
 
 struct ShadowParameters {
     row_major float4x4 lightView;
@@ -224,14 +225,14 @@ struct FragmentInput {
 [[vk::binding(3, 3)]] SamplerCube cubeMap4;
 [[vk::binding(4, 3)]] SamplerCube cubeMap5;
 [[vk::binding(5, 3)]] SamplerCube skybox;
-[[vk::binding(0, 2)]] Sampler2D gPosition;
-[[vk::binding(1, 2)]] Sampler2D gNormal;
-[[vk::binding(2, 2)]] Sampler2D gAlbedoSpec;
-[[vk::binding(3, 2)]] Sampler2D gMaterial;
+[[vk::binding(0, 2)]] Texture2D<float4> gPosition;
+[[vk::binding(1, 2)]] Texture2D<float4> gNormal;
+[[vk::binding(2, 2)]] Texture2D<float4> gAlbedoSpec;
+[[vk::binding(3, 2)]] Texture2D<float4> gMaterial;
 [[vk::binding(4, 2)]] Sampler2D ssao;
 [[vk::binding(18, 2)]] Texture2D<float4> gOptical;
 [[vk::binding(19, 2)]] Texture2D<float4> gMedium;
-[[vk::binding(20, 2)]] Sampler2D gEmission;
+[[vk::binding(20, 2)]] Texture2D<float4> gEmission;
 [[vk::binding(16, 6)]] Texture2D<float4> irradianceMap;
 [[vk::binding(17, 6)]] Texture2D<float4> ddgiDistanceMap;
 [[vk::binding(21, 2)]] Texture2D<float4> rayShadowMap;
@@ -283,8 +284,12 @@ float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, f
     return 1.0 - saturate(shadow);
 }
 
-float contactOcclusion(float2 uv, float3 position, float3 normal) {
-    float2 texelSize = 1.0 / float2(textureSize(gPosition));
+int3 gbufferPixel(float2 uv, uint2 extent) {
+    return int3(min(uint2(saturate(uv) * float2(extent)), extent - 1), 0);
+}
+
+float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) {
+    float2 texelSize = 1.0 / float2(extent);
     float occlusion = 0.0;
     float radius = 0.75;
     for (int i = 0; i < 16; ++i) {
@@ -294,8 +299,9 @@ float contactOcclusion(float2 uv, float3 position, float3 normal) {
         if (any(sampleUV < float2(0.0)) || any(sampleUV > float2(1.0))) {
             continue;
         }
-        float3 sampleNormal = gNormal.SampleLevel(sampleUV, 0.0).xyz;
-        float3 samplePosition = gPosition.SampleLevel(sampleUV, 0.0).xyz;
+        int3 samplePixel = gbufferPixel(sampleUV, extent);
+        float3 sampleNormal = gNormal.Load(samplePixel).xyz;
+        float3 samplePosition = gPosition.Load(samplePixel).xyz;
         if (!all(isfinite(sampleNormal)) || !all(isfinite(samplePosition)) ||
             dot(sampleNormal, sampleNormal) < 0.0001) {
             continue;
@@ -315,13 +321,15 @@ float contactOcclusion(float2 uv, float3 position, float3 normal) {
 [shader("fragment")]
 FragmentOutput fragmentMain(FragmentInput input) {
     FragmentOutput output = {};
-    float4 gPositionSample = gPosition.Sample(input.TexCoord);
+    uint2 geometryExtent = textureSize(gPosition);
+    int3 pixel = gbufferPixel(input.TexCoord, geometryExtent);
+    float4 gPositionSample = gPosition.Load(pixel);
     float3 FragPos = gPositionSample.xyz;
     if (!all(isfinite(FragPos))) {
         FragPos = float3(0.0);
     }
     float depthSample = gPositionSample.w;
-    float3 sampledNormal = gNormal.Sample(input.TexCoord).xyz;
+    float3 sampledNormal = gNormal.Load(pixel).xyz;
     float normalLength = length(sampledNormal);
     bool hasNormal = all(isfinite(sampledNormal)) &&
                      normalLength > 9.99999975e-06;
@@ -370,12 +378,12 @@ FragmentOutput fragmentMain(FragmentInput input) {
         shadowNormal = geomNormal;
         ddgiNormal = geomNormal;
     }
-    float4 albedoAo = gAlbedoSpec.Sample(input.TexCoord);
+    float4 albedoAo = gAlbedoSpec.Load(pixel);
     float3 albedo = clamp(albedoAo.xyz, float3(0.0), float3(1.0));
     if (!all(isfinite(albedo))) {
         albedo = float3(0.0);
     }
-    float4 matData = gMaterial.Sample(input.TexCoord);
+    float4 matData = gMaterial.Load(pixel);
     float metallic = clamp(matData.x, 0.0, 1.0);
     float roughness = clamp(matData.y, 0.0, 1.0);
     float ao = clamp(matData.z, 0.0, 1.0);
@@ -424,7 +432,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 F0 = lerp(float3(dielectricF0), albedo, float3(metallic));
     float ssaoFactor =
         uniforms.useContactOcclusion != 0
-            ? contactOcclusion(input.TexCoord, FragPos, N)
+            ? contactOcclusion(input.TexCoord, FragPos, N, geometryExtent)
             : clamp(ssao.SampleLevel(input.TexCoord, 0.0).x, 0.0, 1.0);
 
     float ssaoContrast =
@@ -498,7 +506,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
     if (uniforms.useAutomaticAtmosphericAmbient != 0) {
         ambientColor = environmentEnabled
             ? float3(0.0f)
-            : evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI;
+            : cloudFilteredSkyLight(evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI,
+                                    FragPos, float3(0.0, 1.0, 0.0), globalClouds);
     }
     float3 ambientBase =
         ((ambientColor * ambientLight.intensity) * albedo) *
@@ -532,12 +541,14 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 iblContribution = float3(0.0);
     if (environmentEnabled) {
         float3 irradiance = atmosphericSky.enabled != 0
-            ? evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI
+            ? cloudFilteredSkyLight(evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI,
+                                    FragPos, float3(0.0, 1.0, 0.0), globalClouds)
             : sampleEnvironmentRadiance(N, skybox);
         float3 diffuseIBL = irradiance * albedo;
         float3 reflection = reflect(-V, N);
         float3 specularEnv = atmosphericSky.enabled != 0
-            ? evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky)
+            ? cloudFilteredSkyLight(evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky),
+                                    FragPos, reflection, globalClouds)
             : sampleEnvironmentRadiance(reflection, skybox);
         float specularLuminance =
             dot(specularEnv, float3(0.2126, 0.7152, 0.0722));
@@ -546,10 +557,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
         specularEnv = atmosphericSky.enabled != 0 || specularLuminance > 0.0001
                           ? specularEnv
                           : ambientSpecular;
-        float param_45 = max(dot(N, V), 0.0);
-        float3 param_46 = F0;
-        float3 F = fresnelSchlick(param_45, param_46);
-        float3 kS = F;
+        float3 kS = environmentReflectionFresnel(dot(N, V), F0, roughness, metallic,
+                                                   reflectivity, transmission);
         float3 kD = (float3(1.0) - kS) * (1.0 - metallic) *
                     (1.0 - transmission);
         float roughnessAttenuation = lerp(1.0, 0.150000006,
@@ -628,7 +637,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
         finalColor = ddgiDiffuse * 3.0f;
     }
     if ((parameters.featureFlags & FEATURE_EMISSION) != 0u)
-        finalColor += max(gEmission.Sample(input.TexCoord).xyz, 0.0);
+        finalColor += max(gEmission.Load(pixel).xyz, 0.0);
     output.FragColor = float4(finalColor, 1.0);
     float brightness =
         dot(output.FragColor.xyz,

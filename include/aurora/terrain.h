@@ -85,8 +85,32 @@ class Biome {
      * @param tex Texture resource to sample.
      */
     void attachTexture(const Texture &tex) {
-        this->texture = tex;
-        this->useTexture = true;
+        switch (tex.type) {
+        case TextureType::Normal:
+            normalTexture = tex;
+            break;
+        case TextureType::PBRPack:
+            pbrPackTexture = tex;
+            break;
+        case TextureType::Metallic:
+            metallicTexture = tex;
+            break;
+        case TextureType::Roughness:
+            roughnessTexture = tex;
+            break;
+        case TextureType::AO:
+            aoTexture = tex;
+            break;
+        case TextureType::Parallax:
+            displacementTexture = tex;
+            break;
+        case TextureType::Color:
+            texture = tex;
+            useTexture = true;
+            break;
+        default:
+            break;
+        }
     }
 
     /**
@@ -124,7 +148,9 @@ class Biome {
     Biome(const std::string &biomeName = "",
           const Texture &biomeTexture = Texture(),
           const Color &biomeColor = Color())
-        : name(biomeName), texture(biomeTexture), color(biomeColor), useTexture(true) {}
+        : name(biomeName), color(biomeColor) {
+        attachTexture(biomeTexture);
+    }
 
     /**
      * @brief Creates a color-only biome configuration.
@@ -147,6 +173,11 @@ class Biome {
     }();
     Texture normalTexture;
     Texture pbrPackTexture;
+    Texture metallicTexture;
+    Texture roughnessTexture;
+    Texture aoTexture;
+    Texture displacementTexture;
+    float displacementStrength = 0.02f;
 
     /**
      * @brief Optional hook executed before the biome is rasterized.
@@ -429,8 +460,7 @@ class Terrain : public GameObject {
     void attachTexture(const Texture &texture) override {
         if (biomes.empty()) {
             Biome biome("Default", texture, Color::white());
-            biome.useTexture = true;
-            biomes.push_back(biome);
+            biomes.push_back(std::move(biome));
             return;
         }
         biomes.front().attachTexture(texture);
