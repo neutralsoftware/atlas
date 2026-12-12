@@ -120,7 +120,7 @@ VertexShader VertexShader::fromDefaultShader(AtlasVertexShader shader) {
     }
     case AtlasVertexShader::Deferred: {
         vertexShader = VertexShader::fromSource(DEFERRED_VERT);
-        vertexShader.desiredAttributes = {0, 1, 2, 3, 4, 5, 10, 11};
+        vertexShader.desiredAttributes = {0, 1, 2, 3, 4, 5, 10, 11, 12, 13};
         vertexShader.capabilities = {
             ShaderCapability::Textures, ShaderCapability::Deferred,
             ShaderCapability::Material, ShaderCapability::Instances};
@@ -266,6 +266,12 @@ ComputeShader ComputeShader::fromDefaultShader(AtlasComputeShader shader) {
         throw std::runtime_error(
             "AtlasComputeShader::PathTracer requires native Photon shaders for the selected backend");
 #endif
+    }
+    case AtlasComputeShader::CameraReprojection: {
+        computeShader = ComputeShader::fromSource(CAMERA_REPROJECTION);
+        computeShader.fromDefaultShaderType = shader;
+        ComputeShader::computeShaderCache[shader] = computeShader;
+        break;
     }
     case AtlasComputeShader::PathDenoiser: {
         computeShader = ComputeShader::fromSource(PATH_DENOISE);

@@ -15,6 +15,7 @@
 #include "atlas/units.h"
 #include "opal/opal.h"
 #include "opal/super_resolution.h"
+#include "opal/temporal_denoiser.h"
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -133,6 +134,7 @@ class PathTracing {
     bool denoisingEnabled = true;
     int accumulationFrames = 512;
     bool cinematicMode = false;
+    bool usingOptix() const { return nativeTemporal; }
     int accumulatedSamples = 0;
     float fireflyClamp = 32.0f;
     uint32_t featureFlags = AllPathTracingFeatures;
@@ -179,6 +181,9 @@ class PathTracing {
     opal::SuperResolution superResolution;
     opal::Reconstruction backend = opal::Reconstruction::None;
     unsigned jitterIndex = 0;
+    opal::TemporalDenoiser temporalDenoiser;
+    bool nativeTemporal = false;
+    bool temporalReady = false;
     std::array<std::shared_ptr<Texture>, 2> denoiseTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryGuides;

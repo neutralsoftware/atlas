@@ -186,7 +186,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
     float contribution = max(brightness - sceneData.bloomThreshold, soft) /
                          max(brightness, 0.00001);
     float3 brightColor = presentColor * contribution;
-    float2 motion = previousUvValid ? uv - previousUv : float2(0.0);
+    float2 motion = previousUvValid ? (uv - previousUv) * float2(w, h) : float2(0.0);
     bool directReservoirValid =
         directReservoir.sample.type != 0xFFFFFFFFu &&
         directReservoir.target > 1e-8f &&
@@ -215,7 +215,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
             albedoRoughnessTex.write(float4(primaryAlbedo, primaryRoughness),
                                      pixel);
             normalDepthTex.write(float4(primaryNormal, primaryDepth), pixel);
-            motionObjectTex.write(float4(motion, objectIdValue, 1.0), pixel);
+            motionObjectTex.write(float4(motion, objectIdValue, previousUvValid ? 1.0 : 0.0), pixel);
             historyMomentsOutTex.write(
                 float4(moments, variance,
                        primaryHitDistance),

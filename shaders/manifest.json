@@ -229,7 +229,13 @@
       "symbol": "VOLUMETRIC_FRAG"
     },
     {
-      "source": "photon/path_denoise.slang",
+      "source": "../opal/shaders/camera_reprojection.slang",
+      "stage": "compute",
+      "entry": "computeMain",
+      "symbol": "CAMERA_REPROJECTION"
+    },
+    {
+      "source": "../opal/shaders/ray_denoise.slang",
       "stage": "compute",
       "entry": "computeMain",
       "symbol": "PATH_DENOISE"
