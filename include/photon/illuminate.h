@@ -179,6 +179,7 @@ class PathTracing {
     opal::SuperResolution superResolution;
     opal::Reconstruction backend = opal::Reconstruction::None;
     unsigned jitterIndex = 0;
+    bool temporalReady = false;
     std::array<std::shared_ptr<Texture>, 2> denoiseTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryGuides;
