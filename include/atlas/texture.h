@@ -423,6 +423,7 @@ class RenderTarget : public Renderable {
      * output of the rendering process.
      */
     Texture texture;
+    std::shared_ptr<opal::Texture> presentationColor;
     /**
      * @brief Texture containing bright areas for bloom effects.
      *
