@@ -2048,9 +2048,10 @@ bool photon::PathTracing::render(
     commandBuffer->computeBarrier();
     historyReadIndex = historyWriteIndex;
 
+    nativeTemporal = false;
     if (denoisingEnabled && pathDenoisePipeline != nullptr &&
         denoiseTextures[0] != nullptr && denoiseTextures[1] != nullptr) {
-        opal::denoiseRays(*commandBuffer, pathDenoisePipeline, {
+        const opal::RayDenoiseFrame frame{
             output, brightOutput, pathTracingAovTextures[1]->texture,
             pathTracingAovTextures[0]->texture,
             pathTracingHistoryMoments[historyReadIndex]->texture,
@@ -2059,7 +2060,9 @@ bool photon::PathTracing::render(
             pathTracingHistoryGuides[historyReadIndex]->texture,
             pathTracingHistoryGuides[1 - historyReadIndex]->texture,
             {denoiseTextures[0]->texture, denoiseTextures[1]->texture},
-            bloomThreshold, cinematicMode, temporalReady});
+            bloomThreshold, cinematicMode, temporalReady};
+        nativeTemporal = cinematicMode && temporalDenoiser.dispatch(*commandBuffer, frame);
+        opal::denoiseRays(*commandBuffer, pathDenoisePipeline, frame, nativeTemporal);
     }
 
     backend = opal::Reconstruction::None;

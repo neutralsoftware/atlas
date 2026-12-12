@@ -17,6 +17,9 @@
 #include "hydra/atmosphere.h"
 #include "hydra/fluid.h"
 #include <cstdlib>
+#include <cmath>
+#include <fstream>
+#include <vector>
 #include <string_view>
 #include <iostream>
 #include <memory>
@@ -41,6 +44,51 @@ class MainScene : public Scene {
     int giDebugMode = 0;
 
   public:
+    bool smokePassed = false;
+
+    bool verifyFrame(Window &window) {
+        const auto active = window.getActiveUpscaler();
+        const auto *requested = std::getenv("OPAL_UPSCALER");
+        const std::string_view expected = requested ? requested : "auto";
+        if ((expected == "dlss" && active != opal::Reconstruction::DLSS) ||
+            (expected == "fsr2" && active != opal::Reconstruction::FSR2) ||
+            (expected == "off" && active != opal::Reconstruction::None))
+            return false;
+        const auto *renderer = std::getenv("ATLAS_CORNELL_RENDERER");
+        if ((!renderer || std::string_view(renderer) == "path") &&
+            (!window.usePathTracing || !window.getPathTracingError().empty()))
+            return false;
+        const auto &image = frameBuffer.presentationColor ? frameBuffer.presentationColor
+                                                          : frameBuffer.texture.texture;
+        if (!image || (active != opal::Reconstruction::None &&
+            (image->width <= frameBuffer.getWidth() || image->height <= frameBuffer.getHeight())))
+            return false;
+        std::vector<float> pixels(size_t(image->width) * image->height * 4);
+        image->readData(pixels.data());
+        float peak = 0.f;
+        double sum = 0;
+        std::ofstream capture;
+        if (const char *path = std::getenv("ATLAS_RECONSTRUCTION_CAPTURE")) {
+            capture.open(path, std::ios::binary);
+            capture << "P6\n" << image->width << " " << image->height << "\n255\n";
+        }
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            if (i % 4 == 3) continue;
+            const float value = std::max(pixels[i], 0.f);
+            if (!std::isfinite(value)) return false;
+            peak = std::max(peak, value);
+            sum += value;
+            if (capture.is_open())
+                capture.put(static_cast<char>(static_cast<unsigned char>(
+                    255.f * std::pow(value / (1.f + value), 1.f / 2.2f))));
+        }
+        const double mean = sum / (image->width * image->height * 3.0);
+        std::cout << "HDR " << frameBuffer.getWidth() << "x" << frameBuffer.getHeight()
+                  << " to " << image->width << "x" << image->height
+                  << " mean " << mean << " peak " << peak << std::endl;
+        return mean > 0.00001 && peak > mean * 1.05;
+    }
+
     void update(Window &window) override {
         if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
             ++smokeFrames;
@@ -52,7 +100,9 @@ class MainScene : public Scene {
                           << (active == opal::Reconstruction::DLSS ? "DLSS" :
                               active == opal::Reconstruction::FSR2 ? "FSR2" : "None")
                           << " path " << window.usePathTracing
+                          << " OptiX " << (window.pathTracer && window.pathTracer->usingOptix())
                           << " error " << window.getPathTracingError() << std::endl;
+                smokePassed = verifyFrame(window);
                 window.close();
             }
             return;
@@ -261,5 +311,5 @@ int main() {
     MainScene scene;
     window.setScene(&scene);
     window.run();
-    return 0;
+    return smoke && !scene.smokePassed ? 1 : 0;
 }
