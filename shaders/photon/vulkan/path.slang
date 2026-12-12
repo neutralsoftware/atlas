@@ -1508,7 +1508,7 @@ computeMain(uint3 dispatchThreadID
             normalDepthTex[pixel] = float4(normal, depth);
             motionObjectTex[pixel] =
                 float4(previousUvValid ? primaryUv - previousUv : float2(0.0),
-                       objectId, 1.0);
+                       objectId, previousUvValid ? 1.0 : 0.0);
             directReservoirSampleOutTex[pixel] = 0.0;
             directReservoirStatsOutTex[pixel] = 0.0;
         }
