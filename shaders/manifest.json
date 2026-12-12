@@ -97,6 +97,18 @@
       "symbol": "TERRAIN_FRAG"
     },
     {
+      "source": "simple/terrain.slang",
+      "stage": "fragment",
+      "entry": "deferredMain",
+      "symbol": "TERRAIN_DEFERRED_FRAG"
+    },
+    {
+      "source": "simple/terrain_point_shadow.slang",
+      "stage": "fragment",
+      "entry": "pointShadowMain",
+      "symbol": "TERRAIN_POINT_SHADOW_FRAG"
+    },
+    {
       "source": "effects/ssr.slang",
       "stage": "fragment",
       "entry": "fragmentMain",

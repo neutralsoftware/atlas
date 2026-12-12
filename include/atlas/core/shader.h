@@ -420,6 +420,8 @@ enum class AtlasFragmentShader {
      * @brief Fragment shader responsible for tessellated terrain shading.
      */
     Terrain,
+    TerrainDeferred,
+    TerrainPointShadow,
     /**
      * @brief Fragment shader used for volumetric lighting integration.
      */

@@ -8,6 +8,7 @@
 */
 
 #include "atlas/light.h"
+#include "aurora/terrain.h"
 #include "atlas/core/shader.h"
 #include "atlas/object.h"
 #include "atlas/texture.h"
@@ -214,6 +215,7 @@ void DirectionalLight::castShadows(Window &window, int resolution) {
             new RenderTarget(window, RenderTargetType::Shadow, resolution);
     }
     this->doesCastShadows = true;
+    window.shadowMapsDirty = true;
 }
 
 ShadowParams DirectionalLight::calculateLightSpaceMatrix(
@@ -234,6 +236,19 @@ ShadowParams DirectionalLight::calculateLightSpaceMatrix(
     for (auto *obj : renderable) {
         if (obj == nullptr || !obj->canCastShadows())
             continue;
+
+        if (const auto *terrain = dynamic_cast<const Terrain *>(obj)) {
+            glm::vec3 low, high;
+            if (terrain->getWorldBounds(low, high)) {
+                worldMin = glm::min(worldMin, low);
+                worldMax = glm::max(worldMax, high);
+                for (int corner = 0; corner < 8; ++corner)
+                    worldPoints.emplace_back(corner & 1 ? high.x : low.x,
+                                             corner & 2 ? high.y : low.y,
+                                             corner & 4 ? high.z : low.z);
+            }
+            continue;
+        }
 
         if (const auto *modelObj = dynamic_cast<const Model *>(obj)) {
             const auto &modelObjects = modelObj->getObjects();

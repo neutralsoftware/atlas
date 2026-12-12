@@ -654,6 +654,7 @@ class CoreObject : public GameObject {
                             bool updatePipeline, const ShaderProgram &program);
     friend class RenderTarget;
     friend class Skybox;
+    friend class Terrain;
     friend class photon::PathTracing;
     friend class photon::GlobalIllumination;
 

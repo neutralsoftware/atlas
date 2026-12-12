@@ -118,6 +118,7 @@ float4 sampleTextureAt(
 }
 
 float filteredShadowComparison(int index, float2 uv, float depth, float2 dims, float2 depthGradient,
+                               float4 atlasRect,
                                Sampler2D texture1, Sampler2D texture2,
                                Sampler2D texture3, Sampler2D texture4, Sampler2D texture5) {
     float2 pixel = uv * dims - 0.5;
@@ -127,7 +128,8 @@ float filteredShadowComparison(int index, float2 uv, float depth, float2 dims, f
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             float2 tap = (base + float2(x, y) + 0.5) / dims;
-            if (any(tap < 0.0) || any(tap > 1.0)) continue;
+            tap = clamp(tap, atlasRect.xy + 0.5 / dims,
+                        atlasRect.xy + atlasRect.zw - 0.5 / dims);
             float stored = sampleTextureAt(index, tap, texture1, texture2,
                                             texture3, texture4, texture5).x;
             result += float(depth + dot(depthGradient, tap - uv) > stored) * (x == 0 ? 1.0 - f.x : f.x) *
@@ -160,6 +162,7 @@ float calculateShadow(
 #endif
     if (any(uv < 0.0) || any(uv > 1.0) || projected.z < 0.0 || projected.z > 1.0)
         return 0.0;
+    uv = uv * shadowParam.atlasRect.zw + shadowParam.atlasRect.xy;
     float3 lightDirection = normalize(
         -mul(float4(0.0, 0.0, -1.0, 0.0), inverseMatrix(shadowParam.lightView)).xyz);
     float bias = max(shadowParam.bias0 * (1.0 - saturate(dot(normal, lightDirection))),
@@ -209,7 +212,7 @@ float calculateShadow(
         float angle = float(i) * 2.39996323 + rotation;
         float2 disk = sqrt((float(i) + 0.5) / 64.0) * float2(cos(angle), sin(angle));
         shadow += filteredShadowComparison(index, uv + disk * filterRadius,
-                                            depth + dot(depthGradient, disk * filterRadius), dims, depthGradient,
+                                            depth + dot(depthGradient, disk * filterRadius), dims, depthGradient, shadowParam.atlasRect,
                                             texture1, texture2, texture3, texture4, texture5);
     }
     return shadow / 64.0;

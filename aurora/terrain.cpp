@@ -95,6 +95,7 @@ void Terrain::prepareData() {
 
 void Terrain::resetChunks() {
     collision.clear();
+    rayTracingGeometry = {};
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     chunkIndexBuffers.clear();
@@ -126,19 +127,32 @@ void Terrain::initialize() {
     prepareData();
     resetChunks();
 
-    auto program = ShaderProgram::fromDefaultShaders(
-        AtlasVertexShader::Terrain, AtlasFragmentShader::Terrain);
-    auto pipeline = opal::Pipeline::create();
-    pipeline->setShaderProgram(program.shader);
-    pipeline->setVertexAttributes(
-        terrainAttributes(), {sizeof(TerrainVertex), opal::VertexBindingInputRate::Vertex});
-    pipeline->setPrimitiveStyle(opal::PrimitiveStyle::Triangles);
-    pipeline->enableDepthTest(true);
-    pipeline->setDepthCompareOp(opal::CompareOp::Less);
-    pipeline->enableDepthWrite(true);
-    pipeline->setCullMode(opal::CullMode::Back);
-    pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
-    pipeline->build();
+    const auto createPipeline = [](AtlasFragmentShader fragment) {
+        auto program = ShaderProgram::fromDefaultShaders(
+            AtlasVertexShader::Terrain, fragment);
+        auto pipeline = opal::Pipeline::create();
+        pipeline->setShaderProgram(program.shader);
+        pipeline->setVertexAttributes(
+            terrainAttributes(), {sizeof(TerrainVertex), opal::VertexBindingInputRate::Vertex});
+        pipeline->setPrimitiveStyle(opal::PrimitiveStyle::Triangles);
+        pipeline->enableDepthTest(true);
+        pipeline->setDepthCompareOp(opal::CompareOp::Less);
+        pipeline->enableDepthWrite(true);
+        const bool shadow = fragment == AtlasFragmentShader::Empty ||
+                            fragment == AtlasFragmentShader::TerrainPointShadow;
+        pipeline->setCullMode(shadow ? opal::CullMode::None : opal::CullMode::Back);
+        if (shadow) {
+            pipeline->enablePolygonOffset(true);
+            pipeline->setPolygonOffset(1.0f, 1.0f);
+        }
+        pipeline->setFrontFace(opal::FrontFace::CounterClockwise);
+        pipeline->build();
+        return pipeline;
+    };
+    terrainPipeline = createPipeline(AtlasFragmentShader::Terrain);
+    deferredTerrainPipeline = createPipeline(AtlasFragmentShader::TerrainDeferred);
+    shadowTerrainPipeline = createPipeline(AtlasFragmentShader::Empty);
+    pointShadowTerrainPipeline = createPipeline(AtlasFragmentShader::TerrainPointShadow);
 
     const auto solidTexture = [](const std::array<uint8_t, 4> &pixel) {
         return opal::Texture::create(
@@ -152,7 +166,6 @@ void Terrain::initialize() {
         biome.condition(biome);
     }
 
-    terrainPipeline = std::move(pipeline);
     updateModelMatrix();
 }
 
@@ -186,10 +199,41 @@ Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level) {
 
 void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
                      bool) {
-    if (!terrainPipeline) {
+    renderChunks(commandBuffer, terrainPipeline, false);
+}
+
+void Terrain::renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer) {
+    renderChunks(commandBuffer, deferredTerrainPipeline, true);
+}
+
+void Terrain::renderShadow(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                           const glm::mat4 &lightView, const glm::mat4 &lightProjection,
+                           int x, int y, int width, int height, const glm::vec4 &pointLight) {
+    const auto &pipeline = pointLight.w > 0.0f ? pointShadowTerrainPipeline : shadowTerrainPipeline;
+    if (!pipeline)
+        return;
+
+    const auto previousView = view;
+    const auto previousProjection = projection;
+    view = lightView;
+    projection = lightProjection;
+    pipeline->setViewport(x, y, width, height);
+    if (pointLight.w > 0.0f)
+        pipeline->setUniform4f("terrainPointShadow.light", pointLight.x, pointLight.y,
+                               pointLight.z, pointLight.w);
+    renderChunks(commandBuffer, pipeline, false, true);
+    view = previousView;
+    projection = previousProjection;
+}
+
+void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                           const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred,
+                           bool shadow) {
+    if (!pipeline || !isVisible) {
         return;
     }
-    ++renderTick;
+    if (!shadow)
+        ++renderTick;
     updateModelMatrix();
     auto *window = Window::mainWindow;
     if (const auto revision = data->getRevision(); drawnHeightRevision != revision) {
@@ -203,7 +247,8 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     if (!std::isfinite(determinant) || determinant == 0.0f)
         return;
 
-    const auto camera = glm::vec3(glm::inverse(view)[3]);
+    const auto camera = shadow && window && window->camera
+        ? window->camera->position.toGlm() : glm::vec3(glm::inverse(view)[3]);
     const auto clipRows = glm::transpose(projection * view * model);
     const auto absoluteModel = glm::mat3(glm::abs(glm::vec3(model[0])),
                                         glm::abs(glm::vec3(model[1])),
@@ -219,7 +264,7 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         const auto cameraOffset = glm::max(
             glm::abs(camera - worldCenter) - absoluteModel * extent, glm::vec3(0));
         const float distance = glm::length(cameraOffset);
-        return (renderDistance <= 0.0f || distance <= renderDistance)
+        return (shadow || renderDistance <= 0.0f || distance <= renderDistance)
             ? distance : std::numeric_limits<float>::infinity();
     };
     const auto gridColumns = data->getChunkColumns();
@@ -280,25 +325,28 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         return;
 
     std::ranges::sort(visible, {}, &VisibleChunk::distance);
-    terrainPipeline->setFrontFace(determinant < 0.0f
+    pipeline->setFrontFace(determinant < 0.0f
         ? opal::FrontFace::Clockwise : opal::FrontFace::CounterClockwise);
-    commandBuffer->bindPipeline(terrainPipeline);
-    terrainPipeline->setUniformMat4f("terrainTransform.model", model);
-    terrainPipeline->setUniformMat4f("terrainTransform.view", view);
-    terrainPipeline->setUniformMat4f("terrainTransform.projection", projection);
+    commandBuffer->bindPipeline(pipeline);
+    pipeline->setUniformMat4f("terrainTransform.model", model);
+    pipeline->setUniformMat4f("terrainTransform.view", view);
+    pipeline->setUniformMat4f("terrainTransform.projection", projection);
 
     const Size2d extent = data->getExtent();
-    terrainPipeline->setUniform2f("terrainTransform.inverseExtent",
+    pipeline->setUniform2f("terrainTransform.inverseExtent",
                                   1.0f / extent.width, 1.0f / extent.height);
-    const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
-    terrainPipeline->setUniformMat4f("terrainTransform.normalTransform", normalTransform);
-    bindTerrainMaterials();
-    const bool showBrush = window && window->getSelectedEditorObject() == this;
-    terrainPipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
-                                  brushPreview.z, showBrush ? brushPreview.w : 0.0f);
-    terrainPipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
+    const bool showBrush = !shadow && window && window->getSelectedEditorObject() == this;
+    if (!shadow) {
+        const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
+        pipeline->setUniformMat4f("terrain.normalTransform", normalTransform);
+        bindTerrainMaterials(pipeline, deferred);
+        pipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
+                               brushPreview.z, showBrush ? brushPreview.w : 0.0f);
+        pipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
+    }
 
-    uint32_t uploadsRemaining = 8;
+    uint32_t detailUploadsRemaining = 8;
+    uint32_t coverageUploadsRemaining = 64;
     uint32_t drawCount = 0;
     uint64_t vertexCount = 0;
     uint64_t indexCount = 0;
@@ -318,20 +366,35 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
             std::log2(std::max(distance / threshold, 1.0f));
         const auto level = static_cast<uint32_t>(
             std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));
-        auto &requested = chunk->lods[level];
-        if ((!requested.state || requested.revision != chunk->boundsRevision) &&
-            uploadsRemaining > 0) {
-            requested = uploadChunk(*chunk, level);
-            --uploadsRemaining;
+        const float morph =
+            glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level));
+        if (shadow) {
+            auto &depth = chunk->lods[level];
+            if (!depth.state || depth.revision != chunk->boundsRevision)
+                depth = uploadChunk(*chunk, level);
+            depth.lastUsed = renderTick;
+            pipeline->setUniform1f("terrainTransform.morph", morph);
+            commandBuffer->bindDrawingState(depth.state);
+            commandBuffer->drawIndexed(depth.indexCount, 1, 0, 0, 0, id);
+            continue;
         }
-
+        auto &requested = chunk->lods[level];
         auto *draw = &requested;
-        if (!draw->state) {
+        if (!requested.state || requested.revision != chunk->boundsRevision) {
             for (auto &alternative : chunk->lods) {
-                if (alternative.state) {
+                if (alternative.state && alternative.revision == chunk->boundsRevision) {
                     draw = &alternative;
                     break;
                 }
+            }
+            if (!draw->state && distance > threshold && coverageUploadsRemaining > 0) {
+                draw = &chunk->lods.back();
+                *draw = uploadChunk(*chunk, TerrainData::lodCount - 1);
+                --coverageUploadsRemaining;
+            } else if (detailUploadsRemaining > 0) {
+                requested = uploadChunk(*chunk, level);
+                draw = &requested;
+                --detailUploadsRemaining;
             }
         }
         if (!draw->state)
@@ -346,17 +409,15 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
         }
         const float paintWidth = static_cast<float>(region.endX - region.x + 1);
         const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
-        terrainPipeline->setUniform4f(
+        pipeline->setUniform4f(
             "terrain.paintUV", (data->getWidth() - 1) / paintWidth,
             (data->getHeight() - 1) / paintHeight,
             (0.5f - region.x) / paintWidth, (0.5f - region.z) / paintHeight);
-        terrainPipeline->bindTexture("terrainPaint",
+        pipeline->bindTexture("terrainPaint",
             chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
 
-        const float blend = draw == &requested
-            ? glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level))
-            : 0.0f;
-        terrainPipeline->setUniform1f("terrainTransform.morph", blend);
+        const float blend = draw == &requested ? morph : 0.0f;
+        pipeline->setUniform1f("terrainTransform.morph", blend);
         commandBuffer->bindDrawingState(draw->state);
         commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
         draw->lastUsed = renderTick;
@@ -366,7 +427,7 @@ void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
     }
     commandBuffer->unbindDrawingState();
 
-    if (TracerServices::getInstance().isOk()) {
+    if (!shadow && TracerServices::getInstance().isOk()) {
         DebugObjectPacket debugPacket{};
         debugPacket.drawCallsForObject = drawCount;
         debugPacket.frameCount = Window::mainWindow->device->frameCount;

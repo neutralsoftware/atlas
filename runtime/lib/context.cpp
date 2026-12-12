@@ -1517,6 +1517,20 @@ std::vector<Biome> loadTerrainBiomes(const json &value,
         tryReadFloatAny(biomeData, {"minTemperature"}, biome.minTemperature);
         tryReadFloatAny(biomeData, {"maxTemperature"}, biome.maxTemperature);
 
+        if (const auto *material = findField(biomeData, {"material"});
+            material && !material->is_null() && !isEmptyStringValue(*material)) {
+            auto definitionMaterial = loadMaterialDefinition(*material, definition.baseDir);
+            biome.material = definitionMaterial.material;
+            for (const auto &texture : definitionMaterial.textures) {
+                if (texture.type == TextureType::Color)
+                    biome.attachTexture(texture);
+                else if (texture.type == TextureType::Normal)
+                    biome.normalTexture = texture;
+                else if (texture.type == TextureType::PBRPack)
+                    biome.pbrPackTexture = texture;
+            }
+        }
+
         const json *textureField = findField(biomeData, {"texture"});
         if (textureField != nullptr && !isEmptyStringValue(*textureField)) {
             biome.attachTexture(loadTextureDefinition(
@@ -1562,6 +1576,17 @@ json defaultTerrainBiomeDefinitions() {
             {"color", {layer.color.r, layer.color.g, layer.color.b, layer.color.a}},
             {"texture", ""},
             {"textureSize", layer.textureSize},
+            {"material", {
+                {"roughness", layer.material.roughness},
+                {"metallic", layer.material.metallic},
+                {"ao", layer.material.ao},
+                {"reflectivity", layer.material.reflectivity},
+                {"emissiveColor", {0.0f, 0.0f, 0.0f, 1.0f}},
+                {"emissiveIntensity", layer.material.emissiveIntensity},
+                {"normalMapStrength", layer.material.normalMapStrength},
+                {"normalTexture", ""},
+                {"pbrPackTexture", ""},
+            }},
             {"minHeight", layer.minHeight},
             {"maxHeight", layer.maxHeight},
             {"minSlope", layer.minSlope},
@@ -5163,6 +5188,11 @@ createRenderable(Context &context, const json &objectData,
         tryReadBoolAny(objectData, {"collisionEnabled"}, object->collisionEnabled);
         tryReadFloatAny(objectData, {"lodDistance"}, object->lodDistance);
         tryReadFloatAny(objectData, {"renderDistance"}, object->renderDistance);
+        tryReadBoolAny(objectData, {"rayTracingEnabled"}, object->rayTracingEnabled);
+        int rayTracingLod = static_cast<int>(object->rayTracingLod);
+        if (tryReadIntAny(objectData, {"rayTracingLod"}, rayTracingLod))
+            object->rayTracingLod = static_cast<uint32_t>(
+                std::clamp(rayTracingLod, 0, static_cast<int>(TerrainData::lodCount) - 1));
         tryReadFloatAny(objectData, {"minPeak", "seaLevel"}, object->seaLevel);
 
         if (const json *biomesField = findField(objectData, {"biomes"});
@@ -5891,6 +5921,8 @@ json editorObjectJson(const Context &context, GameObject &object,
             {"maxPeak", terrain->maxPeak},
             {"lodDistance", terrain->lodDistance},
             {"renderDistance", terrain->renderDistance},
+            {"rayTracingEnabled", terrain->rayTracingEnabled},
+            {"rayTracingLod", terrain->rayTracingLod},
             {"collisionEnabled", terrain->collisionEnabled},
             {"generator", ""},
         };
@@ -6280,7 +6312,8 @@ bool Context::setObjectProperty(int id, const std::string &component,
                     if (!setJsonProperty(updated, path, value))
                         return false;
                     if (value.is_string() && !isEmptyStringValue(value) &&
-                        (path == "/biomes" || path.ends_with("/texture"))) {
+                        (path == "/biomes" || path.ends_with("/texture") ||
+                         path.ends_with("/material"))) {
                         const std::filesystem::path resolved =
                             resolveRuntimePath(sceneDir, value.get<std::string>());
                         const auto relative = resolved.lexically_relative(sceneDir);
@@ -6297,6 +6330,16 @@ bool Context::setObjectProperty(int id, const std::string &component,
                     terrain->collisionEnabled = value.get<bool>();
                     if (!terrain->collisionEnabled)
                         terrain->onRemovedFromWorld();
+                    updated[field] = value;
+                } else if (field == "rayTracingEnabled") {
+                    if (!value.is_boolean())
+                        return false;
+                    terrain->rayTracingEnabled = value.get<bool>();
+                    updated[field] = value;
+                } else if (field == "rayTracingLod") {
+                    if (!value.is_number_integer() || value < 0 || value >= TerrainData::lodCount)
+                        return false;
+                    terrain->rayTracingLod = value.get<uint32_t>();
                     updated[field] = value;
                 } else if (field == "lodDistance" || field == "renderDistance") {
                     if (!value.is_number())
