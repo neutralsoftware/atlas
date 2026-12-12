@@ -6771,6 +6771,14 @@ bool Window::setEditorPathTracingPreview(bool enabled) {
     return true;
 }
 
+opal::Reconstruction Window::getPathTracingUpscaler() const {
+#if defined(METAL) || defined(VULKAN)
+    if (usePathTracing && pathTracer)
+        return pathTracer->backend;
+#endif
+    return opal::Reconstruction::None;
+}
+
 const std::string &Window::getPathTracingError() const {
     return pathTracer != nullptr ? pathTracer->getLastError()
                                  : pathTracingUnavailableError;
