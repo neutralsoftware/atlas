@@ -124,7 +124,7 @@ class Biome {
     Biome(const std::string &biomeName = "",
           const Texture &biomeTexture = Texture(),
           const Color &biomeColor = Color())
-        : name(biomeName), texture(biomeTexture), color(biomeColor) {}
+        : name(biomeName), texture(biomeTexture), color(biomeColor), useTexture(true) {}
 
     /**
      * @brief Creates a color-only biome configuration.
@@ -140,6 +140,13 @@ class Biome {
     float heightBlend = 4.0f;
     float slopeBlend = 0.1f;
     float textureSize = 8.0f;
+    Material material = [] {
+        Material value;
+        value.roughness = 0.85f;
+        return value;
+    }();
+    Texture normalTexture;
+    Texture pbrPackTexture;
 
     /**
      * @brief Optional hook executed before the biome is rasterized.
@@ -226,6 +233,7 @@ class TerrainData {
     std::span<const float> getSamples() const { return elevations; }
 
     uint64_t getRevision() const { return revision; }
+    uint64_t getPaintRevision() const { return paintRevision; }
     glm::vec2 getElevationRange() const;
     glm::vec2 getConservativeElevationRange() const { return elevationEnvelope; }
 
@@ -309,10 +317,13 @@ class Terrain : public GameObject {
      * @brief Indicates if the renderer should attempt deferred shading paths.
      */
     bool usesDeferredRendering = true;
-    /**
-     * @brief Terrains render forward-only regardless of the window setting.
-     */
-    bool canUseDeferredRendering() override { return false; }
+    bool canUseDeferredRendering() override { return usesDeferredRendering; }
+    void renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer);
+    void renderShadow(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                      const glm::mat4 &lightView, const glm::mat4 &lightProjection,
+                      int x, int y, int width, int height,
+                      const glm::vec4 &pointLight = glm::vec4(0.0f));
+    uint64_t getHeightRevision() const { return data ? data->getRevision() : 0; }
 
     /**
      * @brief Stores the view matrix used for terrain rendering.
@@ -481,6 +492,9 @@ class Terrain : public GameObject {
     bool collisionEnabled = true;
     float lodDistance = 96.0f;
     float renderDistance = 2048.0f;
+    bool rayTracingEnabled = true;
+    uint32_t rayTracingLod = 2;
+    std::span<const std::shared_ptr<CoreObject>> getRayTracingMeshes();
 
     const glm::mat4 &getModelMatrix() const { return model; }
     bool getWorldBounds(glm::vec3 &minimum, glm::vec3 &maximum) const;
@@ -562,10 +576,27 @@ class Terrain : public GameObject {
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
     void updateChunkPaint(Chunk &chunk);
-    void bindTerrainMaterials();
+    void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
+                              bool deferred);
+    void renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
+                      const std::shared_ptr<opal::Pipeline> &pipeline, bool deferred,
+                      bool shadow = false);
+    std::shared_ptr<opal::Pipeline> shadowTerrainPipeline;
+    std::shared_ptr<opal::Pipeline> pointShadowTerrainPipeline;
+    std::shared_ptr<opal::Pipeline> deferredTerrainPipeline;
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
     glm::mat4 projection = glm::mat4(1.0f);
+
+    struct RayTracingGeometry {
+        const Terrain *owner = nullptr;
+        uint64_t heightRevision = 0;
+        uint64_t paintRevision = 0;
+        uint32_t lod = 0;
+        std::array<std::array<float, 12>, maxBiomeLayers> layerSettings{};
+        std::vector<std::shared_ptr<CoreObject>> meshes;
+        std::vector<size_t> materialLayers;
+    } rayTracingGeometry;
 
     std::shared_ptr<TerrainData> data;
 };

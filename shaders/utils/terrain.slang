@@ -6,6 +6,8 @@ struct TerrainLayer
     float4 heightSlope;
     float4 climate;
     float4 mapping;
+    float4 pbr;
+    float4 emissionNormal;
 };
 
 struct TerrainParameters
@@ -21,6 +23,7 @@ struct TerrainParameters
     float2 climateMaps;
     float4 brush;
     float2 brushScale;
+    row_major float4x4 normalTransform;
 };
 
 float terrainRange(float value, float minimum, float maximum, float feather)
@@ -41,17 +44,44 @@ float terrainCoverage(TerrainLayer layer, float height, float slope, float2 clim
          * terrainRange(climate.y, layer.climate.z, layer.climate.w, 0.1);
 }
 
-float3 terrainAlbedo(TerrainLayer layer, Sampler2D surface, float3 position,
-                     float3 triplanar, float3 positionDx, float3 positionDy)
+struct TerrainSurface
 {
-    if (layer.mapping.w == 0.0)
-        return layer.tint.rgb;
+    float3 albedo;
+    float4 pbr;
+    float3 emission;
+    float3 perturbation;
+};
+
+void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
+                     Sampler2D albedoMap, Sampler2D pbrMap, Sampler2D normalMap,
+                     float weight, float3 triplanar, float3 position,
+                     float3 positionDx, float3 positionDy)
+{
+    if (weight <= 0.0)
+        return;
 
     float3 uv = position * layer.mapping.x;
     float3 dx = positionDx * layer.mapping.x;
     float3 dy = positionDy * layer.mapping.x;
-    return layer.tint.rgb * (
-        surface.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
-        surface.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
-        surface.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z);
+    float3 albedo = float3(1.0);
+    if (layer.mapping.w > 0.0) {
+        albedo = albedoMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
+                 albedoMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
+                 albedoMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+    }
+    float3 orm = pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
+                 pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
+                 pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+    surface.albedo += weight * albedo * layer.tint.rgb;
+    surface.pbr += weight * layer.pbr * float4(orm.zyx, 1.0);
+    surface.emission += weight * layer.emissionNormal.rgb;
+    if (layer.emissionNormal.a > 0.0) {
+        float2 x = normalMap.SampleGrad(uv.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
+        float2 y = normalMap.SampleGrad(uv.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
+        float2 z = normalMap.SampleGrad(uv.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
+        float3 perturbation = float3(0.0, x.y, x.x) * triplanar.x +
+                              float3(y.x, 0.0, y.y) * triplanar.y +
+                              float3(z.x, z.y, 0.0) * triplanar.z;
+        surface.perturbation += weight * layer.emissionNormal.a * perturbation;
+    }
 }

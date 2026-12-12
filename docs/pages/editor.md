@@ -58,8 +58,10 @@ Shift-click selects multiple hierarchy objects. Dropping OBJ, FBX, glTF, GLB, or
 
 Add a **Terrain** from the hierarchy's **3D Object** menu. In the Inspector,
 choose a heightmap or a procedural preset. Set the sample spacing to change
-the distance between vertices. The same Inspector exposes the terrain's
-render distances, collision switch, and biome layers.
+the distance between vertices. Terrain LOD is automatic. Lower **LOD Distance**
+to use coarser geometry sooner. Set **Render Distance** to `0` to remove the
+terrain-specific cutoff, and increase the camera's far clip to keep distant
+chunks visible. Coarse chunks load first and gain detail as you approach.
 
 Select the terrain to show the brush controls above the viewport. Choose
 **Raise**, **Lower**, **Smooth**, or **Flatten** and drag over the ground.
@@ -68,10 +70,16 @@ Flatten uses the height at the start of the stroke. For material edits, choose
 blending. The brush ring shows the current radius. Each stroke is one
 undoable scene edit.
 
-Use **Choose Albedo Texture** on a biome layer to assign a tiling image. Its
-height and slope limits control where the layer appears automatically. Paint
-can place it elsewhere. Switch the tool to **Select** to use the usual scene
-selection and transform controls.
+Use **Choose Biome Material** to assign a material asset with an albedo
+texture, normal map, packed occlusion/roughness/metallic texture, and surface
+properties. **Choose Albedo Texture** overrides the material's albedo image.
+Height and slope limits control the automatic blend. Paint can place layers
+elsewhere. Switch the tool to **Select** to use the usual scene selection and
+transform controls.
+
+Deferred rendering uses the blended surface for lighting, SSAO, and shadows.
+Photon path tracing and DDGI use the dominant biome on each triangle. Set
+**Ray Tracing LOD** to `0` for full heightmap resolution in Photon.
 
 ## Runtime and discovery
 
