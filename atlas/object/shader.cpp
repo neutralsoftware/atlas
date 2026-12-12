@@ -120,7 +120,7 @@ VertexShader VertexShader::fromDefaultShader(AtlasVertexShader shader) {
     }
     case AtlasVertexShader::Deferred: {
         vertexShader = VertexShader::fromSource(DEFERRED_VERT);
-        vertexShader.desiredAttributes = {0, 1, 2, 3, 4, 5, 10, 11};
+        vertexShader.desiredAttributes = {0, 1, 2, 3, 4, 5, 10, 11, 12, 13};
         vertexShader.capabilities = {
             ShaderCapability::Textures, ShaderCapability::Deferred,
             ShaderCapability::Material, ShaderCapability::Instances};
