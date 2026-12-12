@@ -2246,17 +2246,35 @@ bool Window::stepFrame() {
             target->getFramebuffer()->setDrawBuffers(2);
         }
 
+        target->presentationColor.reset();
         if (this->usePathTracing) {
             if (pathTracer == nullptr) {
                 continue;
             }
             pathTracer->resizeOutput(target->getWidth(), target->getHeight());
+#ifdef VULKAN
+            int displayWidth = 0, displayHeight = 0;
+            if (usesModeScreenTarget && getRenderScale() < 1.f && opal::SuperResolution::available())
+                queryDrawableSizeInPixels(&displayWidth, &displayHeight);
+            auto &resolved = pathTracer->reconstructed;
+            if (displayWidth <= target->getWidth() || displayHeight <= target->getHeight()) {
+                resolved.reset();
+            } else if (!resolved || resolved->width != displayWidth ||
+                       resolved->height != displayHeight) {
+                resolved = opal::Texture::create(opal::TextureType::Texture2D,
+                    opal::TextureFormat::Rgba16F, displayWidth, displayHeight,
+                    opal::TextureDataFormat::Rgba, nullptr, 1);
+                pathTracer->resetAccumulation();
+            }
+#endif
             if (!pathTracer->render(commandBuffer, target->texture.texture,
                                     target->brightTexture.texture)) {
                 commandBuffer->beginPass(newRenderPass);
                 commandBuffer->clearColor(0.08f, 0.01f, 0.01f, 1.0f);
                 commandBuffer->clearDepth(1.0f);
                 commandBuffer->endPass();
+            } else if (pathTracer->backend != opal::Reconstruction::None) {
+                target->presentationColor = pathTracer->reconstructed;
             }
 
             continue;

@@ -25,6 +25,8 @@ struct CameraUniforms {
     column_major float4x4 prevViewProj;
     float3 camPos;
     float _pad0;
+    column_major float4x4 view;
+    float4 upscale;
 };
 
 struct Material {
@@ -279,6 +281,8 @@ RWTexture2D<float4> historyOutTex;
 RWTexture2D<float4> historyGuideOutTex;
 [[vk::binding(10, 2)]]
 RWTexture2D<float4> historyMomentsOutTex;
+[[vk::binding(59, 2)]]
+RWTexture2D<float> upscaleDepth;
 [[vk::binding(61, 2)]]
 Texture2D<float4> directReservoirSampleTex;
 [[vk::binding(62, 2)]]
@@ -1419,6 +1423,8 @@ computeMain(uint3 dispatchThreadID
             sampleIndex == 0
                 ? 0.0
                 : cameraSample(sceneData.accumulatedSamples + sampleIndex - 1u, pixelHash) - 0.5;
+        if (cam.upscale.z > 0.0 && sampleIndex > 0)
+            jitter = cam.upscale.xy;
         float2 uv = (float2(gid) + 0.5 + jitter) / float2(width, height);
         float2 ndc = uv * 2.0 - 1.0;
         ndc.y = -ndc.y;
@@ -1493,6 +1499,12 @@ computeMain(uint3 dispatchThreadID
             historyMomentsOutTex[pixel] = float4(
                 moments, max(moments.y - moments.x * moments.x, 0.0), depth);
             albedoRoughnessTex[pixel] = float4(albedo, roughness);
+            if (cam.upscale.z > 0.0) {
+                float z = max(-mul(cam.view, float4(primaryDirection, 0.0)).z * depth, cam.upscale.z);
+                upscaleDepth[pixel] = primaryHit.valid
+                    ? saturate(cam.upscale.z * (cam.upscale.w / z - 1.0) / (cam.upscale.w - cam.upscale.z))
+                    : 0.0;
+            }
             normalDepthTex[pixel] = float4(normal, depth);
             motionObjectTex[pixel] =
                 float4(previousUvValid ? primaryUv - previousUv : float2(0.0),

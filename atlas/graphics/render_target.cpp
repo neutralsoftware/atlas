@@ -839,7 +839,8 @@ void RenderTarget::render(float dt,
                                                 obj->id);
             renderTargetPipeline->setUniform1i("isCubeMap", 0);
         } else {
-            renderTargetPipeline->bindTexture2D("Texture", texture.id, 0,
+            const auto colorId = presentationColor ? presentationColor->textureID : texture.id;
+            renderTargetPipeline->bindTexture2D("Texture", colorId, 0,
                                                 obj->id);
             renderTargetPipeline->setUniform1i("isCubeMap", 0);
         }
