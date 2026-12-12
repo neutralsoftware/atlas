@@ -661,7 +661,30 @@ endif ()
 
 set(OPAL_BACKEND "${BACKEND}" CACHE STRING "Opal rendering backend" FORCE)
 set(SLANG_ENABLE_SPLIT_DEBUG_INFO OFF CACHE BOOL "" FORCE)
+if(WIN32 AND BACKEND_VULKAN)
+    set(ATLAS_GRAPHICS_SDKS "${CMAKE_CURRENT_SOURCE_DIR}/../GraphicsSDKs" CACHE PATH "Graphics SDK installation")
+    if(EXISTS "${ATLAS_GRAPHICS_SDKS}/DLSS/lib/Windows_x86_64/rel/nvngx_dlss.dll")
+        set(OPAL_DLSS_ROOT "${ATLAS_GRAPHICS_SDKS}/DLSS" CACHE PATH "NVIDIA DLSS SDK")
+    endif()
+    set(OPAL_NGX_PROJECT_ID "adbb0a8a-665b-4270-b9d3-3d51f9d18570" CACHE STRING "Atlas NGX project GUID")
+    if(EXISTS "${ATLAS_GRAPHICS_SDKS}/FidelityFX-FSR2/bin/ffx_fsr2_api/ffx_fsr2_api_vk_x64.lib")
+        set(OPAL_FSR2_ROOT "${ATLAS_GRAPHICS_SDKS}/FidelityFX-FSR2" CACHE PATH "AMD FSR2 API")
+    endif()
+    if(EXISTS "${ATLAS_GRAPHICS_SDKS}/OptiX/include/optix.h" AND
+       EXISTS "${ATLAS_GRAPHICS_SDKS}/CUDA/nvidia/cuda_runtime/lib/x64/cuda.lib")
+        set(OPAL_OPTIX_ROOT "${ATLAS_GRAPHICS_SDKS}/OptiX" CACHE PATH "NVIDIA OptiX SDK")
+        set(OPAL_CUDA_ROOT "${ATLAS_GRAPHICS_SDKS}/CUDA/nvidia/cuda_runtime" CACHE PATH "NVIDIA CUDA SDK")
+    endif()
+endif()
 add_subdirectory(opal)
+if(WIN32 AND BACKEND_VULKAN AND OPAL_DLSS_ROOT)
+    add_custom_target(atlas_dlss_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${OPAL_DLSS_ROOT}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+        VERBATIM)
+    add_dependencies(opal atlas_dlss_runtime)
+endif()
 if (ATLAS_SPIRV_CROSS_INCLUDE_DIR)
     target_include_directories(opal BEFORE PRIVATE "${ATLAS_SPIRV_CROSS_INCLUDE_DIR}")
 endif ()
