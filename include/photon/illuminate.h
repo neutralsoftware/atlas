@@ -14,6 +14,7 @@
 #include "atlas/texture.h"
 #include "atlas/units.h"
 #include "opal/opal.h"
+#include "opal/super_resolution.h"
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -173,6 +174,11 @@ class PathTracing {
     uint32_t causticSeed = 1;
     std::shared_ptr<ShaderProgram> computePathTracer;
     std::shared_ptr<ShaderProgram> computePathDenoiser;
+    std::shared_ptr<opal::Texture> reconstructionDepth;
+    std::shared_ptr<opal::Texture> reconstructed;
+    opal::SuperResolution superResolution;
+    opal::Reconstruction backend = opal::Reconstruction::None;
+    unsigned jitterIndex = 0;
     std::array<std::shared_ptr<Texture>, 2> denoiseTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryTextures;
     std::array<std::shared_ptr<Texture>, 2> pathTracingHistoryGuides;

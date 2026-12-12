@@ -1440,7 +1440,6 @@ bool photon::PathTracing::render(
         cameraChanged = true;
         frameIndex = 0;
         cachedInvViewProj = invViewProj;
-        previousViewProj = viewProj;
     }
 
     if (cameraChanged) {
@@ -1834,7 +1833,31 @@ bool photon::PathTracing::render(
         return true;
     }
     const int refinementFrame = std::max(frameIndex, 0);
-    const int pixelStride = interactive ? 2 : 1;
+    const int pixelStride = interactive && !reconstructed ? 2 : 1;
+#ifdef VULKAN
+    const int depthWidth = reconstructed ? outputWidth : 1;
+    const int depthHeight = reconstructed ? outputHeight : 1;
+    if (!reconstructionDepth || reconstructionDepth->width != depthWidth ||
+        reconstructionDepth->height != depthHeight)
+        reconstructionDepth = opal::Texture::create(opal::TextureType::Texture2D,
+            opal::TextureFormat::Red16F, depthWidth, depthHeight, opal::TextureDataFormat::Red, nullptr, 1);
+    auto *camera = Window::mainWindow->getCamera();
+    auto halton = [](unsigned index, unsigned base) {
+        float value = 0.f, factor = 1.f;
+        while (index) {
+            factor /= float(base);
+            value += factor * float(index % base);
+            index /= base;
+        }
+        return value - .5f;
+    };
+    jitterIndex = jitterIndex % 128 + 1;
+    const float jx = halton(jitterIndex, 2), jy = halton(jitterIndex, 3);
+    pathTracingPipeline->bindTexture("upscaleDepth", reconstructionDepth, 59);
+    pathTracingPipeline->setUniformMat4f("cam.view", view);
+    pathTracingPipeline->setUniform4f("cam.upscale", jx, jy,
+        reconstructed ? camera->nearClip : 0.f, camera->farClip);
+#endif
     const int motionSamples = cinematicMode
                                   ? 1
                                   : std::clamp(minimumMotionSamples, 1, 64);
@@ -2056,6 +2079,17 @@ bool photon::PathTracing::render(
         }
     }
 
+    backend = opal::Reconstruction::None;
+#ifdef VULKAN
+    if (reconstructed) {
+        backend = superResolution.dispatch(*commandBuffer, {
+            output.get(), reconstructionDepth.get(), pathTracingAovTextures[2]->texture.get(),
+            reconstructed.get(), jx, jy, camera->nearClip, camera->farClip,
+            glm::radians(camera->fov), Window::mainWindow->getDeltaTime() * 1000.f,
+            frameIndex == 0 && !cameraChanged});
+        commandBuffer->computeBarrier();
+    }
+#endif
     previousViewProj = viewProj;
     accumulatedSamples += effectiveSamples;
     frameIndex++;
