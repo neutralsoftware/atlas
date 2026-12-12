@@ -35,12 +35,28 @@ class MainScene : public Scene {
     RenderTarget frameBuffer;
     AreaLight areaLight;
 
+    int smokeFrames = 0;
     bool doesUpdate = true;
     bool fall = false;
     int giDebugMode = 0;
 
   public:
     void update(Window &window) override {
+        if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
+            ++smokeFrames;
+            if (smokeFrames == 5)
+                camera.setPosition({0.1f, 1.0f, -4.f});
+            if (smokeFrames == 15) {
+                const auto active = window.getActiveUpscaler();
+                std::cout << "Reconstruction backend "
+                          << (active == opal::Reconstruction::DLSS ? "DLSS" :
+                              active == opal::Reconstruction::FSR2 ? "FSR2" : "None")
+                          << " path " << window.usePathTracing
+                          << " error " << window.getPathTracingError() << std::endl;
+                window.close();
+            }
+            return;
+        }
         if (!doesUpdate)
             return;
 
@@ -71,6 +87,7 @@ class MainScene : public Scene {
     }
 
     void onMouseMove(Window &window, Movement2d movement) override {
+        if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) return;
         if (!doesUpdate) {
             return;
         }
@@ -207,6 +224,7 @@ class MainScene : public Scene {
             return;
         }
         if (renderer == "deferred") {
+            window.useDeferredRendering();
             return;
         }
         if (renderer != "path") {
@@ -221,16 +239,23 @@ class MainScene : public Scene {
             return;
         }
         // window.pathTracer->pathTracingTexture->display(window);
-        window.pathTracer->raysPerPixel = 1;
+        if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
+            const bool cinematic = std::getenv("ATLAS_CINEMATIC") != nullptr;
+            window.configurePathTracing(cinematic ? 64 : 1, 4, true, 16,
+                                        photon::AllPathTracingFeatures, cinematic);
+        } else {
+            window.pathTracer->raysPerPixel = 1;
+        }
     }
 };
 
 int main() {
+    const bool smoke = std::getenv("ATLAS_RECONSTRUCTION_TEST") != nullptr;
     Window window({.title = "My Window",
                    .width = 1600,
                    .height = 1200,
-                   .renderScale = 1.0f,
-                   .mouseCaptured = true,
+                   .renderScale = smoke ? 0.5f : 1.0f,
+                   .mouseCaptured = !smoke,
                    .multisampling = false,
                    .ssaoScale = 0.4f});
     MainScene scene;

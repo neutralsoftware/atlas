@@ -904,7 +904,7 @@ class Window {
         unsigned frame = 0;
         opal::SuperResolution scaler;
     } reconstruction;
-    void reconstructDeferred(opal::CommandBuffer &commands);
+    void reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &target);
 #endif
 
     std::shared_ptr<RenderTarget> gBuffer;

@@ -2223,14 +2223,18 @@ bool Window::stepFrame() {
     }
 
 #ifdef VULKAN
-    const bool upscaleDeferred = usesModeScreenTarget && usesDeferred && !usePathTracing &&
+    RenderTarget *screenTarget = activeRenderTargets.size() == 1 ? activeRenderTargets.front() : nullptr;
+    if (screenTarget && std::find(preferenceRenderables.begin(), preferenceRenderables.end(),
+                                  screenTarget) == preferenceRenderables.end())
+        screenTarget = nullptr;
+    const bool upscaleDeferred = screenTarget && usesDeferred && !usePathTracing &&
         !camera->useOrthographic && getRenderScale() < 1.f && opal::SuperResolution::available();
     if (upscaleDeferred && deferredUpscaler != opal::Reconstruction::None) {
         auto &r = reconstruction;
         r.frame = r.frame % 128 + 1;
         r.jitter = {opal::SuperResolution::jitter(r.frame, 2), opal::SuperResolution::jitter(r.frame, 3)};
-        r.projectionOffset = {2.f * r.jitter.x / modeScreenTarget->getWidth(),
-                              -2.f * r.jitter.y / modeScreenTarget->getHeight()};
+        r.projectionOffset = {2.f * r.jitter.x / screenTarget->getWidth(),
+                              -2.f * r.jitter.y / screenTarget->getHeight()};
     } else {
         reconstruction.jitter = glm::vec2(0.f);
         reconstruction.projectionOffset = glm::vec2(0.f);
@@ -2270,7 +2274,7 @@ bool Window::stepFrame() {
             pathTracer->resizeOutput(target->getWidth(), target->getHeight());
 #ifdef VULKAN
             int displayWidth = 0, displayHeight = 0;
-            if (usesModeScreenTarget && getRenderScale() < 1.f && opal::SuperResolution::available())
+            if (target == screenTarget && getRenderScale() < 1.f && opal::SuperResolution::available())
                 queryDrawableSizeInPixels(&displayWidth, &displayHeight);
             auto &resolved = pathTracer->reconstructed;
             if (displayWidth <= target->getWidth() || displayHeight <= target->getHeight()) {
@@ -2454,7 +2458,7 @@ bool Window::stepFrame() {
 #ifdef VULKAN
     reconstruction.projectionOffset = glm::vec2(0.f);
     if (upscaleDeferred)
-        reconstructDeferred(*commandBuffer);
+        reconstructDeferred(*commandBuffer, *screenTarget);
 #endif
     for (auto &obj : this->preferenceRenderables) {
         RenderTarget *target = dynamic_cast<RenderTarget *>(obj);
@@ -4875,9 +4879,8 @@ void Window::setScene(Scene *scene) {
 }
 
 #ifdef VULKAN
-void Window::reconstructDeferred(opal::CommandBuffer &commands) {
+void Window::reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &target) {
     auto &r = reconstruction;
-    auto &target = *modeScreenTarget;
     const int w = target.getWidth(), h = target.getHeight();
     int dw = 0, dh = 0;
     queryDrawableSizeInPixels(&dw, &dh);
