@@ -381,6 +381,7 @@ void photon::PathTracing::init() {
             opal::TextureDataFormat::Rgba, TextureType::Color));
     }
     historyReadIndex = 0;
+    temporalReady = false;
     frameIndex = 0;
     interactiveFramesRemaining = 4;
     interactive = true;
@@ -433,6 +434,7 @@ void photon::PathTracing::resizeOutput(int width, int height) {
             opal::TextureDataFormat::Rgba, TextureType::Color));
     }
     historyReadIndex = 0;
+    temporalReady = false;
     frameIndex = 0;
     interactiveFramesRemaining = 4;
     interactive = true;
@@ -464,6 +466,7 @@ void photon::PathTracing::configure(int samplesPerPixel, int bounceLimit,
 
 void photon::PathTracing::resetAccumulation() {
     accumulatedSamples = 0;
+    temporalReady = false;
     frameIndex = 0;
     historyReadIndex = 0;
     interactiveFramesRemaining = 2;
@@ -667,6 +670,7 @@ bool photon::PathTracing::buildAccelerationStructure(
             causticGeometryPresent = false;
             sceneHasVolumes = false;
             causticMapDirty = true;
+            temporalReady = false;
             frameIndex = 0;
             accelerationBuildFailed = false;
             lastError.clear();
@@ -1152,6 +1156,7 @@ bool photon::PathTracing::buildAccelerationStructure(
         materialTextureBindings = materialTextures;
         materialTextureBindings.resize(kPathTracerMaxMaterialTextures,
                                        fallbackMaterialTexture);
+        temporalReady = false;
         frameIndex = 0;
     }
 
@@ -1220,6 +1225,7 @@ bool photon::PathTracing::buildAccelerationStructure(
 #else
     commandBuffer->buildPrimitiveAccelerationStructure(sceneBLAS);
 #endif
+    temporalReady = false;
     frameIndex = 0;
     if (!sceneBLAS->isBuilt
 #ifdef VULKAN
@@ -1405,6 +1411,7 @@ bool photon::PathTracing::render(
             atlas_error("Path tracing: " + message);
         }
         lastError = message;
+        temporalReady = false;
         frameIndex = 0;
         return false;
     };
@@ -1606,6 +1613,7 @@ bool photon::PathTracing::render(
             if (previousError != lastError) {
                 atlas_error("Path tracing: " + lastError);
             }
+            temporalReady = false;
             frameIndex = 0;
             return false;
         }
@@ -1626,6 +1634,7 @@ bool photon::PathTracing::render(
     try {
         if (this->createLightBuffers()) {
             causticMapDirty = true;
+            temporalReady = false;
             frameIndex = 0;
         }
     } catch (const std::exception &error) {
@@ -1722,6 +1731,7 @@ bool photon::PathTracing::render(
                       cachedAtmosphericSkySignature != atmosphericSkySignature;
     if (lightChanged || skyChanged) {
         causticMapDirty = true;
+        temporalReady = false;
         frameIndex = 0;
     }
     cachedDirectionalLightCount = directionalLightCount;
@@ -1750,6 +1760,7 @@ bool photon::PathTracing::render(
     if (cachedBloomThreshold != bloomThreshold ||
         cachedFireflyClamp != sampleClamp ||
         cachedIndirectStrength != indirectStrength) {
+        temporalReady = false;
         frameIndex = 0;
         cachedBloomThreshold = bloomThreshold;
         cachedFireflyClamp = sampleClamp;
@@ -1813,6 +1824,7 @@ bool photon::PathTracing::render(
     }
     if (cachedGlobalVolumeSignature != volumeSignature) {
         cachedGlobalVolumeSignature = volumeSignature;
+        temporalReady = false;
         frameIndex = 0;
     }
     if (frameIndex == 0) {
@@ -2045,8 +2057,8 @@ bool photon::PathTracing::render(
 
     if (denoisingEnabled && pathDenoisePipeline != nullptr &&
         denoiseTextures[0] != nullptr && denoiseTextures[1] != nullptr) {
-        const std::array<int, 3> denoiseSteps = {1, 2, 4};
-        const size_t denoisePassCount = interactive ? 2 : denoiseSteps.size();
+        const auto denoiseSteps = cinematicMode ? std::array{0, 1, 2} : std::array{1, 2, 4};
+        const size_t denoisePassCount = !cinematicMode && interactive ? 2 : denoiseSteps.size();
         for (size_t pass = 0; pass < denoisePassCount; ++pass) {
             const auto &input =
                 pass == 0 ? output : denoiseTextures[(pass - 1) % 2]->texture;
@@ -2064,12 +2076,18 @@ bool photon::PathTracing::render(
             pathDenoisePipeline->bindTexture("albedoRoughnessTexture",
                                              pathTracingAovTextures[0]->texture,
                                              4);
-            pathDenoisePipeline->bindTexture(
-                "momentsTexture",
-                pathTracingHistoryMoments[historyReadIndex]->texture, 5);
-            pathDenoisePipeline->bindTexture(
-                "historyTexture",
-                pathTracingHistoryTextures[historyReadIndex]->texture, 6);
+            const bool temporal = denoiseSteps[pass] == 0;
+            const auto &samples = pathTracingHistoryTextures[historyReadIndex]->texture;
+            pathDenoisePipeline->bindTexture("momentsTexture",
+                temporal ? samples : pathTracingHistoryMoments[historyReadIndex]->texture, 5);
+            pathDenoisePipeline->bindTexture("historyTexture",
+                temporal ? denoiseTextures[1]->texture : samples, 6);
+            pathDenoisePipeline->bindTexture("motionTexture", pathTracingAovTextures[2]->texture, 7);
+            pathDenoisePipeline->bindTexture("currentGuideTexture",
+                pathTracingHistoryGuides[historyReadIndex]->texture, 8);
+            pathDenoisePipeline->bindTexture("previousGuideTexture",
+                pathTracingHistoryGuides[1 - historyReadIndex]->texture, 9);
+            pathDenoisePipeline->setUniform1i("parameters.historyValid", temporalReady ? 1 : 0);
             pathDenoisePipeline->setUniform1i("parameters.stepWidth",
                                               denoiseSteps[pass]);
             pathDenoisePipeline->setUniform1f(
@@ -2079,6 +2097,8 @@ bool photon::PathTracing::render(
         }
     }
 
+    const bool resetReconstruction = !temporalReady;
+    temporalReady = true;
     backend = opal::Reconstruction::None;
 #ifdef VULKAN
     if (reconstructed) {
@@ -2086,7 +2106,7 @@ bool photon::PathTracing::render(
             output.get(), reconstructionDepth.get(), pathTracingAovTextures[2]->texture.get(),
             reconstructed.get(), jx, jy, camera->nearClip, camera->farClip,
             glm::radians(camera->fov), Window::mainWindow->getDeltaTime() * 1000.f,
-            frameIndex == 0 && !cameraChanged});
+            resetReconstruction});
         commandBuffer->computeBarrier();
     }
 #endif
