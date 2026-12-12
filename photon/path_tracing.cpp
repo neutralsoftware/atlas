@@ -1855,17 +1855,9 @@ bool photon::PathTracing::render(
         reconstructionDepth = opal::Texture::create(opal::TextureType::Texture2D,
             opal::TextureFormat::Red16F, depthWidth, depthHeight, opal::TextureDataFormat::Red, nullptr, 1);
     auto *camera = Window::mainWindow->getCamera();
-    auto halton = [](unsigned index, unsigned base) {
-        float value = 0.f, factor = 1.f;
-        while (index) {
-            factor /= float(base);
-            value += factor * float(index % base);
-            index /= base;
-        }
-        return value - .5f;
-    };
     jitterIndex = jitterIndex % 128 + 1;
-    const float jx = halton(jitterIndex, 2), jy = halton(jitterIndex, 3);
+    const float jx = opal::SuperResolution::jitter(jitterIndex, 2);
+    const float jy = opal::SuperResolution::jitter(jitterIndex, 3);
     pathTracingPipeline->bindTexture("upscaleDepth", reconstructionDepth, 59);
     pathTracingPipeline->setUniformMat4f("cam.view", view);
     pathTracingPipeline->setUniform4f("cam.upscale", jx, jy,

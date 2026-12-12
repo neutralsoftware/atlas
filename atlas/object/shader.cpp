@@ -267,6 +267,12 @@ ComputeShader ComputeShader::fromDefaultShader(AtlasComputeShader shader) {
             "AtlasComputeShader::PathTracer requires native Photon shaders for the selected backend");
 #endif
     }
+    case AtlasComputeShader::CameraReprojection: {
+        computeShader = ComputeShader::fromSource(CAMERA_REPROJECTION);
+        computeShader.fromDefaultShaderType = shader;
+        ComputeShader::computeShaderCache[shader] = computeShader;
+        break;
+    }
     case AtlasComputeShader::PathDenoiser: {
         computeShader = ComputeShader::fromSource(PATH_DENOISE);
         computeShader.fromDefaultShaderType = shader;
