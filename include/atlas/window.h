@@ -526,6 +526,7 @@ class Window {
     void resetPathTracingAccumulation();
     bool setEditorPathTracingPreview(bool enabled);
     const std::string &getPathTracingError() const;
+    opal::Reconstruction getPathTracingUpscaler() const;
 
     /**
      * @brief Adds a renderable object to the window.
