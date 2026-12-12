@@ -98,6 +98,14 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
                     7 + static_cast<int>(i));
         bindTexture("terrainNormal" + suffix, layer ? layer->normalTexture : Texture{},
                     11 + static_cast<int>(i));
+        bindTexture("terrainMetallic" + suffix, layer ? layer->metallicTexture : Texture{},
+                    15 + static_cast<int>(i));
+        bindTexture("terrainRoughness" + suffix, layer ? layer->roughnessTexture : Texture{},
+                    19 + static_cast<int>(i));
+        bindTexture("terrainAO" + suffix, layer ? layer->aoTexture : Texture{},
+                    23 + static_cast<int>(i));
+        bindTexture("terrainDisplacement" + suffix, layer ? layer->displacementTexture : Texture{},
+                    27 + static_cast<int>(i));
         if (!layer) {
             pipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
             continue;
@@ -113,6 +121,12 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
         pipeline->setUniform4f(name + ".emissionNormal", emissive.r, emissive.g, emissive.b,
                                layer->normalTexture.texture && material.useNormalMap
                                    ? std::max(material.normalMapStrength, 0.0f) : 0.0f);
+        pipeline->setUniform4f(name + ".detailMaps",
+                               layer->aoTexture.texture ? 1.0f : 0.0f,
+                               layer->roughnessTexture.texture && !layer->pbrPackTexture.texture ? 1.0f : 0.0f,
+                               layer->metallicTexture.texture && !layer->pbrPackTexture.texture ? 1.0f : 0.0f,
+                               layer->displacementTexture.texture && std::isfinite(layer->displacementStrength)
+                                   ? std::max(layer->displacementStrength, 0.0f) : 0.0f);
         pipeline->setUniform4f(name + ".heightSlope", layer->minHeight,
                                      layer->maxHeight, layer->minSlope, layer->maxSlope);
         pipeline->setUniform4f(name + ".climate", layer->minMoisture,

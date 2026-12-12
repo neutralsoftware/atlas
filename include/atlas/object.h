@@ -70,6 +70,7 @@ struct Material {
      * @brief Additional scalar controlling mirror-like reflections.
      */
     float reflectivity = 0.0f;
+    float alphaCutoff = -1.0f;
     /**
      * @brief Color emitted by the surface when emissive lighting is enabled.
      */

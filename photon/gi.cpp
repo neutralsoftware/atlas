@@ -518,11 +518,6 @@ void photon::GlobalIllumination::updateProbeLayout() {
             normalTextureIndex =
                 findTextureSlotForType(object->textures, TextureType::Normal,
                                        materialTextures, textureSlots);
-            if (normalTextureIndex < 0) {
-                normalTextureIndex = findTextureSlotForType(
-                    object->textures, TextureType::Parallax, materialTextures,
-                    textureSlots);
-            }
         }
         baseMaterial.normalTextureIndex = normalTextureIndex;
         const int pbrPackTextureIndex =

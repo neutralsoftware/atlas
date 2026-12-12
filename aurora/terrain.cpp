@@ -339,6 +339,15 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     if (!shadow) {
         const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
         pipeline->setUniformMat4f("terrain.normalTransform", normalTransform);
+        const auto inverseModel = glm::inverse(model);
+        const glm::vec3 localCamera(inverseModel * glm::vec4(camera, 1.0f));
+        pipeline->setUniform3f("terrain.localCamera", localCamera.x, localCamera.y, localCamera.z);
+        const glm::vec3 viewDirection = glm::mat3(glm::inverse(view))[2];
+        const glm::vec3 localViewDirection = glm::mat3(inverseModel) * viewDirection;
+        const bool orthographic = window && window->camera && window->camera->useOrthographic;
+        pipeline->setUniform4f("terrain.localViewDirection", localViewDirection.x,
+                               localViewDirection.y, localViewDirection.z,
+                               orthographic ? 1.0f : 0.0f);
         bindTerrainMaterials(pipeline, deferred);
         pipeline->setUniform4f("terrain.brush", brushPreview.x, brushPreview.y,
                                brushPreview.z, showBrush ? brushPreview.w : 0.0f);

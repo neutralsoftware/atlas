@@ -701,6 +701,14 @@ void importMaterialProperties(aiMaterial *material, CoreObject &object) {
         }
     }
 
+    aiString alphaMode;
+    if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS &&
+        std::string_view(alphaMode.C_Str()) == "MASK") {
+        float cutoff = 0.5f;
+        material->Get(AI_MATKEY_GLTF_ALPHACUTOFF, cutoff);
+        object.material.alphaCutoff = saturate(cutoff);
+    }
+
     float metallic = 0.0f;
     if (material->Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS) {
         object.material.metallic = saturate(metallic);
@@ -1513,10 +1521,9 @@ void Model::preloadMaterialTextures(
         } else if (material->GetTextureCount(aiTextureType_HEIGHT) > 0) {
             queueTextures(material, aiTextureType_HEIGHT, "texture_normal",
                           TextureType::Normal);
-        } else {
-            queueTextures(material, aiTextureType_DISPLACEMENT,
-                          "texture_normal", TextureType::Normal);
         }
+        queueTextures(material, aiTextureType_DISPLACEMENT, "texture_height",
+                      TextureType::Parallax);
 
         if (material->GetTextureCount(aiTextureType_GLTF_METALLIC_ROUGHNESS) >
             0) {
@@ -1697,15 +1704,12 @@ void Model::finishMesh(
             normalMaps.insert(normalMaps.end(), heightAsNormalMaps.begin(),
                               heightAsNormalMaps.end());
         }
-        if (normalMaps.empty()) {
-            auto displacementAsNormalMaps = loadMaterialTextures(
-                material, std::any(aiTextureType_DISPLACEMENT),
-                "texture_normal", textureCache);
-            normalMaps.insert(normalMaps.end(),
-                              displacementAsNormalMaps.begin(),
-                              displacementAsNormalMaps.end());
-        }
         textures.insert(textures.end(), normalMaps.begin(), normalMaps.end());
+
+        auto displacementMaps = loadMaterialTextures(
+            material, std::any(aiTextureType_DISPLACEMENT), "texture_height",
+            textureCache);
+        textures.insert(textures.end(), displacementMaps.begin(), displacementMaps.end());
 
         auto pbrPackMaps = loadMaterialTextures(
             material, std::any(aiTextureType_GLTF_METALLIC_ROUGHNESS),

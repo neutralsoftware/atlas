@@ -65,6 +65,23 @@ TerrainVaryings vertexMain(TerrainVertexInput input)
 [[vk::binding(13, 2)]] Sampler2D terrainNormal2;
 [[vk::binding(14, 2)]] Sampler2D terrainNormal3;
 
+[[vk::binding(15, 2)]] Texture2D<float4> terrainMetallic0;
+[[vk::binding(16, 2)]] Texture2D<float4> terrainMetallic1;
+[[vk::binding(17, 2)]] Texture2D<float4> terrainMetallic2;
+[[vk::binding(18, 2)]] Texture2D<float4> terrainMetallic3;
+[[vk::binding(19, 2)]] Texture2D<float4> terrainRoughness0;
+[[vk::binding(20, 2)]] Texture2D<float4> terrainRoughness1;
+[[vk::binding(21, 2)]] Texture2D<float4> terrainRoughness2;
+[[vk::binding(22, 2)]] Texture2D<float4> terrainRoughness3;
+[[vk::binding(23, 2)]] Texture2D<float4> terrainAO0;
+[[vk::binding(24, 2)]] Texture2D<float4> terrainAO1;
+[[vk::binding(25, 2)]] Texture2D<float4> terrainAO2;
+[[vk::binding(26, 2)]] Texture2D<float4> terrainAO3;
+[[vk::binding(27, 2)]] Texture2D<float4> terrainDisplacement0;
+[[vk::binding(28, 2)]] Texture2D<float4> terrainDisplacement1;
+[[vk::binding(29, 2)]] Texture2D<float4> terrainDisplacement2;
+[[vk::binding(30, 2)]] Texture2D<float4> terrainDisplacement3;
+
 TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 worldNormal)
 {
     float3 normal = normalize(input.localNormal);
@@ -93,15 +110,22 @@ TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 
 
     float3 positionDx = ddx(input.localPosition);
     float3 positionDy = ddy(input.localPosition);
+    float3 toCamera = terrain.localViewDirection.w > 0.0
+        ? terrain.localViewDirection.xyz : terrain.localCamera - input.localPosition;
+    float3 viewDirection = toCamera * rsqrt(max(dot(toCamera, toCamera), 1e-8));
     TerrainSurface surface = {};
     addTerrainLayer(surface, terrain.layer0, terrainLayer0, terrainPbr0, terrainNormal0,
-                    weights.x, triplanar, input.localPosition, positionDx, positionDy);
+                    terrainMetallic0, terrainRoughness0, terrainAO0, terrainDisplacement0,
+                    weights.x, triplanar, normal, viewDirection, input.localPosition, positionDx, positionDy);
     addTerrainLayer(surface, terrain.layer1, terrainLayer1, terrainPbr1, terrainNormal1,
-                    weights.y, triplanar, input.localPosition, positionDx, positionDy);
+                    terrainMetallic1, terrainRoughness1, terrainAO1, terrainDisplacement1,
+                    weights.y, triplanar, normal, viewDirection, input.localPosition, positionDx, positionDy);
     addTerrainLayer(surface, terrain.layer2, terrainLayer2, terrainPbr2, terrainNormal2,
-                    weights.z, triplanar, input.localPosition, positionDx, positionDy);
+                    terrainMetallic2, terrainRoughness2, terrainAO2, terrainDisplacement2,
+                    weights.z, triplanar, normal, viewDirection, input.localPosition, positionDx, positionDy);
     addTerrainLayer(surface, terrain.layer3, terrainLayer3, terrainPbr3, terrainNormal3,
-                    weights.w, triplanar, input.localPosition, positionDx, positionDy);
+                    terrainMetallic3, terrainRoughness3, terrainAO3, terrainDisplacement3,
+                    weights.w, triplanar, normal, viewDirection, input.localPosition, positionDx, positionDy);
     normal += surface.perturbation - normal * dot(normal, surface.perturbation);
     worldNormal = normalize(mul(float4(normal, 0.0), terrain.normalTransform).xyz);
 

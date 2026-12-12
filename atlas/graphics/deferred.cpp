@@ -1144,6 +1144,7 @@ void Window::deferredRendering(
         }
 
         bindAtmosphericSky(*ssrPipeline, scene);
+        bindGlobalClouds(*ssrPipeline);
 
         ssrPipeline->setUniformMat4f("projection", deferredProjection);
         ssrPipeline->setUniformMat4f("view", deferredView);

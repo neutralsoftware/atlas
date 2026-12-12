@@ -165,6 +165,9 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::getRayTracingMeshes() {
             attachMap(layer.texture, TextureType::Color);
         attachMap(layer.normalTexture, TextureType::Normal);
         attachMap(layer.pbrPackTexture, TextureType::PBRPack);
+        attachMap(layer.metallicTexture, TextureType::Metallic);
+        attachMap(layer.roughnessTexture, TextureType::Roughness);
+        attachMap(layer.aoTexture, TextureType::AO);
     }
     return rayTracingGeometry.meshes;
 }

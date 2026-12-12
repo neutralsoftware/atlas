@@ -32,6 +32,7 @@ class MainScene : public Scene {
     Camera camera;
     Terrain terrain;
     Position3d spawn;
+    Model grassClump;
     bool flyAround = false;
     bool mouseCaptured = true;
     JPH::TempAllocatorMalloc characterScratch;
@@ -46,7 +47,8 @@ class MainScene : public Scene {
 
     glm::vec3 feetPosition() const {
         const auto feet = character->GetPosition();
-        return {static_cast<float>(feet.GetX()), static_cast<float>(feet.GetY()),
+        return {static_cast<float>(feet.GetX()),
+                static_cast<float>(feet.GetY()),
                 static_cast<float>(feet.GetZ())};
     }
 
@@ -57,7 +59,8 @@ class MainScene : public Scene {
         bobAmount = 0.0f;
         previousFeet = feetPosition();
         cameraHeight = previousFeet.y + eyeHeight;
-        camera.setPositionKeepingOrientation({previousFeet.x, cameraHeight, previousFeet.z});
+        camera.setPositionKeepingOrientation(
+            {previousFeet.x, cameraHeight, previousFeet.z});
     }
 
     void startWalking(Window &window) {
@@ -104,6 +107,11 @@ class MainScene : public Scene {
             flyAround = !flyAround;
             if (!flyAround)
                 resetCameraMotion();
+        } else if (window.isKeyPressed(Key::P)) {
+            std::cout << feetPosition().x << ", " << feetPosition().y << ", "
+                      << feetPosition().z << std::endl;
+        } else if (window.isKeyPressed(Key::T)) {
+            std::cout << window.getFramesPerSecond() << std::endl;
         }
         if (flyAround) {
             if (mouseCaptured)
@@ -118,11 +126,12 @@ class MainScene : public Scene {
         glm::vec2 desired(0.0f);
         if (mouseCaptured) {
             desired = forward * static_cast<float>(window.isKeyActive(Key::W) -
-                                                     window.isKeyActive(Key::S)) +
+                                                   window.isKeyActive(Key::S)) +
                       right * static_cast<float>(window.isKeyActive(Key::D) -
-                                                   window.isKeyActive(Key::A));
+                                                 window.isKeyActive(Key::A));
             if (glm::dot(desired, desired) > 0.0f)
-                desired = glm::normalize(desired) *
+                desired =
+                    glm::normalize(desired) *
                     (window.isKeyActive(Key::LeftShift) ? runSpeed : walkSpeed);
             if (window.isKeyPressed(Key::Space))
                 jumpBuffer = 0.12f;
@@ -138,18 +147,24 @@ class MainScene : public Scene {
         while (movementAccumulator >= movementStep) {
             previousFeet = feetPosition();
             const auto velocity = character->GetLinearVelocity();
-            const bool grounded = character->GetGroundState() ==
-                                      JPH::CharacterVirtual::EGroundState::OnGround &&
-                                  velocity.GetY() <= character->GetGroundVelocity().GetY() + 0.1f;
-            const auto supportVelocity = grounded ? character->GetGroundVelocity() : JPH::Vec3::sZero();
+            const bool grounded =
+                character->GetGroundState() ==
+                    JPH::CharacterVirtual::EGroundState::OnGround &&
+                velocity.GetY() <= character->GetGroundVelocity().GetY() + 0.1f;
+            const auto supportVelocity =
+                grounded ? character->GetGroundVelocity() : JPH::Vec3::sZero();
             glm::vec2 horizontal(velocity.GetX() - supportVelocity.GetX(),
                                  velocity.GetZ() - supportVelocity.GetZ());
             if (grounded || glm::dot(desired, desired) > 0.0f) {
                 const auto change = desired - horizontal;
-                const float rate = grounded
-                    ? (glm::dot(desired, desired) > 0.0f ? 12.0f : 16.0f) : 2.8f;
-                horizontal += change * std::min(1.0f, rate * movementStep /
-                                                          std::max(glm::length(change), 0.0001f));
+                const float rate =
+                    grounded
+                        ? (glm::dot(desired, desired) > 0.0f ? 12.0f : 16.0f)
+                        : 2.8f;
+                horizontal +=
+                    change *
+                    std::min(1.0f, rate * movementStep /
+                                       std::max(glm::length(change), 0.0001f));
             }
 
             float vertical = grounded ? 0.0f : velocity.GetY();
@@ -157,30 +172,40 @@ class MainScene : public Scene {
                 vertical = 4.1f;
                 jumpBuffer = 0.0f;
             }
-            character->SetLinearVelocity(JPH::Vec3(horizontal.x, vertical, horizontal.y) +
-                                         supportVelocity + gravity * movementStep);
+            character->SetLinearVelocity(
+                JPH::Vec3(horizontal.x, vertical, horizontal.y) +
+                supportVelocity + gravity * movementStep);
             character->ExtendedUpdate(
                 movementStep, gravity, stepSettings,
                 physics.GetDefaultBroadPhaseLayerFilter(playerLayer),
-                physics.GetDefaultLayerFilter(playerLayer), {}, {}, characterScratch);
+                physics.GetDefaultLayerFilter(playerLayer), {}, {},
+                characterScratch);
             movementAccumulator -= movementStep;
             jumpBuffer = std::max(0.0f, jumpBuffer - movementStep);
         }
 
         const auto feet = feetPosition();
-        terrain.setCollisionFocus(Position3d{feet.x, feet.y, feet.z}, collisionRadius);
-        const auto pose = glm::mix(previousFeet, feet, movementAccumulator / movementStep);
+        terrain.setCollisionFocus(Position3d{feet.x, feet.y, feet.z},
+                                  collisionRadius);
+        const auto pose =
+            glm::mix(previousFeet, feet, movementAccumulator / movementStep);
         const auto velocity = character->GetLinearVelocity();
-        const float speed = glm::length(glm::vec2(velocity.GetX(), velocity.GetZ()));
-        const float motion = character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround
-            ? std::min(speed / walkSpeed, 1.0f) : 0.0f;
+        const float speed =
+            glm::length(glm::vec2(velocity.GetX(), velocity.GetZ()));
+        const float motion =
+            character->GetGroundState() ==
+                    JPH::CharacterVirtual::EGroundState::OnGround
+                ? std::min(speed / walkSpeed, 1.0f)
+                : 0.0f;
         constexpr float revolution = 2.0f * std::numbers::pi_v<float>;
         stridePhase = std::fmod(stridePhase + speed * dt * revolution / 0.90f,
                                 revolution);
         bobAmount = glm::mix(bobAmount, motion, 1.0f - std::exp(-dt * 14.0f));
-        cameraHeight = glm::mix(cameraHeight, pose.y + eyeHeight, 1.0f - std::exp(-dt * 24.0f));
+        cameraHeight = glm::mix(cameraHeight, pose.y + eyeHeight,
+                                1.0f - std::exp(-dt * 24.0f));
         camera.setPositionKeepingOrientation(
-            {pose.x, cameraHeight + std::sin(stridePhase) * bobAmount * 0.026f, pose.z});
+            {pose.x, cameraHeight + std::sin(stridePhase) * bobAmount * 0.026f,
+             pose.z});
     }
 
     void onMouseMove(Window &window, Movement2d movement) override {
@@ -188,13 +213,40 @@ class MainScene : public Scene {
             camera.updateLook(window, movement);
     }
 
+    std::vector<Texture> getGroundTextures() {
+        std::vector<std::tuple<std::string, TextureType>> pathsAndType = {
+            std::make_tuple("textures/groundDiffuse.png", TextureType::Color),
+            std::make_tuple("textures/groundAO.png", TextureType::AO),
+            std::make_tuple("textures/groundNormalGL.png", TextureType::Normal),
+            std::make_tuple("textures/groundDisplacement.png",
+                            TextureType::Parallax),
+            std::make_tuple("textures/groundRoughness.png",
+                            TextureType::Roughness),
+        };
+
+        std::vector<Texture> textures;
+
+        for (auto element : pathsAndType) {
+            const auto resource = Workspace::get().createResource(
+                std::get<0>(element), std::get<0>(element),
+                ResourceType::Image);
+            textures.push_back(
+                Texture::fromResource(resource, std::get<1>(element)));
+        }
+
+        return textures;
+    }
+
     void initialize(Window &window) override {
         Workspace::get().setRootPath(std::string(TEST_PATH) + "/resources");
         const auto heightmap = Workspace::get().createResource(
             "terrain/alpsHeightmap.png", "Heightmap", ResourceType::Heightmap);
 
+        camera.movementSpeed = 10.0;
+
         importStarted = Clock::now();
-        auto data = TerrainData::fromHeightmap(heightmap, 0.0f, 1800.0f, {8.0f, 8.0f});
+        auto data =
+            TerrainData::fromHeightmap(heightmap, 0.0f, 1800.0f, {8.0f, 8.0f});
         const auto importTime =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 Clock::now() - importStarted);
@@ -207,13 +259,11 @@ class MainScene : public Scene {
         terrain.renderDistance = 0.0f;
 
         auto layers = Terrain::defaultBiomes();
-        const auto ground = Workspace::get().createResource(
-            "ground.jpg", "Alpine ground", ResourceType::Image);
-        const auto groundTexture = Texture::fromResource(ground, TextureType::Color);
-        layers[0].attachTexture(groundTexture);
-        layers[0].color = Color{0.42f, 0.47f, 0.23f, 1.0f};
+        auto textures = getGroundTextures();
+        for (const auto &texture : textures)
+            layers[0].attachTexture(texture);
+        layers[0].color = Color{0.50f, 1.0f, 0.68f, 1.0f};
         layers[0].textureSize = 12.0f;
-        layers[1].attachTexture(groundTexture);
         layers[1].color = Color{0.53f, 0.49f, 0.44f, 1.0f};
         layers[1].minSlope = 0.17f;
         layers[1].slopeBlend = 0.12f;
@@ -226,14 +276,16 @@ class MainScene : public Scene {
         for (const auto &layer : layers)
             terrain.addBiome(layer);
 
-        spawn = data->getSamplePosition(345, 205) + Position3d{0.0f, 0.08f, 0.0f};
+        spawn =
+            data->getSamplePosition(345, 205) + Position3d{0.0f, 0.08f, 0.0f};
         terrain.setCollisionFocus(spawn, collisionRadius);
         window.addObject(&terrain);
 
         camera.setPosition(spawn + Position3d{0.0f, eyeHeight, 0.0f});
         const float heading = glm::radians(195.0f);
         const float pitch = glm::radians(21.0f);
-        camera.lookAt(camera.position + Position3d{std::cos(heading), std::tan(pitch),
+        camera.lookAt(camera.position + Position3d{std::cos(heading),
+                                                   std::tan(pitch),
                                                    std::sin(heading)});
         camera.fov = 70.0f;
         camera.nearClip = 0.25f;
@@ -247,21 +299,37 @@ class MainScene : public Scene {
         atmosphere.castShadowsFromSunlight(4096);
         setUseAtmosphereSkybox(true);
 
+        grassClump = Model();
+        grassClump.fromResource(Workspace::get().createResource(
+            "private/grassClump.glb", "Grass Clump", ResourceType::Model));
+        for (const auto &mesh : grassClump.getObjects()) {
+            mesh->material.metallic = 0.0f;
+            mesh->material.roughness = 0.85f;
+            mesh->material.reflectivity = 0.0f;
+        }
+        grassClump.setPosition(spawn + Position3d{0.0f, 0.0f, 0.0f});
+        grassClump.setScale({0.05f, 0.05f, 0.05f});
+        window.addObject(&grassClump);
+
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
-        const std::string_view renderer = rendererSetting ? rendererSetting : "deferred";
+        const std::string_view renderer =
+            rendererSetting ? rendererSetting : "deferred";
         window.useDeferredRendering();
         if (renderer == "ddgi") {
             window.enableGlobalIllumination();
             if (!window.usesGlobalIllumination)
-                std::cerr << "DDGI is unavailable on the selected graphics device.\n";
+                std::cerr
+                    << "DDGI is unavailable on the selected graphics device.\n";
         } else if (renderer == "path") {
             window.enablePathTracing();
             if (window.usePathTracing)
-                window.configurePathTracing(1, 5, true, 96, photon::AllPathTracingFeatures, false);
+                window.configurePathTracing(
+                    1, 5, true, 96, photon::AllPathTracingFeatures, false);
             else
                 std::cerr << window.getPathTracingError() << '\n';
         } else if (renderer != "deferred") {
-            std::cerr << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
+            std::cerr
+                << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
         }
 
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
