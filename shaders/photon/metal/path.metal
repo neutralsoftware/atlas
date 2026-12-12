@@ -215,7 +215,7 @@ kernel void main0(texture2d<float, access::write> outTex [[texture(0)]],
             albedoRoughnessTex.write(float4(primaryAlbedo, primaryRoughness),
                                      pixel);
             normalDepthTex.write(float4(primaryNormal, primaryDepth), pixel);
-            motionObjectTex.write(float4(motion, objectIdValue, 1.0), pixel);
+            motionObjectTex.write(float4(motion, objectIdValue, previousUvValid ? 1.0 : 0.0), pixel);
             historyMomentsOutTex.write(
                 float4(moments, variance,
                        primaryHitDistance),

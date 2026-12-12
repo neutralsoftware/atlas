@@ -38,6 +38,7 @@ endif ()
 
 file(GLOB_RECURSE SHADER_SOURCES CONFIGURE_DEPENDS
         "${SHADER_INPUT_DIR}/*.slang"
+        "${CMAKE_SOURCE_DIR}/opal/shaders/*.slang"
         "${SHADER_INPUT_DIR}/*.metal"
         "${SHADER_INPUT_DIR}/*.spv"
         "${SHADER_INPUT_DIR}/*.json"
