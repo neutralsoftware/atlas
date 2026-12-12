@@ -2222,6 +2222,26 @@ bool Window::stepFrame() {
         this->modeScreenTarget->hide();
     }
 
+#ifdef VULKAN
+    RenderTarget *screenTarget = activeRenderTargets.size() == 1 ? activeRenderTargets.front() : nullptr;
+    if (screenTarget && std::find(preferenceRenderables.begin(), preferenceRenderables.end(),
+                                  screenTarget) == preferenceRenderables.end())
+        screenTarget = nullptr;
+    const bool upscaleDeferred = screenTarget && usesDeferred && !usePathTracing &&
+        !camera->useOrthographic && getRenderScale() < 1.f && opal::SuperResolution::available();
+    if (upscaleDeferred && deferredUpscaler != opal::Reconstruction::None) {
+        auto &r = reconstruction;
+        r.frame = r.frame % 128 + 1;
+        r.jitter = {opal::SuperResolution::jitter(r.frame, 2), opal::SuperResolution::jitter(r.frame, 3)};
+        r.projectionOffset = {2.f * r.jitter.x / screenTarget->getWidth(),
+                              -2.f * r.jitter.y / screenTarget->getHeight()};
+    } else {
+        reconstruction.jitter = glm::vec2(0.f);
+        reconstruction.projectionOffset = glm::vec2(0.f);
+    }
+    if (!upscaleDeferred)
+        deferredUpscaler = opal::Reconstruction::None;
+#endif
     for (auto &target : activeRenderTargets) {
         if (target == nullptr) {
             continue;
@@ -2254,7 +2274,7 @@ bool Window::stepFrame() {
             pathTracer->resizeOutput(target->getWidth(), target->getHeight());
 #ifdef VULKAN
             int displayWidth = 0, displayHeight = 0;
-            if (usesModeScreenTarget && getRenderScale() < 1.f && opal::SuperResolution::available())
+            if (target == screenTarget && getRenderScale() < 1.f && opal::SuperResolution::available())
                 queryDrawableSizeInPixels(&displayWidth, &displayHeight);
             auto &resolved = pathTracer->reconstructed;
             if (displayWidth <= target->getWidth() || displayHeight <= target->getHeight()) {
@@ -2435,6 +2455,11 @@ bool Window::stepFrame() {
         target->resolve();
     }
 
+#ifdef VULKAN
+    reconstruction.projectionOffset = glm::vec2(0.f);
+    if (upscaleDeferred)
+        reconstructDeferred(*commandBuffer, *screenTarget);
+#endif
     for (auto &obj : this->preferenceRenderables) {
         RenderTarget *target = dynamic_cast<RenderTarget *>(obj);
         if (target != nullptr && target->brightTexture.id != 0) {
@@ -4853,6 +4878,55 @@ void Window::setScene(Scene *scene) {
     this->applyScene(scene);
 }
 
+#ifdef VULKAN
+void Window::reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &target) {
+    auto &r = reconstruction;
+    const int w = target.getWidth(), h = target.getHeight();
+    int dw = 0, dh = 0;
+    queryDrawableSizeInPixels(&dw, &dh);
+    if (dw <= w || dh <= h || !target.depthTexture.texture) {
+        deferredUpscaler = opal::Reconstruction::None;
+        return;
+    }
+    if (!r.pipeline) {
+        r.program.computeShader = ComputeShader::fromDefaultShader(AtlasComputeShader::CameraReprojection);
+        r.program.computeShader.compile();
+        r.program.compile();
+        r.pipeline = opal::Pipeline::create();
+        r.pipeline->setShaderProgram(r.program.shader);
+        r.pipeline->setComputeThreadgroupSize(8, 8, 1);
+        r.pipeline->build();
+    }
+    if (!r.depth || r.depth->width != w || r.depth->height != h ||
+        r.output->width != dw || r.output->height != dh) {
+        r.depth = opal::Texture::create(opal::TextureType::Texture2D, opal::TextureFormat::Red16F,
+                                        w, h, opal::TextureDataFormat::Red);
+        r.motion = opal::Texture::create(opal::TextureType::Texture2D, opal::TextureFormat::Rgba16F, w, h);
+        r.output = opal::Texture::create(opal::TextureType::Texture2D, opal::TextureFormat::Rgba16F, dw, dh);
+        deferredUpscaler = opal::Reconstruction::None;
+    }
+    const auto current = calculateProjectionMatrix() * camera->calculateViewMatrix();
+    const bool reset = deferredUpscaler == opal::Reconstruction::None;
+    const glm::mat4 transform = reset ? glm::mat4(1.f) : r.previous * glm::inverse(current);
+    commands.bindPipeline(r.pipeline);
+    r.pipeline->bindTexture("sceneDepth", target.depthTexture.texture, 0);
+    r.pipeline->bindTexture("invertedDepth", r.depth, 1);
+    r.pipeline->bindTexture("motion", r.motion, 2);
+    r.pipeline->setUniformMat4f("camera.currentToPrevious", transform);
+    r.pipeline->setUniform2f("camera.jitter", r.jitter.x, r.jitter.y);
+    commands.dispatch(w, h, 1);
+    commands.computeBarrier();
+    deferredUpscaler = r.scaler.dispatch(commands, {
+        target.texture.texture.get(), r.depth.get(), r.motion.get(), r.output.get(),
+        r.jitter.x, r.jitter.y, camera->nearClip, camera->farClip,
+        glm::radians(camera->fov), getDeltaTime() * 1000.f, reset});
+    commands.computeBarrier();
+    if (deferredUpscaler != opal::Reconstruction::None)
+        target.presentationColor = r.output;
+    r.previous = current;
+}
+#endif
+
 glm::mat4 Window::calculateProjectionMatrix() {
     glm::mat4 projection;
     if (!this->camera->useOrthographic) {
@@ -4863,6 +4937,10 @@ glm::mat4 Window::calculateProjectionMatrix() {
             static_cast<float>(fbWidth) / static_cast<float>(fbHeight);
         projection = glm::perspective(glm::radians(camera->fov), aspectRatio,
                                       camera->nearClip, camera->farClip);
+#ifdef VULKAN
+        projection[2][0] += reconstruction.projectionOffset.x;
+        projection[2][1] += reconstruction.projectionOffset.y;
+#endif
     } else {
         float orthoSize = this->camera->orthographicSize;
         int fbWidth, fbHeight;
@@ -6769,6 +6847,14 @@ bool Window::setEditorPathTracingPreview(bool enabled) {
         usePathTracing = true;
     }
     return true;
+}
+
+opal::Reconstruction Window::getActiveUpscaler() const {
+#if defined(METAL) || defined(VULKAN)
+    if (usePathTracing && pathTracer)
+        return pathTracer->backend;
+#endif
+    return deferredUpscaler;
 }
 
 const std::string &Window::getPathTracingError() const {

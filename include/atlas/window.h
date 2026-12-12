@@ -526,6 +526,7 @@ class Window {
     void resetPathTracingAccumulation();
     bool setEditorPathTracingPreview(bool enabled);
     const std::string &getPathTracingError() const;
+    opal::Reconstruction getActiveUpscaler() const;
 
     /**
      * @brief Adds a renderable object to the window.
@@ -892,6 +893,19 @@ class Window {
     std::vector<RenderTarget *> renderTargets;
     std::shared_ptr<RenderTarget> screenRenderTarget;
     std::unique_ptr<RenderTarget> modeScreenTarget;
+    opal::Reconstruction deferredUpscaler = opal::Reconstruction::None;
+#ifdef VULKAN
+    struct DeferredReconstruction {
+        ShaderProgram program;
+        std::shared_ptr<opal::Pipeline> pipeline;
+        std::shared_ptr<opal::Texture> depth, motion, output;
+        glm::mat4 previous{1.f};
+        glm::vec2 jitter{0.f}, projectionOffset{0.f};
+        unsigned frame = 0;
+        opal::SuperResolution scaler;
+    } reconstruction;
+    void reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &target);
+#endif
 
     std::shared_ptr<RenderTarget> gBuffer;
     std::shared_ptr<opal::Framebuffer> decalFramebuffer;
