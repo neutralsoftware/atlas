@@ -120,6 +120,7 @@ enum class AtlasComputeShader {
     /** @brief Compute shader used for path tracing output generation. */
     PathTracer,
     PathDenoiser,
+    CameraReprojection,
 };
 
 /**
