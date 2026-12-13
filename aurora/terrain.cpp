@@ -596,6 +596,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
         pipeline->setUniform1f("terrainTransform.morph", blend);
 
         if (!shadow) {
+            pipeline->setUniform1f("terrain.hasPaint", chunk->paintTexture ? 1.0f : 0.0f);
             const auto &region = chunk->region;
             const float paintWidth = static_cast<float>(region.endX - region.x + 1);
             const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
@@ -613,6 +614,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     }
 #ifdef VULKAN
     if (!shadow && !pageDraws.empty()) {
+        pipeline->setUniform1f("terrain.hasPaint", 0.0f);
         pipeline->setUniform4f("terrain.paintUV", 0.0f, 0.0f, 0.5f, 0.5f);
         pipeline->bindTexture("terrainPaint", emptyPaintTexture, 4, id);
     }

@@ -1155,6 +1155,11 @@ computeShadowCasterSignature(const std::vector<Renderable *> &shadowCasters) {
 
         if (auto *terrain = dynamic_cast<Terrain *>(obj))
             hashCombine(signature, terrain->getHeightRevision());
+        if (auto *mesh = dynamic_cast<CoreObject *>(obj)) {
+            hashCombine(signature, mesh->isVisible);
+            if (mesh->isVisible)
+                hashCombine(signature, mesh->getInstanceRevision());
+        }
 
         const Position3d position = obj->getPosition();
         hashCombine(signature, position.x);
@@ -5229,6 +5234,14 @@ void Window::renderLightsToShadowMaps(
         return;
     }
 
+    const auto renderCaster = [&](Renderable *caster) {
+        if (auto *mesh = dynamic_cast<CoreObject *>(caster);
+            mesh && (typeid(*mesh) == typeid(CoreObject) || typeid(*mesh) == typeid(ModelMesh)))
+            mesh->renderUsingProgram(getDeltaTime(), commandBuffer, false, mesh->shaderProgram, true);
+        else
+            caster->render(getDeltaTime(), commandBuffer, false);
+    };
+
     const auto hasShadows = [](const auto &lights) {
         return std::any_of(lights.begin(), lights.end(), [](const auto *light) {
             return light != nullptr && light->doesCastShadows &&
@@ -5497,7 +5510,7 @@ void Window::renderLightsToShadowMaps(
                 obj->setPipeline(pipeline);
                 obj->setViewMatrix(params.lightView);
                 obj->setProjectionMatrix(params.lightProjection);
-                obj->render(getDeltaTime(), commandBuffer, false);
+                renderCaster(obj);
             }
         };
 
@@ -5599,7 +5612,7 @@ void Window::renderLightsToShadowMaps(
 
             obj->setProjectionMatrix(lightProjection);
             obj->setViewMatrix(lightView);
-            obj->render(getDeltaTime(), commandBuffer, false);
+            renderCaster(obj);
         }
 
         commandBuffer->endPass();
@@ -5655,7 +5668,7 @@ void Window::renderLightsToShadowMaps(
             obj->setPipeline(areaLightsPipeline);
             obj->setProjectionMatrix(lightProjection);
             obj->setViewMatrix(lightView);
-            obj->render(getDeltaTime(), commandBuffer, false);
+            renderCaster(obj);
         }
 
         commandBuffer->endPass();
@@ -5723,10 +5736,10 @@ void Window::renderLightsToShadowMaps(
                                           glm::vec4(light->position.toGlm(), light->distance));
                     continue;
                 }
-                obj->setProjectionMatrix(glm::mat4(1.0));
+                obj->setProjectionMatrix(shadowTransforms.at(face));
                 obj->setViewMatrix(glm::mat4(1.0));
                 obj->setPipeline(pointLightPipeline);
-                obj->render(getDeltaTime(), commandBuffer, false);
+                renderCaster(obj);
             }
 
             commandBuffer->endPass();

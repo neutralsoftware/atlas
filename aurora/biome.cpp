@@ -102,6 +102,9 @@ void Terrain::updateChunkPaint(std::span<Chunk *const> chunksToPaint) {
 
 void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                                    bool deferred) {
+#ifdef VULKAN
+    auto scalarSampler = whiteTexture;
+#endif
     const auto bindTexture = [&](const std::string &name, const Texture &texture, int slot) {
         pipeline->bindTexture(name, texture.texture ? texture.texture : whiteTexture,
                                      slot, id);
@@ -135,11 +138,19 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
             pipeline->setUniform4f(name + ".tint", 0.0f, 0.0f, 0.0f, 0.0f);
             continue;
         }
+#ifdef VULKAN
+        for (const auto *map : {&layer->metallicTexture, &layer->roughnessTexture,
+                                &layer->aoTexture, &layer->displacementTexture}) {
+            if (map->texture && map->texture->mipLevels > scalarSampler->mipLevels)
+                scalarSampler = map->texture;
+        }
+#endif
         pipeline->setUniform4f(name + ".tint",
                                      layer->color.r * layer->material.albedo.r,
                                      layer->color.g * layer->material.albedo.g,
                                      layer->color.b * layer->material.albedo.b, 1.0f);
         const auto &material = layer->material;
+        pipeline->setUniform1f(name + ".hasPackedPBR", layer->pbrPackTexture.texture ? 1.0f : 0.0f);
         pipeline->setUniform4f(name + ".pbr", material.metallic, material.roughness,
                                material.ao, material.reflectivity);
         const auto emissive = material.emissiveColor * std::max(material.emissiveIntensity, 0.0f);
@@ -164,6 +175,9 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
                                      textured ? 1.0f : 0.0f);
     }
 
+#ifdef VULKAN
+    pipeline->bindTexture("terrainScalarSampler", scalarSampler, 31, id);
+#endif
     bindTexture("terrainMoisture", moistureTexture, 5);
     bindTexture("terrainTemperature", temperatureTexture, 6);
     pipeline->setUniform2f("terrain.climateMaps", moistureTexture.texture ? 1.0f : 0.0f,

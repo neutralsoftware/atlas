@@ -48,7 +48,7 @@ VertexOutput vertexMain(VertexInput input)
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)
     {
-        worldPos = mul(position, (mul(instanceModel, uniforms.model)));
+        worldPos = mul(position, instanceModel);
     }
     else
     {
