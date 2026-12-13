@@ -681,7 +681,10 @@ if(WIN32 AND BACKEND_VULKAN AND OPAL_DLSS_ROOT)
     add_custom_target(atlas_dlss_runtime
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OPAL_DLSS_ROOT}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            "${OPAL_DLSS_ROOT}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
+            "${OPAL_DLSS_ROOT}/lib/Windows_x86_64/rel/nvngx_dlssd.dll"
+            "${OPAL_DLSS_ROOT}/lib/Windows_x86_64/rel/nvngx_dlssg.dll"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
         VERBATIM)
     add_dependencies(opal atlas_dlss_runtime)
 endif()
