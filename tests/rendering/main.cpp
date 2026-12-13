@@ -39,12 +39,30 @@ class MainScene : public Scene {
     int giDebugMode = 0;
 
     bool night = false;
+    int frames = 0, generated = 0;
+    double start = 0;
 
   public:
     void update(Window &window) override {
         if (!doesUpdate)
             return;
 
+        if (std::getenv("ATLAS_RENDER_BENCHMARK")) {
+            ++frames;
+            if (frames == 20) start = window.getTime();
+            if (frames > 20 && window.isDLSSFrameGenerationActive()) ++generated;
+            if (frames == 120) {
+                const double elapsed = window.getTime() - start;
+                std::cout << "Rendered FPS " << 100 / elapsed
+                          << " generated FPS " << generated / elapsed
+                          << " DLSS " << (window.getActiveUpscaler() == opal::Reconstruction::DLSS)
+                          << " RR " << window.isDLSSRayReconstructionActive()
+                          << " error " << window.getPathTracingError() << std::endl;
+                window.close();
+            }
+            camera.setPosition({-10.f + frames * .01f, 2.f, 0.f});
+            return;
+        }
         camera.update(window);
         if (window.isKeyPressed(Key::Escape)) {
             window.releaseMouse();
@@ -107,7 +125,7 @@ class MainScene : public Scene {
 
         camera = Camera();
         camera.setPosition({-10, 2.0, 0.});
-        camera.lookAt({15.0, 11.0, 0.0});
+        camera.lookAt({15.0, 6.0, 0.0});
         camera.farClip = 100.0f;
         window.setCamera(&camera);
 
@@ -178,7 +196,7 @@ class MainScene : public Scene {
 
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
         const std::string_view renderer =
-            rendererSetting ? rendererSetting : "deferred";
+            rendererSetting ? rendererSetting : "path";
         if (renderer == "ddgi") {
             window.enableGlobalIllumination();
             return;
@@ -193,14 +211,18 @@ class MainScene : public Scene {
             return;
         }
         window.enablePathTracing();
-        window.configurePathTracing(406, 4, true, 8,
-                                    photon::AllPathTracingFeatures, true);
+        window.enableDLSSSuperResolution();
+        window.enableDLSSRayReconstruction();
+        window.enableDLSSFrameGeneration();
+        window.configurePathTracing(1, 2, true, 8,
+                                    photon::NormalRealtimePBRFeatures | photon::IndirectLighting, false);
 
         if (!window.usePathTracing || !window.pathTracer) {
             std::cerr << window.getPathTracingError() << '\n';
             return;
         }
-        // window.pathTracer->pathTracingTexture->display(window);
+        window.pathTracer->minimumMotionSamples = 1;
+        window.pathTracer->fireflyClamp = 4.f;
     }
 };
 
@@ -208,8 +230,8 @@ int main() {
     Window window({.title = "My Window",
                    .width = 1600,
                    .height = 1200,
-                   .renderScale = 0.5f,
-                   .mouseCaptured = true,
+                   .renderScale = 0.4f,
+                   .mouseCaptured = !std::getenv("ATLAS_RENDER_BENCHMARK"),
                    .multisampling = false,
                    .ssaoScale = 0.4f});
     MainScene scene;
