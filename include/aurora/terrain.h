@@ -581,12 +581,23 @@ class Terrain : public GameObject {
         void clear();
     } collision;
 
+    static constexpr uint32_t chunksPerDrawPage = 32;
+    struct ChunkDrawPage {
+        std::shared_ptr<opal::DrawingState> state;
+        uint32_t vertexStride;
+        uint32_t indexStride;
+        uint32_t nextSlot = 0;
+    };
+    std::array<std::weak_ptr<ChunkDrawPage>, TerrainData::lodCount> uploadPages;
+
     struct ChunkLod {
         std::shared_ptr<opal::DrawingState> state;
         uint32_t vertexCount = 0;
         uint32_t indexCount = 0;
         uint64_t revision = 0;
         uint64_t lastUsed = 0;
+        std::shared_ptr<ChunkDrawPage> page;
+        uint32_t firstIndex = 0;
     };
 
     struct MeshStreaming {

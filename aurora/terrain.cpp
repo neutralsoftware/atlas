@@ -101,6 +101,7 @@ void Terrain::resetChunks() {
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     chunkIndexBuffers.clear();
+    uploadPages = {};
     meshStreaming = {};
     renderTick = 0;
     const auto columns = data->getChunkColumns();
@@ -174,6 +175,44 @@ void Terrain::initialize() {
 
 Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level,
                                       const TerrainMeshData &mesh) {
+#ifdef VULKAN
+    auto page = uploadPages[level].lock();
+    if (!page || page->nextSlot == chunksPerDrawPage) {
+        const auto step = 1u << level;
+        const auto interior = (TerrainData::chunkCells - 1 + step - 1) / step;
+        const auto boundary = 4 * TerrainData::chunkCells;
+        const auto vertexStride = boundary + interior * interior;
+        const auto indexStride = 3 * (2 * vertexStride - boundary - 2);
+        auto vertices = opal::Buffer::create(opal::BufferUsage::VertexBuffer,
+            chunksPerDrawPage * vertexStride * sizeof(TerrainVertex), nullptr,
+            opal::MemoryUsageType::CPUToGPU, id);
+        auto indices = opal::Buffer::create(opal::BufferUsage::IndexArray,
+            chunksPerDrawPage * indexStride * sizeof(uint32_t), nullptr,
+            opal::MemoryUsageType::CPUToGPU, id);
+        auto state = opal::DrawingState::create(vertices, indices);
+        std::vector<opal::VertexAttributeBinding> bindings;
+        for (const auto &attribute : terrainAttributes())
+            bindings.push_back({attribute, vertices});
+        state->configureAttributes(bindings);
+        page = std::make_shared<ChunkDrawPage>(ChunkDrawPage{
+            std::move(state), vertexStride, indexStride});
+        uploadPages[level] = page;
+    }
+
+    const auto firstVertex = page->nextSlot * page->vertexStride;
+    const auto firstIndex = page->nextSlot * page->indexStride;
+    std::array<uint32_t, 6 * TerrainData::chunkCells * TerrainData::chunkCells> indices;
+    std::ranges::transform(mesh.indices, indices.begin(),
+        [firstVertex](uint32_t index) { return index + firstVertex; });
+    page->state->vertexBuffer->updateData(firstVertex * sizeof(TerrainVertex),
+        mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data());
+    page->state->indexBuffer->updateData(firstIndex * sizeof(uint32_t),
+        mesh.indices.size() * sizeof(uint32_t), indices.data());
+    ++page->nextSlot;
+    return {page->state, static_cast<uint32_t>(mesh.vertices.size()),
+            static_cast<uint32_t>(mesh.indices.size()), chunk.boundsRevision,
+            renderTick, page, firstIndex};
+#else
     auto vertices = opal::Buffer::create(
         opal::BufferUsage::VertexBuffer,
         mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data(),
@@ -198,6 +237,7 @@ Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level,
     return {std::move(state), static_cast<uint32_t>(mesh.vertices.size()),
             static_cast<uint32_t>(mesh.indices.size()), chunk.boundsRevision,
             renderTick};
+#endif
 }
 
 bool Terrain::streamChunk(Chunk &chunk, uint32_t level,
@@ -518,34 +558,86 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     uint32_t drawCount = 0;
     uint64_t vertexCount = 0;
     uint64_t indexCount = 0;
+#ifdef VULKAN
+    struct PageDraw {
+        ChunkDrawPage *page;
+        std::array<float, chunksPerDrawPage> morphs{};
+        std::array<opal::IndexedDrawRange, chunksPerDrawPage> ranges{};
+        size_t rangeCount = 0;
+    };
+    std::vector<PageDraw> pageDraws;
+    std::unordered_map<ChunkDrawPage *, size_t> pageIndices;
+#endif
     for (const auto &[chunk, distance, level, morph, draw] : visible) {
         if (!draw)
             continue;
         draw->lastUsed = renderTick;
-        pipeline->setUniform1f("terrainTransform.morph",
-                               draw == &chunk->lods[level] ? morph : 0.0f);
-        if (shadow) {
-            commandBuffer->bindDrawingState(draw->state);
-            commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
+        const auto blend = draw == &chunk->lods[level] ? morph : 0.0f;
+        if (!shadow) {
+            vertexCount += draw->vertexCount;
+            indexCount += draw->indexCount;
+        }
+#ifdef VULKAN
+        if (shadow || !chunk->paintTexture) {
+            auto *page = draw->page.get();
+            const auto [it, inserted] = pageIndices.try_emplace(page, pageDraws.size());
+            if (inserted)
+                pageDraws.push_back({page});
+            auto &batch = pageDraws[it->second];
+            batch.morphs[draw->firstIndex / page->indexStride] = blend;
+            batch.ranges[batch.rangeCount++] = {draw->firstIndex, draw->indexCount};
             continue;
         }
+        pipeline->setUniform1i("terrainTransform.verticesPerChunk", 0);
+        const auto firstIndex = draw->firstIndex;
+#else
+        constexpr uint32_t firstIndex = 0;
+#endif
+        pipeline->setUniform1f("terrainTransform.morph", blend);
 
-        const auto &region = chunk->region;
-        const float paintWidth = static_cast<float>(region.endX - region.x + 1);
-        const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
-        pipeline->setUniform4f(
-            "terrain.paintUV", (data->getWidth() - 1) / paintWidth,
-            (data->getHeight() - 1) / paintHeight,
-            (0.5f - region.x) / paintWidth, (0.5f - region.z) / paintHeight);
-        pipeline->bindTexture("terrainPaint",
-            chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
+        if (!shadow) {
+            const auto &region = chunk->region;
+            const float paintWidth = static_cast<float>(region.endX - region.x + 1);
+            const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
+            pipeline->setUniform4f(
+                "terrain.paintUV", (data->getWidth() - 1) / paintWidth,
+                (data->getHeight() - 1) / paintHeight,
+                (0.5f - region.x) / paintWidth, (0.5f - region.z) / paintHeight);
+            pipeline->bindTexture("terrainPaint",
+                chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
+        }
 
         commandBuffer->bindDrawingState(draw->state);
-        commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
-        vertexCount += draw->vertexCount;
-        indexCount += draw->indexCount;
+        commandBuffer->drawIndexed(draw->indexCount, 1, firstIndex, 0, 0, id);
         ++drawCount;
     }
+#ifdef VULKAN
+    if (!shadow && !pageDraws.empty()) {
+        pipeline->setUniform4f("terrain.paintUV", 0.0f, 0.0f, 0.5f, 0.5f);
+        pipeline->bindTexture("terrainPaint", emptyPaintTexture, 4, id);
+    }
+    for (auto &batch : pageDraws) {
+        auto ranges = std::span(batch.ranges).first(batch.rangeCount);
+        std::ranges::sort(ranges, {}, &opal::IndexedDrawRange::firstIndex);
+        size_t drawRanges = 0;
+        for (const auto range : ranges) {
+            if (drawRanges > 0) {
+                auto &previous = ranges[drawRanges - 1];
+                if (previous.firstIndex + previous.indexCount == range.firstIndex) {
+                    previous.indexCount += range.indexCount;
+                    continue;
+                }
+            }
+            ranges[drawRanges++] = range;
+        }
+        pipeline->setUniform1i("terrainTransform.verticesPerChunk",
+                               static_cast<int>(batch.page->vertexStride));
+        pipeline->bindBufferData("terrainMorphs", batch.morphs.data(), sizeof(batch.morphs));
+        commandBuffer->bindDrawingState(batch.page->state);
+        commandBuffer->drawIndexedRanges(ranges.first(drawRanges), id);
+        drawCount += static_cast<uint32_t>(drawRanges);
+    }
+#endif
     commandBuffer->unbindDrawingState();
 
     if (!shadow && TracerServices::getInstance().isOk()) {

@@ -15,6 +15,9 @@ struct TerrainVertexInput
     [[vk::location(2)]] float2 uv : TEXCOORD2;
     [[vk::location(4)]] float3 morphNormal : TEXCOORD4;
     [[vk::location(3)]] float3 morphTarget : TEXCOORD3;
+#if defined(ATLAS_BACKEND_VULKAN)
+    uint vertexIndex : SV_VertexID;
+#endif
 };
 
 struct TerrainTransform
@@ -24,22 +27,39 @@ struct TerrainTransform
     row_major float4x4 projection;
     float2 inverseExtent;
     float morph;
+#if defined(ATLAS_BACKEND_VULKAN)
+    int verticesPerChunk;
+#endif
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<TerrainTransform> terrainTransform;
+#if defined(ATLAS_BACKEND_VULKAN)
+struct TerrainMorphs
+{
+    float4 values[8];
+};
+[[vk::binding(1, 0)]] ConstantBuffer<TerrainMorphs> terrainMorphs;
+#endif
 
 [shader("vertex")]
 TerrainVaryings vertexMain(TerrainVertexInput input)
 {
     TerrainVaryings output;
-    float3 position = lerp(input.position, input.morphTarget, terrainTransform.morph);
+    float morph = terrainTransform.morph;
+#if defined(ATLAS_BACKEND_VULKAN)
+    if (terrainTransform.verticesPerChunk > 0) {
+        uint slot = input.vertexIndex / uint(terrainTransform.verticesPerChunk);
+        morph = terrainMorphs.values[slot / 4][slot % 4];
+    }
+#endif
+    float3 position = lerp(input.position, input.morphTarget, morph);
     float4 worldPosition = mul(float4(position, 1.0), terrainTransform.model);
     float4 viewPosition = mul(worldPosition, terrainTransform.view);
     output.position = mul(viewPosition, terrainTransform.projection);
     output.uv = input.uv + (position.xz - input.position.xz) * terrainTransform.inverseExtent;
     output.localPosition = position;
     output.worldPosition = worldPosition.xyz;
-    output.localNormal = lerp(input.normal, input.morphNormal, terrainTransform.morph);
+    output.localNormal = lerp(input.normal, input.morphNormal, morph);
     return output;
 }
 #endif
