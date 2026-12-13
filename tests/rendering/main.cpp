@@ -49,15 +49,20 @@ class MainScene : public Scene {
 
         if (std::getenv("ATLAS_RENDER_BENCHMARK")) {
             ++frames;
-            if (frames == 20) start = window.getTime();
-            if (frames > 20 && window.isDLSSFrameGenerationActive()) ++generated;
+            if (frames == 20)
+                start = window.getTime();
+            if (frames > 20 && window.isDLSSFrameGenerationActive())
+                ++generated;
             if (frames == 120) {
                 const double elapsed = window.getTime() - start;
                 std::cout << "Rendered FPS " << 100 / elapsed
                           << " generated FPS " << generated / elapsed
-                          << " DLSS " << (window.getActiveUpscaler() == opal::Reconstruction::DLSS)
+                          << " DLSS "
+                          << (window.getActiveUpscaler() ==
+                              opal::Reconstruction::DLSS)
                           << " RR " << window.isDLSSRayReconstructionActive()
-                          << " error " << window.getPathTracingError() << std::endl;
+                          << " error " << window.getPathTracingError()
+                          << std::endl;
                 window.close();
             }
             camera.setPosition({-10.f + frames * .01f, 2.f, 0.f});
@@ -101,7 +106,7 @@ class MainScene : public Scene {
         if (!doesUpdate) {
             return;
         }
-        // camera.updateLook(window, movement);
+        camera.updateLook(window, movement);
     }
 
     void initialize(Window &window) override {
@@ -214,8 +219,10 @@ class MainScene : public Scene {
         window.enableDLSSSuperResolution();
         window.enableDLSSRayReconstruction();
         window.enableDLSSFrameGeneration();
-        window.configurePathTracing(1, 2, true, 8,
-                                    photon::NormalRealtimePBRFeatures | photon::IndirectLighting, false);
+        window.configurePathTracing(2, 2, true, 8,
+                                    photon::NormalRealtimePBRFeatures |
+                                        photon::IndirectLighting,
+                                    false);
 
         if (!window.usePathTracing || !window.pathTracer) {
             std::cerr << window.getPathTracingError() << '\n';
