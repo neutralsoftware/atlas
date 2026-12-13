@@ -2,6 +2,7 @@
 #include "atlas/window.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -27,7 +28,7 @@ struct TriangleHash {
 
 std::vector<Index> clusterTriangles(const std::vector<CoreVertex> &vertices,
     const std::vector<Index> &indices, glm::vec3 minimum, glm::vec3 maximum,
-    unsigned int resolution, bool preserveAlphaUV) {
+    unsigned int resolution) {
     const auto size = glm::max(maximum - minimum, glm::vec3(0.000001f));
     struct Cluster {
         Index representative;
@@ -44,15 +45,7 @@ std::vector<Index> clusterTriangles(const std::vector<CoreVertex> &vertices,
         const auto normal = vertices[i].normal.toGlm();
         const auto orientation = (normal.x < -0.1f ? 1u : 0u) |
             (normal.y < -0.1f ? 2u : 0u) | (normal.z < -0.1f ? 4u : 0u);
-        auto key = cell.x | (cell.y << 8) | (cell.z << 16) | (orientation << 24);
-        if (preserveAlphaUV) {
-            const auto &uv = vertices[i].textureCoordinate;
-            const auto tile = [](float coordinate) {
-                return std::isfinite(coordinate)
-                    ? static_cast<uint32_t>(std::clamp(coordinate * 4.0f, 0.0f, 3.0f)) : 0u;
-            };
-            key |= (tile(uv[0]) << 27) | (tile(uv[1]) << 29);
-        }
+        const auto key = cell.x | (cell.y << 8) | (cell.z << 16) | (orientation << 24);
         const auto offset = coordinate - glm::vec3(cell) - glm::vec3(0.5f);
         const auto error = glm::dot(offset, offset);
         membership[i] = key;
@@ -78,6 +71,47 @@ std::vector<Index> clusterTriangles(const std::vector<CoreVertex> &vertices,
             simplified.insert(simplified.end(), triangle.begin(), triangle.end());
     }
     return simplified;
+}
+
+uint32_t mixBits(uint32_t value) {
+    value = (value ^ (value >> 16)) * 0x7feb352du;
+    value = (value ^ (value >> 15)) * 0x846ca68bu;
+    return value ^ (value >> 16);
+}
+
+std::vector<std::vector<Index>> foliageComponents(size_t vertexCount,
+                                                  const std::vector<Index> &indices) {
+    std::vector<Index> parent(vertexCount);
+    std::iota(parent.begin(), parent.end(), 0u);
+    const auto root = [&](Index vertex) {
+        while (parent[vertex] != vertex) {
+            parent[vertex] = parent[parent[vertex]];
+            vertex = parent[vertex];
+        }
+        return vertex;
+    };
+    const auto indexAt = [&](size_t i) { return indices.empty() ? static_cast<Index>(i) : indices[i]; };
+    const auto count = indices.empty() ? vertexCount : indices.size();
+    for (size_t i = 0; i < count; i += 3) {
+        const auto first = root(indexAt(i));
+        parent[root(indexAt(i + 1))] = first;
+        parent[root(indexAt(i + 2))] = first;
+    }
+
+    std::unordered_map<Index, std::vector<Index>> groups;
+    for (size_t i = 0; i < count; i += 3) {
+        auto &component = groups[root(indexAt(i))];
+        component.insert(component.end(), {indexAt(i), indexAt(i + 1), indexAt(i + 2)});
+    }
+    std::vector<std::vector<Index>> result;
+    result.reserve(groups.size());
+    for (auto &[key, component] : groups)
+        result.push_back(std::move(component));
+    std::ranges::sort(result, {}, [](const auto &component) { return mixBits(component.front()); });
+    const auto largest = std::ranges::max_element(result, {}, &std::vector<Index>::size);
+    if (largest != result.end() && largest->size() >= count / 8)
+        std::ranges::rotate(result, largest);
+    return result;
 }
 
 }
@@ -126,6 +160,30 @@ void CoreObject::prepareLodGeometry() {
         std::ranges::any_of(indices, [&](Index index) { return index >= vertices.size(); }))
         return;
 
+    const auto upload = [&](size_t level, const std::vector<Index> &candidate) {
+        auto buffer = opal::Buffer::create(opal::BufferUsage::IndexArray,
+            candidate.size() * sizeof(Index), candidate.data(), opal::MemoryUsageType::GPUOnly, id);
+        lodGeometry[level] = {createMeshDrawingState(buffer), static_cast<uint32_t>(candidate.size())};
+    };
+    const std::array<size_t, 2> targets{indexCount / 2, indexCount / 5};
+    if (material.alphaCutoff >= 0.0f) {
+        const auto components = foliageComponents(vertices.size(), indices);
+        size_t previous = indexCount;
+        for (size_t level = 0; level < targets.size(); ++level) {
+            std::vector<Index> candidate;
+            for (const auto &component : components) {
+                if (!candidate.empty() && candidate.size() + component.size() > targets[level])
+                    break;
+                candidate.insert(candidate.end(), component.begin(), component.end());
+            }
+            if (!candidate.empty() && candidate.size() < previous) {
+                upload(level, candidate);
+                previous = candidate.size();
+            }
+        }
+        return;
+    }
+
     auto minimum = vertices.front().position.toGlm();
     auto maximum = minimum;
     for (const auto &vertex : vertices) {
@@ -136,18 +194,14 @@ void CoreObject::prepareLodGeometry() {
         maximum = glm::max(maximum, position);
     }
 
-    const std::array<size_t, 2> targets{indexCount / 2, indexCount / 5};
     size_t level = 0;
     size_t previous = indexCount;
     for (const unsigned int resolution : {32u, 16u, 8u, 4u, 2u, 1u}) {
-        const auto candidate = clusterTriangles(vertices, indices, minimum, maximum,
-                                                 resolution, material.alphaCutoff >= 0.0f);
+        const auto candidate = clusterTriangles(vertices, indices, minimum, maximum, resolution);
         if (candidate.empty() || candidate.size() >= previous ||
             (candidate.size() > targets[level] && resolution != 1))
             continue;
-        auto buffer = opal::Buffer::create(opal::BufferUsage::IndexArray,
-            candidate.size() * sizeof(Index), candidate.data(), opal::MemoryUsageType::GPUOnly, id);
-        lodGeometry[level] = {createMeshDrawingState(buffer), static_cast<uint32_t>(candidate.size())};
+        upload(level, candidate);
         previous = candidate.size();
         if (++level == lodGeometry.size())
             break;
@@ -314,7 +368,19 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
     const auto append = [&](uint32_t index) {
         const auto &bounds = instanceBounds[index];
         const auto offset = (bounds.minimum + bounds.maximum) * 0.5f - camera;
-        const auto level = allowLod ? selectLod(glm::dot(offset, offset)) : 0;
+        float bias = 1.0f;
+        if (instanceLodSpread > 0.0f) {
+            const auto &position = savedInstances[index].position;
+            const auto hashX = mixBits(std::bit_cast<uint32_t>(static_cast<float>(position.x)));
+            const auto hash = mixBits(hashX ^ std::bit_cast<uint32_t>(static_cast<float>(position.z)));
+            bias += instanceLodSpread * static_cast<float>(hash >> 8) / 16777216.0f;
+            if (lodDistances[2] > 0.0f) {
+                const auto closest = camera - glm::clamp(camera, bounds.minimum, bounds.maximum);
+                if (glm::dot(closest, closest) * bias * bias > lodDistances[2] * lodDistances[2])
+                    return;
+            }
+        }
+        const auto level = allowLod ? selectLod(glm::dot(offset, offset) * bias * bias) : 0;
         selected[level].push_back(index);
     };
     const auto visit = [&](auto &&visitNode, size_t index, bool inside) -> void {

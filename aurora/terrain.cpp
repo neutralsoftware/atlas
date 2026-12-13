@@ -97,6 +97,7 @@ void Terrain::prepareData() {
 
 void Terrain::resetChunks() {
     collision.clear();
+    vegetationCache = {};
     rayTracingGeometry = {};
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
@@ -297,9 +298,19 @@ bool Terrain::streamChunk(Chunk &chunk, uint32_t level,
     return false;
 }
 
-void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
-                     bool) {
+void Terrain::render(float dt, std::shared_ptr<opal::CommandBuffer> commandBuffer,
+                     bool updatePipeline) {
     renderChunks(commandBuffer, terrainPipeline, false);
+    if (vegetation.empty())
+        return;
+    const auto eye = glm::vec3(glm::inverse(view)[3]);
+    for (const auto &mesh : prepareVegetation({eye.x, eye.y, eye.z})) {
+        mesh->setViewMatrix(view);
+        mesh->setProjectionMatrix(projection);
+        const auto pipeline = mesh->getPipeline();
+        mesh->render(dt, commandBuffer, updatePipeline || !pipeline ||
+                     (*pipeline)->shaderProgram != mesh->shaderProgram.shader);
+    }
 }
 
 void Terrain::renderDeferred(const std::shared_ptr<opal::CommandBuffer> &commandBuffer) {

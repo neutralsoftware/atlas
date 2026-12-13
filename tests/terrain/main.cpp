@@ -32,7 +32,6 @@ class MainScene : public Scene {
     Camera camera;
     Terrain terrain;
     Position3d spawn;
-    Model grassClump;
     bool flyAround = false;
     bool mouseCaptured = true;
     JPH::TempAllocatorMalloc characterScratch;
@@ -299,48 +298,21 @@ class MainScene : public Scene {
         atmosphere.castShadowsFromSunlight(4096);
         setUseAtmosphereSkybox(true);
 
-        grassClump = Model();
-        grassClump.fromResource(Workspace::get().createResource(
-            "private/grassClump2.glb", "Grass Clump", ResourceType::Model));
-        for (const auto &mesh : grassClump.getObjects()) {
-            mesh->material.metallic = 0.0f;
-            mesh->material.roughness = 0.85f;
-            mesh->material.reflectivity = 0.0f;
-            mesh->castsShadows = false;
-            mesh->instances.reserve(150 * 150);
-        }
-        grassClump.setPosition(spawn + Position3d{0.0f, 0.0f, 0.0f});
-        grassClump.setScale({0.07f, 0.07f, 0.07f});
-        grassClump.setLodDistances(12.0f, 28.0f, 64.0f);
-        const auto terrainExtent = data->getExtent();
-        const auto spacing = data->getSpacing();
-        for (int x = 0; x < 150; x++) {
-            for (int z = 0; z < 150; z++) {
-                const float worldX = spawn.x + static_cast<float>(x - 75) * 2.0f;
-                const float worldZ = spawn.z + static_cast<float>(z - 75) * 2.0f;
-                const float sampleX = (worldX + terrainExtent.width * 0.5f) / spacing.x;
-                const float sampleZ = (worldZ + terrainExtent.height * 0.5f) / spacing.y;
-                if (sampleX < 0.0f || sampleX >= data->getWidth() - 1 ||
-                    sampleZ < 0.0f || sampleZ >= data->getHeight() - 1)
-                    continue;
-                const auto column = static_cast<uint32_t>(sampleX);
-                const auto row = static_cast<uint32_t>(sampleZ);
-                const float u = sampleX - column;
-                const float v = sampleZ - row;
-                const float b = data->getElevation(column + 1, row);
-                const float c = data->getElevation(column, row + 1);
-                const float height = u + v <= 1.0f
-                    ? data->getElevation(column, row) * (1.0f - u - v) + b * u + c * v
-                    : data->getElevation(column + 1, row + 1) * (u + v - 1.0f) +
-                        b * (1.0f - v) + c * (1.0f - u);
-                for (const auto &mesh : grassClump.getObjects()) {
-                    auto &instance = mesh->instances.emplace_back();
-                    instance.position = {worldX, height, worldZ};
-                    instance.scale = grassClump.getScale();
-                }
-            }
-        }
-        window.addObject(&grassClump);
+        const glm::vec2 meadow(spawn.x, spawn.z);
+        terrain.addVegetation({
+            .model = Workspace::get().createResource(
+                "private/grassClump2.glb", "Grass Clump", ResourceType::Model),
+            .density = 0.25f,
+            .renderDistance = 64.0f,
+            .scaleRange = {0.05f, 0.085f},
+            .maximumSlope = 52.0f,
+            .seed = 28,
+            .lodDistances = glm::vec2(12.0f, 28.0f),
+            .zones = {
+                {meadow - glm::vec2(150.0f), meadow + glm::vec2(150.0f), 1.0f},
+                {meadow + glm::vec2(-36.0f, -14.0f), meadow + glm::vec2(-22.0f, 23.0f), 0.25f},
+            },
+        });
 
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
         const std::string_view renderer =

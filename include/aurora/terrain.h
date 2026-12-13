@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <shared_mutex>
@@ -231,6 +232,30 @@ struct TerrainDataDescriptor {
     float initialHeight = 0.0f;
 };
 
+struct VegetationZone {
+    glm::vec2 minimum{0.0f};
+    glm::vec2 maximum{0.0f};
+    float densityMultiplier = 1.0f;
+};
+
+struct Vegetation {
+    Resource model;
+    float density = 0.25f;
+    float renderDistance = 64.0f;
+    glm::vec2 scaleRange{1.0f};
+    glm::vec2 elevationRange{-std::numeric_limits<float>::max(),
+                             std::numeric_limits<float>::max()};
+    float maximumSlope = 90.0f;
+    float heightOffset = 0.0f;
+    uint32_t seed = 0;
+    size_t maxInstances = 16384;
+    bool randomYaw = true;
+    bool alignToSlope = false;
+    bool castsShadows = false;
+    std::optional<glm::vec2> lodDistances;
+    std::vector<VegetationZone> zones;
+};
+
 class TerrainData {
   public:
     explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
@@ -347,6 +372,11 @@ class Terrain : public GameObject {
     std::shared_ptr<TerrainData> generateData() const;
     void prepareData();
     void replaceData(std::shared_ptr<TerrainData> replacement);
+    size_t addVegetation(Vegetation layer);
+    void setVegetation(size_t layer, Vegetation replacement);
+    void clearVegetation();
+    std::span<const Vegetation> getVegetation() const { return vegetation; }
+    std::span<const std::shared_ptr<CoreObject>> prepareVegetation(const Position3d &camera);
     void beforePhysics() override;
     void onRemovedFromWorld() override;
 
@@ -544,6 +574,31 @@ class Terrain : public GameObject {
     const TerrainData &getData() const { return *data; }
 
   private:
+    std::vector<Vegetation> vegetation;
+    struct VegetationCache {
+        struct Layer {
+            std::vector<std::shared_ptr<CoreObject>> meshes;
+            glm::vec2 anchor{0.0f};
+            bool populated = false;
+        };
+        std::vector<Layer> layers;
+        std::vector<std::shared_ptr<CoreObject>> activeMeshes;
+        glm::mat4 transform{0.0f};
+        uint64_t revision = 0;
+
+        VegetationCache() = default;
+        VegetationCache(const VegetationCache &) {}
+        VegetationCache &operator=(const VegetationCache &other) {
+            if (this != &other) {
+                layers.clear();
+                activeMeshes.clear();
+                transform = glm::mat4(0.0f);
+                revision = 0;
+            }
+            return *this;
+        }
+    } vegetationCache;
+
     struct CollisionFocus {
         glm::vec3 center;
         float radius;
