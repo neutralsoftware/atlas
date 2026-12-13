@@ -332,8 +332,6 @@ class MainScene : public Scene {
                 << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
         }
 
-        window.enableDLSSSuperResolution();
-
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
                      "release mouse, Enter capture mouse, F toggle flight\n";
     }
@@ -349,7 +347,6 @@ int main() {
     settings.title = "Atlas Terrain Walk";
     settings.width = 1200;
     settings.height = 800;
-    settings.renderScale = 0.7;
     settings.mouseCaptured = true;
 
     Window window(settings);

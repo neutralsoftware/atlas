@@ -11,6 +11,7 @@
 
 #include "atlas/scene.h"
 #include "atlas/window.h"
+#include "terrain_workers.h"
 #include <algorithm>
 #include <cmath>
 
@@ -45,34 +46,58 @@ const std::array<Biome, Terrain::maxBiomeLayers> &Terrain::defaultBiomes() {
     return layers;
 }
 
-void Terrain::updateChunkPaint(Chunk &chunk) {
-    const auto &region = chunk.region;
-    const auto columns = region.endX - region.x + 1;
-    const auto rows = region.endZ - region.z + 1;
-    std::vector<TerrainPaint> pixels;
-    pixels.reserve(columns * rows);
-    bool painted = false;
-    for (uint32_t z = region.z; z <= region.endZ; ++z) {
-        for (uint32_t x = region.x; x <= region.endX; ++x) {
-            const auto weights = data->getPaint(x, z);
-            painted |= weights != TerrainPaint{};
-            pixels.push_back(weights);
+void Terrain::updateChunkPaint(std::span<Chunk *const> chunksToPaint) {
+    if (chunksToPaint.empty())
+        return;
+
+    std::vector<std::vector<TerrainPaint>> pixels(chunksToPaint.size());
+    aurora::TerrainWorkers::get().forRanges(chunksToPaint.size(), 2,
+        [&](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) {
+                const auto &region = chunksToPaint[i]->region;
+                auto &regionPixels = pixels[i];
+                regionPixels.reserve((region.endX - region.x + 1) *
+                                     (region.endZ - region.z + 1));
+                bool painted = false;
+                for (uint32_t z = region.z; z <= region.endZ; ++z) {
+                    for (uint32_t x = region.x; x <= region.endX; ++x) {
+                        const auto weights = data->getPaint(x, z);
+                        painted |= weights != TerrainPaint{};
+                        regionPixels.push_back(weights);
+                    }
+                }
+                if (!painted)
+                    regionPixels.clear();
+            }
+        });
+
+    std::vector<opal::Texture::Upload2D> uploads;
+    for (size_t i = 0; i < chunksToPaint.size(); ++i) {
+        if (!pixels[i].empty()) {
+            const auto &region = chunksToPaint[i]->region;
+            uploads.push_back({opal::TextureFormat::Rgba8,
+                static_cast<int>(region.endX - region.x + 1),
+                static_cast<int>(region.endZ - region.z + 1),
+                opal::TextureDataFormat::Rgba, pixels[i].data(), 1});
         }
     }
-
-    if (!painted) {
+    auto textures = uploads.empty() ? std::vector<std::shared_ptr<opal::Texture>>{}
+                                    : opal::Texture::create2DBatch(uploads);
+    auto next = textures.begin();
+    for (size_t i = 0; i < chunksToPaint.size(); ++i) {
+        auto &chunk = *chunksToPaint[i];
         chunk.paintTexture.reset();
-        return;
+        if (!pixels[i].empty()) {
+            auto texture = std::move(*next++);
+            texture->setWrapMode(opal::TextureAxis::S, opal::TextureWrapMode::ClampToEdge);
+            texture->setWrapMode(opal::TextureAxis::T, opal::TextureWrapMode::ClampToEdge);
+            texture->setFilterMode(opal::TextureFilterMode::Linear,
+                                   opal::TextureFilterMode::Linear);
+            chunk.paintTexture = std::move(texture);
+        }
+        chunk.paintRevision = data->getPaintRevision(
+            chunk.region.x / TerrainData::chunkCells, chunk.region.z / TerrainData::chunkCells);
     }
-
-    auto texture = opal::Texture::create(
-        opal::TextureType::Texture2D, opal::TextureFormat::Rgba8, columns, rows,
-        opal::TextureDataFormat::Rgba, pixels.data(), 1);
-    texture->setWrapMode(opal::TextureAxis::S, opal::TextureWrapMode::ClampToEdge);
-    texture->setWrapMode(opal::TextureAxis::T, opal::TextureWrapMode::ClampToEdge);
-    texture->setFilterMode(opal::TextureFilterMode::Linear,
-                           opal::TextureFilterMode::Linear);
-    chunk.paintTexture = std::move(texture);
 }
 
 void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
