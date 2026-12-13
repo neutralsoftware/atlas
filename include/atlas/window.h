@@ -526,6 +526,11 @@ class Window {
     void resetPathTracingAccumulation();
     bool setEditorPathTracingPreview(bool enabled);
     const std::string &getPathTracingError() const;
+    void enableDLSSSuperResolution(bool enabled = true);
+    void enableDLSSRayReconstruction(bool enabled = true);
+    void enableDLSSFrameGeneration(bool enabled = true);
+    bool isDLSSRayReconstructionActive() const;
+    bool isDLSSFrameGenerationActive() const;
     opal::Reconstruction getActiveUpscaler() const;
 
     /**
@@ -866,6 +871,7 @@ class Window {
     AxisPacket getAxisActionValue(const std::string &actionName);
 
   private:
+    bool dlssEnabled = true, dlssRayRequested = false, dlssFrameRequested = false;
     bool isTriggerActive(const Trigger &trigger);
     bool isTriggerPressed(const Trigger &trigger);
     Position2d relativeMousePos;
