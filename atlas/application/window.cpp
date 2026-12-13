@@ -2482,6 +2482,22 @@ bool Window::stepFrame() {
         return !this->shouldClose;
     }
 
+#ifdef VULKAN
+    if (screenTarget && isDLSSFrameGenerationActive()) {
+        auto real = screenTarget->presentationColor;
+        screenTarget->presentationColor = pathTracer->generatedFrame;
+        commandBuffer->beginPass(renderPass);
+        int width, height;
+        queryDrawableSizeInPixels(&width, &height);
+        setViewportState(0, 0, width, height);
+        screenTarget->render(getDeltaTime(), commandBuffer, true);
+        commandBuffer->endPass();
+        commandBuffer->commit();
+        commandBuffer->waitForSubmittedWork();
+        commandBuffer->start();
+        screenTarget->presentationColor = real;
+    }
+#endif
     commandBuffer->beginPass(renderPass);
     int fbWidth, fbHeight;
     this->queryDrawableSizeInPixels(&fbWidth, &fbHeight);
@@ -4919,7 +4935,7 @@ void Window::reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &ta
     deferredUpscaler = r.scaler.dispatch(commands, {
         target.texture.texture.get(), r.depth.get(), r.motion.get(), r.output.get(),
         r.jitter.x, r.jitter.y, camera->nearClip, camera->farClip,
-        glm::radians(camera->fov), getDeltaTime() * 1000.f, reset});
+        glm::radians(camera->fov), getDeltaTime() * 1000.f, reset, dlssEnabled});
     commands.computeBarrier();
     if (deferredUpscaler != opal::Reconstruction::None)
         target.presentationColor = r.output;
@@ -6847,6 +6863,33 @@ bool Window::setEditorPathTracingPreview(bool enabled) {
         usePathTracing = true;
     }
     return true;
+}
+
+void Window::enableDLSSSuperResolution(bool enabled) {
+    if (dlssEnabled == enabled) return;
+    dlssEnabled = enabled;
+    resetPathTracingAccumulation();
+}
+
+void Window::enableDLSSRayReconstruction(bool enabled) {
+    if (dlssRayRequested == enabled) return;
+    dlssRayRequested = enabled;
+    resetPathTracingAccumulation();
+}
+
+void Window::enableDLSSFrameGeneration(bool enabled) {
+    if (dlssFrameRequested == enabled) return;
+    dlssFrameRequested = enabled;
+    resetPathTracingAccumulation();
+}
+
+bool Window::isDLSSRayReconstructionActive() const {
+    return usePathTracing && pathTracer && pathTracer->backend == opal::Reconstruction::DLSS &&
+           pathTracer->superResolution.rayReconstructionActive();
+}
+
+bool Window::isDLSSFrameGenerationActive() const {
+    return usePathTracing && pathTracer && pathTracer->generatedReady;
 }
 
 opal::Reconstruction Window::getActiveUpscaler() const {

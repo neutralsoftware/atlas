@@ -1842,6 +1842,13 @@ bool photon::PathTracing::render(
     const int sampleBudget = cinematicMode
                                  ? samplesPerFrame
                                  : std::max(accumulationFrames, 1) * samplesPerFrame;
+    auto &window = *Window::mainWindow;
+    generatedReady = false;
+    const bool realtime = reconstructed && !cinematicMode && window.dlssEnabled;
+    const bool rr = realtime && window.dlssRayRequested;
+    const bool fg = realtime && window.dlssFrameRequested;
+    const bool raw = rr && superResolution.rayReconstructionActive();
+    if (raw) accumulatedSamples = 0;
     if (!interactive && accumulatedSamples >= sampleBudget) {
         return true;
     }
@@ -1858,6 +1865,16 @@ bool photon::PathTracing::render(
     jitterIndex = jitterIndex % 128 + 1;
     const float jx = opal::SuperResolution::jitter(jitterIndex, 2);
     const float jy = opal::SuperResolution::jitter(jitterIndex, 3);
+    auto ensureTexture = [](auto &tex, int w, int h) {
+        if (!tex || tex->width != w || tex->height != h)
+            tex = opal::Texture::create(opal::TextureType::Texture2D,
+                opal::TextureFormat::Rgba16F, w, h, opal::TextureDataFormat::Rgba, nullptr, 1);
+    };
+    ensureTexture(normalGuide, depthWidth, depthHeight);
+    ensureTexture(specularGuide, depthWidth, depthHeight);
+    if (fg) ensureTexture(generatedFrame, reconstructed->width, reconstructed->height);
+    pathTracingPipeline->bindTexture("specularGuide", specularGuide, 57);
+    pathTracingPipeline->bindTexture("normalGuide", normalGuide, 58);
     pathTracingPipeline->bindTexture("upscaleDepth", reconstructionDepth, 59);
     pathTracingPipeline->setUniformMat4f("cam.view", view);
     pathTracingPipeline->setUniform4f("cam.upscale", jx, jy,
@@ -1874,7 +1891,7 @@ bool photon::PathTracing::render(
     pathTracingPipeline->setUniform1i("sceneData.cinematicMode", cinematicMode ? 1 : 0);
     pathTracingPipeline->setUniform1i("sceneData.accumulatedSamples", accumulatedSamples);
     pathTracingPipeline->setUniform1i("sceneData.beamSegmentLimit", maxBounces);
-    pathTracingPipeline->setUniform1i("sceneData.frameIndex", frameIndex);
+    pathTracingPipeline->setUniform1i("sceneData.frameIndex", raw ? int(jitterIndex) : frameIndex);
     pathTracingPipeline->setUniform1i("sceneData.raysPerPixel",
                                       effectiveSamples);
     pathTracingPipeline->setUniform1i("sceneData.maxBounces", effectiveBounces);
@@ -2049,7 +2066,7 @@ bool photon::PathTracing::render(
     historyReadIndex = historyWriteIndex;
 
     nativeTemporal = false;
-    if (denoisingEnabled && pathDenoisePipeline != nullptr &&
+    if (!raw && denoisingEnabled && pathDenoisePipeline != nullptr &&
         denoiseTextures[0] != nullptr && denoiseTextures[1] != nullptr) {
         const opal::RayDenoiseFrame frame{
             output, brightOutput, pathTracingAovTextures[1]->texture,
@@ -2072,7 +2089,11 @@ bool photon::PathTracing::render(
             output.get(), reconstructionDepth.get(), pathTracingAovTextures[2]->texture.get(),
             reconstructed.get(), jx, jy, camera->nearClip, camera->farClip,
             glm::radians(camera->fov), Window::mainWindow->getDeltaTime() * 1000.f,
-            !temporalReady});
+            !temporalReady, window.dlssEnabled,
+            rr ? pathTracingAovTextures[0]->texture.get() : nullptr,
+            rr ? specularGuide.get() : nullptr, rr ? normalGuide.get() : nullptr,
+            fg ? generatedFrame.get() : nullptr, view, proj, previousViewProj});
+        generatedReady = superResolution.frameGenerated();
         commandBuffer->computeBarrier();
     }
 #endif

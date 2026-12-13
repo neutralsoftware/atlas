@@ -109,9 +109,14 @@ class MainScene : public Scene {
                           << " path " << window.usePathTracing << " OptiX "
                           << (window.pathTracer &&
                               window.pathTracer->usingOptix())
+                          << " RR " << window.isDLSSRayReconstructionActive()
+                          << " FG " << window.isDLSSFrameGenerationActive()
                           << " error " << window.getPathTracingError()
                           << std::endl;
                 smokePassed = verifyFrame(window);
+                if (std::getenv("ATLAS_REQUIRE_DLSS"))
+                    smokePassed = smokePassed && window.isDLSSRayReconstructionActive() &&
+                                  window.isDLSSFrameGenerationActive();
                 window.close();
             }
             return;
@@ -301,6 +306,10 @@ class MainScene : public Scene {
         // window.pathTracer->pathTracingTexture->display(window);
         if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
             const bool cinematic = std::getenv("ATLAS_CINEMATIC") != nullptr;
+            if (std::getenv("ATLAS_TEST_DLSS") || std::getenv("ATLAS_REQUIRE_DLSS")) {
+                window.enableDLSSRayReconstruction();
+                window.enableDLSSFrameGeneration();
+            }
             window.configurePathTracing(cinematic ? 64 : 4, 4, true, 16,
                                         photon::AllPathTracingFeatures,
                                         cinematic);

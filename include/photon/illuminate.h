@@ -178,6 +178,8 @@ class PathTracing {
     std::shared_ptr<ShaderProgram> computePathDenoiser;
     std::shared_ptr<opal::Texture> reconstructionDepth;
     std::shared_ptr<opal::Texture> reconstructed;
+    std::shared_ptr<opal::Texture> specularGuide, normalGuide, generatedFrame;
+    bool generatedReady = false;
     opal::SuperResolution superResolution;
     opal::Reconstruction backend = opal::Reconstruction::None;
     unsigned jitterIndex = 0;

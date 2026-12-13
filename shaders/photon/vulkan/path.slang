@@ -281,6 +281,10 @@ RWTexture2D<float4> historyOutTex;
 RWTexture2D<float4> historyGuideOutTex;
 [[vk::binding(10, 2)]]
 RWTexture2D<float4> historyMomentsOutTex;
+[[vk::binding(57, 2)]]
+RWTexture2D<float4> specularGuide;
+[[vk::binding(58, 2)]]
+RWTexture2D<float4> normalGuide;
 [[vk::binding(59, 2)]]
 RWTexture2D<float> upscaleDepth;
 [[vk::binding(61, 2)]]
@@ -1500,6 +1504,9 @@ computeMain(uint3 dispatchThreadID
                 moments, max(moments.y - moments.x * moments.x, 0.0), depth);
             albedoRoughnessTex[pixel] = float4(albedo, roughness);
             if (cam.upscale.z > 0.0) {
+                float metal = primaryHit.valid ? saturate(primaryHit.material.metallic) : 0.0;
+                specularGuide[pixel] = float4(lerp(float3(0.04), albedo, metal), 1.0);
+                normalGuide[pixel] = float4(normal, roughness);
                 float z = max(-mul(cam.view, float4(primaryDirection, 0.0)).z * depth, cam.upscale.z);
                 upscaleDepth[pixel] = primaryHit.valid
                     ? saturate(cam.upscale.z * (cam.upscale.w / z - 1.0) / (cam.upscale.w - cam.upscale.z))
