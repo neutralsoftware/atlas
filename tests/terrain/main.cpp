@@ -309,6 +309,15 @@ class MainScene : public Scene {
         }
         grassClump.setPosition(spawn + Position3d{0.0f, 0.0f, 0.0f});
         grassClump.setScale({0.07f, 0.07f, 0.07f});
+        for (int x = 0; x < 150; x++) {
+            for (int y = 0; y < 150; y++) {
+                for (const auto &mesh : grassClump.getObjects()) {
+                    auto instance = mesh->createInstance();
+                    instance.move(Position3d{static_cast<float>(x) * 2.0f, 0.0f,
+                                             static_cast<float>(y) * 2.0f});
+                }
+            }
+        }
         window.addObject(&grassClump);
 
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
