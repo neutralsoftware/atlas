@@ -5,11 +5,13 @@
 #include "aurora/terrain.h"
 
 #include "stb/stb_image.h"
+#include "terrain_workers.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 
@@ -58,6 +60,7 @@ float TerrainData::getElevation(uint32_t x, uint32_t z) const {
 }
 
 void TerrainData::setElevation(uint32_t x, uint32_t z, float elevation) {
+    std::unique_lock lock(*streamingMutex);
     writeElevation(x, z, elevation);
     sculptSamples.erase(getIndex(x, z));
 }
@@ -68,6 +71,7 @@ float TerrainData::getHeightOffset(uint32_t x, uint32_t z) const {
 }
 
 void TerrainData::setHeightOffset(uint32_t x, uint32_t z, float offset) {
+    std::unique_lock lock(*streamingMutex);
     const auto index = getIndex(x, z);
     const auto previous = sculptSamples.find(index);
     const float base = previous == sculptSamples.end() ? elevations[index] :
@@ -119,6 +123,7 @@ TerrainPaint TerrainData::getPaint(uint32_t x, uint32_t z) const {
 }
 
 void TerrainData::setPaint(uint32_t x, uint32_t z, const TerrainPaint &weights) {
+    std::unique_lock lock(*streamingMutex);
     const int coverage = std::accumulate(weights.begin(), weights.end(), 0);
     if (coverage > 255)
         throw std::invalid_argument("Terrain paint weights exceed full coverage");
@@ -191,10 +196,13 @@ TerrainData::fromHeightmap(const Resource &resource, float minElevation,
             .height = static_cast<uint32_t>(height),
             .spacing = spacing,
         });
-        for (size_t i = 0; i < result->elevations.size(); ++i) {
-            const auto normalized = static_cast<float>(pixels.get()[i]) / maxSample;
-            result->elevations[i] = std::lerp(minElevation, maxElevation, normalized);
-        }
+        aurora::TerrainWorkers::get().forRanges(result->elevations.size(), 65536,
+            [&](size_t begin, size_t end) {
+                for (size_t i = begin; i < end; ++i) {
+                    const auto normalized = static_cast<float>(pixels.get()[i]) / maxSample;
+                    result->elevations[i] = std::lerp(minElevation, maxElevation, normalized);
+                }
+            });
         result->finishSourceImport();
         return result;
     };
@@ -328,6 +336,12 @@ TerrainMeshData TerrainData::generateChunkMesh(TerrainChunkRegion region,
     const auto rows = region.endZ - region.z + 1;
     const uint32_t step = 1u << std::min(lod, lodCount - 1);
     const uint32_t nextStep = std::min(step * 2, chunkCells);
+    const auto interiorColumns = (columns - 2 + step - 1) / step;
+    const auto interiorRows = (rows - 2 + step - 1) / step;
+    const auto boundaryVertices = 2 * (columns + rows - 2);
+    const auto vertexCapacity = boundaryVertices + interiorColumns * interiorRows;
+    mesh.vertices.reserve(vertexCapacity);
+    mesh.indices.reserve(3 * (2 * vertexCapacity - boundaryVertices - 2));
     const auto collapse = [&](uint32_t x, uint32_t z, uint32_t stride) {
         if (x != 0 && z != 0 && x + 1 != columns && z + 1 != rows) {
             x = 1 + (x - 1) / stride * stride;
@@ -346,16 +360,18 @@ TerrainMeshData TerrainData::generateChunkMesh(TerrainChunkRegion region,
         const auto x = sample % columns + region.x;
         const auto z = sample / columns + region.z;
         const auto target = collapse(sample % columns, sample / columns, nextStep);
+        const auto position = getSamplePosition(x, z);
+        const auto normal = getSampleNormal(x, z);
         index = static_cast<uint32_t>(mesh.vertices.size());
         mesh.vertices.push_back({
-            .position = getSamplePosition(x, z),
-            .normal = getSampleNormal(x, z),
+            .position = position,
+            .normal = normal,
             .uv = {static_cast<float>(x) / (width - 1),
                    static_cast<float>(z) / (height - 1)},
-            .morphTarget = getSamplePosition(target % columns + region.x,
-                                             target / columns + region.z),
-            .morphNormal = getSampleNormal(target % columns + region.x,
-                                           target / columns + region.z),
+            .morphTarget = target == sample ? position :
+                getSamplePosition(target % columns + region.x, target / columns + region.z),
+            .morphNormal = target == sample ? normal :
+                getSampleNormal(target % columns + region.x, target / columns + region.z),
         });
         return index;
     };
@@ -366,15 +382,27 @@ TerrainMeshData TerrainData::generateChunkMesh(TerrainChunkRegion region,
                             {vertexIndex(a), vertexIndex(b), vertexIndex(c)});
     };
 
+    const auto addCell = [&](uint32_t x, uint32_t z) {
+        const auto a = collapse(x, z, step);
+        const auto b = collapse(x + 1, z, step);
+        const auto c = collapse(x, z + 1, step);
+        const auto d = collapse(x + 1, z + 1, step);
+        addTriangle(a, c, b);
+        addTriangle(b, c, d);
+    };
     for (uint32_t z = 0; z + 1 < rows; ++z) {
-        for (uint32_t x = 0; x + 1 < columns; ++x) {
-            const auto a = collapse(x, z, step);
-            const auto b = collapse(x + 1, z, step);
-            const auto c = collapse(x, z + 1, step);
-            const auto d = collapse(x + 1, z + 1, step);
-            addTriangle(a, c, b);
-            addTriangle(b, c, d);
+        if (z == 0 || z + 2 == rows) {
+            for (uint32_t x = 0; x + 1 < columns; ++x)
+                addCell(x, z);
+            continue;
         }
+        addCell(0, z);
+        if (z % step == 0) {
+            for (uint32_t x = step; x + 2 < columns; x += step)
+                addCell(x, z);
+        }
+        if (columns > 2)
+            addCell(columns - 2, z);
     }
 
     return mesh;

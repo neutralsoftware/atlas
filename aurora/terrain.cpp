@@ -11,8 +11,10 @@
 #include "atlas/tracer/data.h"
 #include "atlas/tracer/log.h"
 #include "atlas/window.h"
+#include "terrain_workers.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,6 +101,7 @@ void Terrain::resetChunks() {
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     chunkIndexBuffers.clear();
+    meshStreaming = {};
     renderTick = 0;
     const auto columns = data->getChunkColumns();
     const auto rows = data->getChunkRows();
@@ -169,8 +172,8 @@ void Terrain::initialize() {
     updateModelMatrix();
 }
 
-Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level) {
-    auto mesh = data->generateChunkMesh(chunk.region, level);
+Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level,
+                                      const TerrainMeshData &mesh) {
     auto vertices = opal::Buffer::create(
         opal::BufferUsage::VertexBuffer,
         mesh.vertices.size() * sizeof(TerrainVertex), mesh.vertices.data(),
@@ -195,6 +198,63 @@ Terrain::ChunkLod Terrain::uploadChunk(const Chunk &chunk, uint32_t level) {
     return {std::move(state), static_cast<uint32_t>(mesh.vertices.size()),
             static_cast<uint32_t>(mesh.indices.size()), chunk.boundsRevision,
             renderTick};
+}
+
+bool Terrain::streamChunk(Chunk &chunk, uint32_t level,
+                          MeshStreaming::PassBudget &budget) {
+    using Clock = std::chrono::steady_clock;
+    auto &lod = chunk.lods[level];
+    if (lod.state && lod.revision == chunk.boundsRevision)
+        return true;
+
+    const auto index = static_cast<size_t>(&chunk - chunks.data());
+    const auto key = index * TerrainData::lodCount + level;
+    auto &jobs = meshStreaming.jobs;
+    const auto keepUntil = renderTick + (budget.shadow ? 120 : 4);
+    auto job = jobs.find(key);
+    if (job != jobs.end() && job->second.request->revision != chunk.boundsRevision) {
+        jobs.erase(job);
+        job = jobs.end();
+    }
+    if (job != jobs.end()) {
+        job->second.keepUntil = std::max(job->second.keepUntil, keepUntil);
+        if (budget.uploads == 0 || budget.uploadTime >= std::chrono::milliseconds(2) ||
+            job->second.mesh.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return false;
+        auto completed = std::move(job->second.mesh);
+        jobs.erase(job);
+        if (auto mesh = completed.get()) {
+            const auto start = Clock::now();
+            lod = uploadChunk(chunk, level, *mesh);
+            budget.uploadTime += Clock::now() - start;
+            --budget.uploads;
+            return true;
+        }
+    }
+
+    const auto pendingLimit = budget.shadow ? 96u : 192u;
+    if (budget.requests == 0 || jobs.size() >= pendingLimit)
+        return false;
+    auto request = std::make_shared<const MeshStreaming::Request>(
+        data, chunk.region, level, chunk.boundsRevision);
+    jobs.emplace(key, MeshStreaming::Job{
+        aurora::TerrainWorkers::get().submit(
+            [pending = std::weak_ptr(request)]() -> std::optional<TerrainMeshData> {
+                const auto request = pending.lock();
+                if (!request)
+                    return std::nullopt;
+                const auto &[source, region, level, revision] = *request;
+                std::shared_lock lock(*source->streamingMutex);
+                if (source->getHeightRevision(region.x / TerrainData::chunkCells,
+                                              region.z / TerrainData::chunkCells) != revision)
+                    return std::nullopt;
+                return source->generateChunkMesh(region, level);
+            }),
+        std::move(request),
+        keepUntil,
+    });
+    --budget.requests;
+    return false;
 }
 
 void Terrain::render(float, std::shared_ptr<opal::CommandBuffer> commandBuffer,
@@ -232,10 +292,34 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     if (!pipeline || !isVisible) {
         return;
     }
-    if (!shadow)
-        ++renderTick;
-    updateModelMatrix();
     auto *window = Window::mainWindow;
+    const auto frame = window && window->device
+        ? window->device->frameCount : meshStreaming.frame.value_or(0) + !shadow;
+    if (meshStreaming.frame != frame) {
+        meshStreaming.frame = frame;
+        meshStreaming.budgets = {{{96, 48, false}, {48, 32, true}}};
+        ++renderTick;
+        std::erase_if(meshStreaming.jobs, [&](const auto &entry) {
+            return renderTick > entry.second.keepUntil;
+        });
+        for (auto &chunk : chunks) {
+            for (auto &lod : chunk.lods) {
+                if (lod.state && renderTick - lod.lastUsed > 90)
+                    lod = {};
+            }
+            if (chunk.paintTexture &&
+                std::ranges::none_of(chunk.lods, [](const auto &lod) { return lod.state != nullptr; })) {
+                chunk.paintTexture.reset();
+                chunk.paintRevision = 0;
+            }
+        }
+    }
+    updateModelMatrix();
+    if (selectionModel != model) {
+        selectionModel = model;
+        for (auto &chunk : chunks)
+            chunk.movingBodiesTick = 0;
+    }
     if (const auto revision = data->getRevision(); drawnHeightRevision != revision) {
         drawnHeightRevision = revision;
         if (window) {
@@ -269,23 +353,16 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     };
     const auto gridColumns = data->getChunkColumns();
     struct VisibleChunk {
-        Chunk *chunk;
-        float distance;
+        Chunk *chunk = nullptr;
+        float distance = std::numeric_limits<float>::infinity();
+        uint32_t level = 0;
+        float morph = 0.0f;
+        ChunkLod *draw = nullptr;
     };
-    std::vector<VisibleChunk> visible;
-    for (size_t i = 0; i < chunks.size(); ++i) {
+    const bool showBrush = !shadow && window && window->getSelectedEditorObject() == this;
+    const float threshold = std::isfinite(lodDistance) ? std::max(lodDistance, 1.0f) : 96.0f;
+    const auto selectChunk = [&](size_t i) -> VisibleChunk {
         auto &chunk = chunks[i];
-        for (auto &lod : chunk.lods) {
-            if (lod.state && renderTick - lod.lastUsed > 90)
-                lod = {};
-        }
-        if (std::ranges::none_of(chunk.lods, [](const auto &lod) { return lod.state != nullptr; })) {
-            chunk.paintTexture.reset();
-            chunk.paintRevision = 0;
-        }
-        if (!isVisible)
-            continue;
-
         const auto revision = data->getHeightRevision(
             static_cast<uint32_t>(i % gridColumns),
             static_cast<uint32_t>(i / gridColumns));
@@ -295,7 +372,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
             minimum.y = conservativeHeights.x;
             maximum.y = conservativeHeights.y;
             if (!std::isfinite(visibleDistance(minimum, maximum)))
-                continue;
+                return {};
 
             const auto &region = chunk.region;
             if (minimum.y != maximum.y) {
@@ -314,12 +391,40 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
             chunk.maximum = maximum;
             chunk.boundsRevision = revision;
             chunk.boundsReady = true;
+            chunk.movingBodiesTick = 0;
         }
 
         const float distance = visibleDistance(chunk.minimum, chunk.maximum);
-        if (std::isfinite(distance))
-            visible.push_back({&chunk, distance});
-    }
+        if (!std::isfinite(distance))
+            return {};
+        const glm::vec2 brushOffset = glm::max(
+            glm::max(glm::vec2(chunk.minimum.x, chunk.minimum.z) - glm::vec2(brushPreview),
+                     glm::vec2(brushPreview) - glm::vec2(chunk.maximum.x, chunk.maximum.z)),
+            glm::vec2(0.0f)) * glm::abs(glm::vec2(scale.x, scale.z));
+        const bool brushing = showBrush && brushPreview.w > 0.0f &&
+                              glm::length(brushOffset) <= brushPreview.z;
+        const bool checkPhysics = !brushing && distance > threshold;
+        if (checkPhysics && chunk.movingBodiesTick != renderTick) {
+            const auto localCenter = (chunk.minimum + chunk.maximum) * 0.5f;
+            const auto localExtent = (chunk.maximum - chunk.minimum) * 0.5f;
+            chunk.nearMovingBodies = hasNearbyMovingBodies(
+                glm::vec3(model * glm::vec4(localCenter, 1.0f)), absoluteModel * localExtent);
+            chunk.movingBodiesTick = renderTick;
+        }
+        const bool nearPhysics = checkPhysics && chunk.nearMovingBodies;
+        const float continuousLod = brushing || nearPhysics ? 0.0f :
+            std::log2(std::max(distance / threshold, 1.0f));
+        const auto level = static_cast<uint32_t>(
+            std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));
+        return {&chunk, distance, level,
+                glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level))};
+    };
+    std::vector<VisibleChunk> visible(chunks.size());
+    aurora::TerrainWorkers::get().forRanges(chunks.size(), 256, [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i)
+            visible[i] = selectChunk(i);
+    });
+    std::erase_if(visible, [](const auto &item) { return item.chunk == nullptr; });
 
     if (visible.empty())
         return;
@@ -335,7 +440,6 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     const Size2d extent = data->getExtent();
     pipeline->setUniform2f("terrainTransform.inverseExtent",
                                   1.0f / extent.width, 1.0f / extent.height);
-    const bool showBrush = !shadow && window && window->getSelectedEditorObject() == this;
     if (!shadow) {
         const glm::mat4 normalTransform(glm::transpose(glm::inverse(glm::mat3(model))));
         pipeline->setUniformMat4f("terrain.normalTransform", normalTransform);
@@ -354,68 +458,79 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
         pipeline->setUniform2f("terrain.brushScale", std::abs(scale.x), std::abs(scale.z));
     }
 
-    uint32_t detailUploadsRemaining = 8;
-    uint32_t coverageUploadsRemaining = 64;
+    auto &budget = meshStreaming.budgets[shadow];
+    bool shadowNeedsRefresh = false;
+    for (auto &[chunk, distance, level, morph, draw] : visible) {
+        const auto revision = chunk->boundsRevision;
+        uint32_t best = TerrainData::lodCount;
+        for (uint32_t i = 0; i < TerrainData::lodCount; ++i) {
+            auto &lod = chunk->lods[i];
+            if (!lod.state || lod.revision != revision)
+                continue;
+            const auto difference = i > level ? i - level : level - i;
+            if (difference < best) {
+                draw = &lod;
+                best = difference;
+            }
+        }
+        if (best == 0)
+            continue;
+
+        if (!draw || distance <= threshold) {
+            const auto coverageLevel = distance <= threshold ? level : TerrainData::lodCount - 1;
+            if (streamChunk(*chunk, coverageLevel, budget)) {
+                draw = &chunk->lods[coverageLevel];
+                shadowNeedsRefresh |= !shadow;
+            }
+        }
+    }
+
+    std::vector<Chunk *> chunksToPaint;
+    for (auto &[chunk, distance, level, morph, draw] : visible) {
+        auto &requested = chunk->lods[level];
+        if (draw && draw != &requested && distance > threshold &&
+            streamChunk(*chunk, level, budget)) {
+            draw = &requested;
+            shadowNeedsRefresh |= !shadow;
+        }
+        shadowNeedsRefresh |= shadow && draw != &requested;
+        if (!draw) {
+            if (requested.state) {
+                draw = &requested;
+            } else {
+                const auto previous = std::ranges::find_if(
+                    chunk->lods, [](const auto &lod) { return lod.state != nullptr; });
+                if (previous != chunk->lods.end())
+                    draw = &*previous;
+            }
+        }
+        if (draw && !shadow && chunksToPaint.size() < 16) {
+            const auto &region = chunk->region;
+            if (chunk->paintRevision != data->getPaintRevision(
+                    region.x / TerrainData::chunkCells, region.z / TerrainData::chunkCells))
+                chunksToPaint.push_back(chunk);
+        }
+    }
+    if (window && shadowNeedsRefresh)
+        window->shadowMapsDirty = true;
+
+    updateChunkPaint(chunksToPaint);
     uint32_t drawCount = 0;
     uint64_t vertexCount = 0;
     uint64_t indexCount = 0;
-    const float threshold = std::isfinite(lodDistance) ? std::max(lodDistance, 1.0f) : 96.0f;
-    for (const auto &[chunk, distance] : visible) {
-        const glm::vec2 brushOffset = glm::max(
-            glm::max(glm::vec2(chunk->minimum.x, chunk->minimum.z) - glm::vec2(brushPreview),
-                     glm::vec2(brushPreview) - glm::vec2(chunk->maximum.x, chunk->maximum.z)),
-            glm::vec2(0.0f)) * glm::abs(glm::vec2(scale.x, scale.z));
-        const bool brushing = showBrush && brushPreview.w > 0.0f &&
-                              glm::length(brushOffset) <= brushPreview.z;
-        const auto localCenter = (chunk->minimum + chunk->maximum) * 0.5f;
-        const auto localExtent = (chunk->maximum - chunk->minimum) * 0.5f;
-        const bool nearPhysics = distance > threshold && hasNearbyMovingBodies(
-            glm::vec3(model * glm::vec4(localCenter, 1.0f)), absoluteModel * localExtent);
-        const float continuousLod = brushing || nearPhysics ? 0.0f :
-            std::log2(std::max(distance / threshold, 1.0f));
-        const auto level = static_cast<uint32_t>(
-            std::min(continuousLod, static_cast<float>(TerrainData::lodCount - 1)));
-        const float morph =
-            glm::smoothstep(0.0f, 1.0f, continuousLod - static_cast<float>(level));
+    for (const auto &[chunk, distance, level, morph, draw] : visible) {
+        if (!draw)
+            continue;
+        draw->lastUsed = renderTick;
+        pipeline->setUniform1f("terrainTransform.morph",
+                               draw == &chunk->lods[level] ? morph : 0.0f);
         if (shadow) {
-            auto &depth = chunk->lods[level];
-            if (!depth.state || depth.revision != chunk->boundsRevision)
-                depth = uploadChunk(*chunk, level);
-            depth.lastUsed = renderTick;
-            pipeline->setUniform1f("terrainTransform.morph", morph);
-            commandBuffer->bindDrawingState(depth.state);
-            commandBuffer->drawIndexed(depth.indexCount, 1, 0, 0, 0, id);
+            commandBuffer->bindDrawingState(draw->state);
+            commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
             continue;
         }
-        auto &requested = chunk->lods[level];
-        auto *draw = &requested;
-        if (!requested.state || requested.revision != chunk->boundsRevision) {
-            for (auto &alternative : chunk->lods) {
-                if (alternative.state && alternative.revision == chunk->boundsRevision) {
-                    draw = &alternative;
-                    break;
-                }
-            }
-            if (!draw->state && distance > threshold && coverageUploadsRemaining > 0) {
-                draw = &chunk->lods.back();
-                *draw = uploadChunk(*chunk, TerrainData::lodCount - 1);
-                --coverageUploadsRemaining;
-            } else if (detailUploadsRemaining > 0) {
-                requested = uploadChunk(*chunk, level);
-                draw = &requested;
-                --detailUploadsRemaining;
-            }
-        }
-        if (!draw->state)
-            continue;
 
         const auto &region = chunk->region;
-        const auto paintRevision = data->getPaintRevision(region.x / TerrainData::chunkCells,
-                                                         region.z / TerrainData::chunkCells);
-        if (chunk->paintRevision != paintRevision) {
-            updateChunkPaint(*chunk);
-            chunk->paintRevision = paintRevision;
-        }
         const float paintWidth = static_cast<float>(region.endX - region.x + 1);
         const float paintHeight = static_cast<float>(region.endZ - region.z + 1);
         pipeline->setUniform4f(
@@ -425,11 +540,8 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
         pipeline->bindTexture("terrainPaint",
             chunk->paintTexture ? chunk->paintTexture : emptyPaintTexture, 4, id);
 
-        const float blend = draw == &requested ? morph : 0.0f;
-        pipeline->setUniform1f("terrainTransform.morph", blend);
         commandBuffer->bindDrawingState(draw->state);
         commandBuffer->drawIndexed(draw->indexCount, 1, 0, 0, 0, id);
-        draw->lastUsed = renderTick;
         vertexCount += draw->vertexCount;
         indexCount += draw->indexCount;
         ++drawCount;

@@ -19,10 +19,13 @@
 #include "aurora/procedural.h"
 #include "opal/opal.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -278,6 +281,9 @@ class TerrainData {
     TerrainMeshData generateMesh() const;
 
   private:
+    friend class Terrain;
+    std::shared_ptr<std::shared_mutex> streamingMutex =
+        std::make_shared<std::shared_mutex>();
     uint32_t width;
     uint32_t height;
 
@@ -583,12 +589,49 @@ class Terrain : public GameObject {
         uint64_t lastUsed = 0;
     };
 
+    struct MeshStreaming {
+        struct Request {
+            std::shared_ptr<const TerrainData> source;
+            TerrainChunkRegion region;
+            uint32_t level;
+            uint64_t revision;
+        };
+        struct Job {
+            std::future<std::optional<TerrainMeshData>> mesh;
+            std::shared_ptr<const Request> request;
+            uint64_t keepUntil;
+        };
+        struct PassBudget {
+            uint32_t requests = 0;
+            uint32_t uploads = 0;
+            bool shadow = false;
+            std::chrono::steady_clock::duration uploadTime{};
+        };
+
+        std::unordered_map<size_t, Job> jobs;
+        std::optional<long> frame;
+        std::array<PassBudget, 2> budgets{};
+
+        MeshStreaming() = default;
+        MeshStreaming(const MeshStreaming &) {}
+        MeshStreaming &operator=(const MeshStreaming &other) {
+            if (this != &other) {
+                jobs.clear();
+                frame.reset();
+                budgets = {};
+            }
+            return *this;
+        }
+    } meshStreaming;
+
     struct Chunk {
         TerrainChunkRegion region;
         glm::vec3 minimum;
         glm::vec3 maximum;
         uint64_t boundsRevision = 0;
         bool boundsReady = false;
+        uint64_t movingBodiesTick = 0;
+        bool nearMovingBodies = false;
         uint64_t paintRevision = 0;
         std::shared_ptr<opal::Texture> paintTexture;
         std::array<ChunkLod, TerrainData::lodCount> lods;
@@ -601,11 +644,15 @@ class Terrain : public GameObject {
     bool hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const;
     uint64_t drawnHeightRevision = 0;
     uint64_t renderTick = 0;
-    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
+    glm::mat4 selectionModel{0.0f};
+    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level,
+                         const TerrainMeshData &mesh);
+    bool streamChunk(Chunk &chunk, uint32_t level,
+                     MeshStreaming::PassBudget &budget);
     std::shared_ptr<opal::Pipeline> terrainPipeline;
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
-    void updateChunkPaint(Chunk &chunk);
+    void updateChunkPaint(std::span<Chunk *const> chunksToPaint);
     void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                               bool deferred);
     void renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,
