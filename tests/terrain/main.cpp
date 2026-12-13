@@ -240,7 +240,7 @@ class MainScene : public Scene {
     void initialize(Window &window) override {
         Workspace::get().setRootPath(std::string(TEST_PATH) + "/resources");
         const auto heightmap = Workspace::get().createResource(
-            "terrain/alpsHeightmap.png", "Heightmap", ResourceType::Heightmap);
+            "terrain/hillsHeightmap.png", "Heightmap", ResourceType::Heightmap);
 
         camera.movementSpeed = 10.0;
 
@@ -301,14 +301,14 @@ class MainScene : public Scene {
 
         grassClump = Model();
         grassClump.fromResource(Workspace::get().createResource(
-            "private/grassClump.glb", "Grass Clump", ResourceType::Model));
+            "private/grassClump2.glb", "Grass Clump", ResourceType::Model));
         for (const auto &mesh : grassClump.getObjects()) {
             mesh->material.metallic = 0.0f;
             mesh->material.roughness = 0.85f;
             mesh->material.reflectivity = 0.0f;
         }
         grassClump.setPosition(spawn + Position3d{0.0f, 0.0f, 0.0f});
-        grassClump.setScale({0.05f, 0.05f, 0.05f});
+        grassClump.setScale({0.07f, 0.07f, 0.07f});
         window.addObject(&grassClump);
 
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
@@ -332,6 +332,8 @@ class MainScene : public Scene {
                 << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
         }
 
+        window.enableDLSSSuperResolution();
+
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
                      "release mouse, Enter capture mouse, F toggle flight\n";
     }
@@ -347,6 +349,7 @@ int main() {
     settings.title = "Atlas Terrain Walk";
     settings.width = 1200;
     settings.height = 800;
+    settings.renderScale = 0.7;
     settings.mouseCaptured = true;
 
     Window window(settings);
