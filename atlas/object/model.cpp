@@ -1069,7 +1069,7 @@ std::optional<PreparedModelMesh> prepareModelMesh(
             transform * glm::vec4(mesh->mVertices[i].x, mesh->mVertices[i].y,
                                   mesh->mVertices[i].z, 1.0f);
 
-        CoreVertex vertex;
+        auto &vertex = vertices[i];
         if (!vertexSkin.empty()) {
             vertex.joints = vertexSkin[i].joints;
             vertex.weights = vertexSkin[i].weights;
@@ -1159,7 +1159,6 @@ std::optional<PreparedModelMesh> prepareModelMesh(
             vertex.color = Color{1.0f, 1.0f, 1.0f, 1.0f};
         }
 
-        vertices[i] = vertex;
     };
     if (parallelVertices) {
         atlas::detail::Workers::shared().parallelFor(vertices.size(), 8192,
@@ -1372,6 +1371,7 @@ void Model::loadModel(
     atlas::animation::NodeIndex nextNode = 0;
     collectModelMeshes(*scene->mRootNode, *scene, glm::mat4(1.0f), nextNode,
                        meshes);
+    objects.reserve(meshes.size());
     const auto reportMeshes = [&](size_t completed) {
         if (progress) {
             const float fraction = static_cast<float>(completed) / meshes.size();

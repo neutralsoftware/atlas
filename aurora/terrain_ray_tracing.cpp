@@ -1,7 +1,9 @@
 #include "aurora/terrain.h"
+#include "terrain_workers.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace {
@@ -51,12 +53,19 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::getRayTracingMeshes() {
         rayTracingGeometry.paintRevision != data->getPaintRevision() ||
         rayTracingGeometry.layerSettings != settings) {
         constexpr size_t axisCount = 3;
+        constexpr size_t groupCount = maxBiomeLayers * axisCount;
+        constexpr size_t chunksPerBatch = 16;
         constexpr auto unassigned = std::numeric_limits<Index>::max();
-        std::array<std::shared_ptr<CoreObject>, maxBiomeLayers * axisCount> groupedMeshes;
+        struct Geometry {
+            std::vector<CoreVertex> vertices;
+            std::vector<Index> indices;
+        };
+        std::vector<std::array<Geometry, groupCount>> batches(
+            (chunks.size() + chunksPerBatch - 1) / chunksPerBatch);
         const glm::vec2 lastSample(data->getWidth() - 1, data->getHeight() - 1);
-        for (const auto &chunk : chunks) {
+        const auto appendChunk = [&](const Chunk &chunk, auto &groups) {
             const auto mesh = data->generateChunkMesh(chunk.region, lod);
-            std::array<std::vector<Index>, maxBiomeLayers * axisCount> remaps;
+            std::array<std::vector<Index>, groupCount> remaps;
             for (size_t triangle = 0; triangle < mesh.indices.size(); triangle += 3) {
                 const auto &a = mesh.vertices[mesh.indices[triangle]];
                 const auto &b = mesh.vertices[mesh.indices[triangle + 1]];
@@ -98,11 +107,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::getRayTracingMeshes() {
                 const size_t axis = normal.y >= normal.x && normal.y >= normal.z
                     ? 1 : normal.x >= normal.z ? 0 : 2;
                 const size_t group = layerId * axisCount + axis;
-                auto &destination = groupedMeshes[group];
-                if (!destination) {
-                    destination = std::make_shared<CoreObject>();
-                    atlas::gameObjects.erase(static_cast<int>(destination->getId()));
-                }
+                auto &destination = groups[group];
                 auto &remap = remaps[group];
                 if (remap.empty())
                     remap.resize(mesh.vertices.size(), unassigned);
@@ -118,14 +123,49 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::getRayTracingMeshes() {
                         const auto &v = mesh.vertices[source];
                         const TextureCoordinate uv{(axis == 0 ? v.position.z : v.position.x) * tiling,
                                                    (axis == 1 ? v.position.z : v.position.y) * tiling};
-                        mapped = static_cast<Index>(destination->vertices.size());
-                        destination->vertices.emplace_back(v.position, Color::white(), uv, v.normal,
-                                                           tangent, bitangent);
+                        mapped = static_cast<Index>(destination.vertices.size());
+                        destination.vertices.emplace_back(v.position, Color::white(), uv, v.normal,
+                                                          tangent, bitangent);
                     }
-                    destination->indices.push_back(mapped);
+                    destination.indices.push_back(mapped);
                 }
             }
-        }
+        };
+        aurora::TerrainWorkers::get().forRanges(batches.size(), 1, [&](size_t begin, size_t end) {
+            for (size_t batch = begin; batch < end; ++batch) {
+                const auto firstChunk = batch * chunksPerBatch;
+                const auto endChunk = std::min(firstChunk + chunksPerBatch, chunks.size());
+                for (size_t i = firstChunk; i < endChunk; ++i)
+                    appendChunk(chunks[i], batches[batch]);
+            }
+        });
+
+        std::array<Geometry, groupCount> groupedMeshes;
+        aurora::TerrainWorkers::get().forRanges(groupCount, 1, [&](size_t begin, size_t end) {
+            for (size_t group = begin; group < end; ++group) {
+                auto &destination = groupedMeshes[group];
+                size_t vertexCount = 0;
+                size_t indexCount = 0;
+                for (const auto &batch : batches) {
+                    vertexCount += batch[group].vertices.size();
+                    indexCount += batch[group].indices.size();
+                }
+                if (!batches.empty())
+                    destination = std::move(batches.front()[group]);
+                destination.vertices.reserve(vertexCount);
+                destination.indices.reserve(indexCount);
+                for (size_t batch = 1; batch < batches.size(); ++batch) {
+                    auto &source = batches[batch][group];
+                    const auto offset = static_cast<Index>(destination.vertices.size());
+                    destination.vertices.insert(destination.vertices.end(),
+                        std::make_move_iterator(source.vertices.begin()),
+                        std::make_move_iterator(source.vertices.end()));
+                    for (auto index : source.indices)
+                        destination.indices.push_back(index + offset);
+                    source = {};
+                }
+            }
+        });
 
         RayTracingGeometry replacement;
         replacement.owner = this;
@@ -134,8 +174,12 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::getRayTracingMeshes() {
         replacement.lod = lod;
         replacement.layerSettings = settings;
         for (size_t group = 0; group < groupedMeshes.size(); ++group) {
-            if (groupedMeshes[group]) {
-                replacement.meshes.push_back(std::move(groupedMeshes[group]));
+            if (!groupedMeshes[group].indices.empty()) {
+                auto mesh = std::make_shared<CoreObject>();
+                atlas::gameObjects.erase(static_cast<int>(mesh->getId()));
+                mesh->vertices = std::move(groupedMeshes[group].vertices);
+                mesh->indices = std::move(groupedMeshes[group].indices);
+                replacement.meshes.push_back(std::move(mesh));
                 replacement.materialLayers.push_back(group / axisCount);
             }
         }

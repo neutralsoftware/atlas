@@ -354,7 +354,13 @@ float4 resolveVolume(float2 uv)
     float2 texel = uv * dimensions - 0.5;
     float2 base = floor(texel);
     float2 f = frac(texel);
-    float4 position = PositionTexture.SampleLevel(uv, 0);
+    // A filtered world position across a silhouette can lie in empty space.
+    // Read one G-buffer texel even when presenting at a different resolution.
+    uint positionWidth, positionHeight;
+    PositionTexture.GetDimensions(positionWidth, positionHeight);
+    float2 size = float2(positionWidth, positionHeight);
+    float2 center = (clamp(floor(uv * size), 0.0, size - 1.0) + 0.5) / size;
+    float4 position = PositionTexture.SampleLevel(center, 0);
     bool geometry = position.w < 1.0;
     float3 viewPosition = mul(float4(position.xyz, 1.0), uniforms.viewMatrix).xyz;
     float distance = environment.orthographic != 0

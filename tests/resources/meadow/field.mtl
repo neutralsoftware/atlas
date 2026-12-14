@@ -1,0 +1,23 @@
+newmtl leaf
+Kd 0.20 0.39 0.047
+Ns 8
+
+newmtl tip
+Kd 0.44 0.59 0.096
+Ns 8
+
+newmtl gold
+Kd 1 0.56 0.03
+Ns 8
+
+newmtl poppy
+Kd 0.92 0.053 0.016
+Ns 8
+
+newmtl flax
+Kd 0.27 0.34 0.94
+Ns 8
+
+newmtl daisy
+Kd 0.99 0.94 0.81
+Ns 8

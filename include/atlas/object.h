@@ -609,14 +609,13 @@ class CoreObject : public GameObject {
     }
 
     bool isVisible = true;
+    void setLodDistances(float medium, float low, float maximum = 0.0f);
+    uint64_t getInstanceRevision();
 
   private:
     std::shared_ptr<opal::DrawingState> vao;
     std::shared_ptr<opal::Buffer> vbo;
     std::shared_ptr<opal::Buffer> ebo;
-    std::shared_ptr<opal::Buffer> instanceVBO;
-
-    std::vector<Instance> savedInstances;
 
     glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 view = glm::mat4(1.0f);
@@ -640,6 +639,53 @@ class CoreObject : public GameObject {
         uint32_t count;
         RenderBounds bounds;
     };
+    struct LodGeometry {
+        std::shared_ptr<opal::DrawingState> state;
+        uint32_t indexCount = 0;
+    };
+    struct InstanceNode {
+        RenderBounds bounds;
+        size_t first;
+        size_t end;
+        size_t right = 0;
+    };
+    struct InstanceBatch {
+        std::vector<uint32_t> indices;
+        std::shared_ptr<opal::DrawingState> state;
+    };
+    struct InstancePass {
+        glm::mat4 clip;
+        glm::vec3 camera;
+        bool lod = false;
+        bool preserveOrder = false;
+        uint64_t lastUsed = 0;
+        std::array<InstanceBatch, 3> batches;
+    };
+    std::array<float, 3> lodDistances{};
+    glm::vec2 instanceWind{0.0f};
+    float instanceLodSpread = 0.0f;
+    std::array<LodGeometry, 2> lodGeometry{};
+    bool lodGeometryReady = false;
+    std::vector<Instance> savedInstances;
+    std::vector<RenderBounds> instanceBounds;
+    std::vector<uint32_t> instanceOrder;
+    std::vector<InstanceNode> instanceNodes;
+    std::vector<InstancePass> instancePasses;
+    std::optional<long> instanceFrame;
+    uint64_t instanceRevision = 0;
+    uint64_t instancePassTick = 0;
+    std::optional<RenderBounds> localMeshBounds;
+    bool meshBoundsReady = false;
+    void invalidateMeshDraws();
+    void prepareLodGeometry();
+    size_t selectLod(float distanceSquared) const;
+    const InstancePass &prepareInstanceDraws(const glm::mat4 &clip,
+        const glm::vec3 &camera, bool allowLod);
+    void drawInstanceBatches(const std::shared_ptr<opal::CommandBuffer> &commands,
+        const InstancePass &pass) const;
+    std::shared_ptr<opal::DrawingState> createMeshDrawingState(
+        const std::shared_ptr<opal::Buffer> &indexBuffer,
+        const std::shared_ptr<opal::Buffer> &instanceBuffer = {}) const;
     std::optional<RenderBounds> importedRenderBounds;
     std::vector<DrawRange> importedDrawRanges;
     static bool intersectsClipBounds(const glm::mat4 &clipRows,
@@ -652,14 +698,13 @@ class CoreObject : public GameObject {
     bool intersectsRenderFrustum(const glm::mat4 &clipFromWorld) const;
     void renderUsingProgram(float dt,
                             std::shared_ptr<opal::CommandBuffer> commandBuffer,
-                            bool updatePipeline, const ShaderProgram &program);
+                            bool updatePipeline, const ShaderProgram &program,
+                            bool shadowPass = false);
     friend class RenderTarget;
     friend class Skybox;
     friend class Terrain;
     friend class photon::PathTracing;
     friend class photon::GlobalIllumination;
-
-    void updateInstances();
 
   public:
     /**
@@ -881,6 +926,7 @@ class ModelMesh : public CoreObject {
  */
 class Model : public GameObject {
   public:
+    void setLodDistances(float medium, float low, float maximum = 0.0f);
     /**
      * @brief Loads the model from a resource.
      *
@@ -1016,6 +1062,9 @@ class Model : public GameObject {
             obj->material.textureScale = material.textureScale;
             obj->material.textureOffset = material.textureOffset;
             obj->useDeferredRendering = useDeferredRendering;
+            if (lodDistances)
+                obj->setLodDistances((*lodDistances)[0], (*lodDistances)[1],
+                                     (*lodDistances)[2]);
             obj->initialize();
         }
     }
@@ -1110,6 +1159,7 @@ class Model : public GameObject {
 
   private:
     std::vector<std::shared_ptr<CoreObject>> objects;
+    std::optional<std::array<float, 3>> lodDistances;
     std::string directory;
     bool usesGltfTextureCoordinates = false;
     Position3d modelPosition = Position3d::zero();

@@ -2,6 +2,7 @@
 
 #include "atlas/window.h"
 #include "bezel/bezel.h"
+#include "terrain_workers.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -189,9 +190,16 @@ void Terrain::beforePhysics() {
             physics.GetDefaultBroadPhaseLayerFilter(staticLayer),
             physics.GetDefaultLayerFilter(staticLayer));
     };
-    bool complete = true;
-    JPH::BodyIDVector newBodies;
-    JPH::AABox newBounds;
+    struct CollisionUpdate {
+        CollisionState::ChunkBody *chunk;
+        TerrainChunkRegion region;
+        glm::vec3 origin;
+        uint64_t revision;
+        bool exists;
+        bool rebuild;
+        JPH::RefConst<JPH::Shape> shape;
+    };
+    std::vector<CollisionUpdate> updates;
     for (uint32_t row = active.firstRow; row < active.endRow; ++row) {
         for (uint32_t column = active.firstColumn; column < active.endColumn; ++column) {
             auto &chunk = getChunk(column, row);
@@ -205,51 +213,63 @@ void Terrain::beforePhysics() {
             const auto region = data->getChunkRegion(column, row);
             auto origin = data->getSamplePosition(region.x, region.z).toGlm();
             origin.y = 0.0f;
-            const auto position = glm::vec3(model * glm::vec4(origin, 1.0f));
-            const JPH::RVec3 translation(position.x, position.y, position.z);
-
-            JPH::RefConst<JPH::Shape> shape;
-            if (rebuild) {
-                shape = cookTerrainChunk(*data, region, origin, scaleVector);
-                if (shape.GetPtr() == nullptr) {
-                    complete = false;
-                    continue;
-                }
-            }
-
-            if (exists) {
-                const JPH::BodyID bodyId(chunk.body->id.joltId);
-                auto affectedBounds = bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds();
-                if (rebuild)
-                    bodies.SetShape(bodyId, shape.GetPtr(), false, JPH::EActivation::DontActivate);
-                if (transformChanged)
-                    bodies.SetPositionAndRotationWhenChanged(
-                        bodyId, translation, bodyRotation, JPH::EActivation::DontActivate);
-                affectedBounds.Encapsulate(bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds());
-                wake(affectedBounds);
-            } else {
-                auto body = std::make_shared<bezel::Rigidbody>();
-                const JPH::BodyCreationSettings settings(
-                    shape.GetPtr(), translation, bodyRotation, JPH::EMotionType::Static, staticLayer);
-                auto *nativeBody = bodies.CreateBody(settings);
-                if (!nativeBody) {
-                    complete = false;
-                    continue;
-                }
-                const auto bodyId = nativeBody->GetID();
-                body->id = {.joltId = bodyId.GetIndexAndSequenceNumber(),
-                            .atlasId = static_cast<unsigned int>(id)};
-                body->motionType = bezel::MotionType::Static;
-                bezel_jolt::bodyIdToRigidbodyMap[bodyId] = body.get();
-                newBodies.push_back(bodyId);
-                newBounds.Encapsulate(nativeBody->GetWorldSpaceBounds());
-                chunk.body = std::move(body);
-            }
-
-            chunk.body->position = {position.x, position.y, position.z};
-            chunk.body->rotationQuat = orientation;
-            chunk.revision = heightRevision;
+            updates.push_back({&chunk, region, origin, heightRevision, exists, rebuild, {}});
         }
+    }
+
+    aurora::TerrainWorkers::get().forRanges(updates.size(), 2, [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            auto &update = updates[i];
+            if (update.rebuild)
+                update.shape = cookTerrainChunk(*data, update.region, update.origin, scaleVector);
+        }
+    });
+
+    bool complete = true;
+    JPH::BodyIDVector newBodies;
+    JPH::AABox newBounds;
+    for (const auto &update : updates) {
+        auto &chunk = *update.chunk;
+        const auto position = glm::vec3(model * glm::vec4(update.origin, 1.0f));
+        const JPH::RVec3 translation(position.x, position.y, position.z);
+
+        if (update.rebuild && update.shape.GetPtr() == nullptr) {
+            complete = false;
+            continue;
+        }
+
+        if (update.exists) {
+            const JPH::BodyID bodyId(chunk.body->id.joltId);
+            auto affectedBounds = bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds();
+            if (update.rebuild)
+                bodies.SetShape(bodyId, update.shape.GetPtr(), false, JPH::EActivation::DontActivate);
+            if (transformChanged)
+                bodies.SetPositionAndRotationWhenChanged(
+                    bodyId, translation, bodyRotation, JPH::EActivation::DontActivate);
+            affectedBounds.Encapsulate(bodies.GetTransformedShape(bodyId).GetWorldSpaceBounds());
+            wake(affectedBounds);
+        } else {
+            auto body = std::make_shared<bezel::Rigidbody>();
+            const JPH::BodyCreationSettings settings(update.shape.GetPtr(), translation,
+                bodyRotation, JPH::EMotionType::Static, staticLayer);
+            auto *nativeBody = bodies.CreateBody(settings);
+            if (!nativeBody) {
+                complete = false;
+                continue;
+            }
+            const auto bodyId = nativeBody->GetID();
+            body->id = {.joltId = bodyId.GetIndexAndSequenceNumber(),
+                        .atlasId = static_cast<unsigned int>(id)};
+            body->motionType = bezel::MotionType::Static;
+            bezel_jolt::bodyIdToRigidbodyMap[bodyId] = body.get();
+            newBodies.push_back(bodyId);
+            newBounds.Encapsulate(nativeBody->GetWorldSpaceBounds());
+            chunk.body = std::move(body);
+        }
+
+        chunk.body->position = {position.x, position.y, position.z};
+        chunk.body->rotationQuat = orientation;
+        chunk.revision = update.revision;
     }
     if (!newBodies.empty()) {
         const auto count = static_cast<int>(newBodies.size());
