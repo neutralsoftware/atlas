@@ -796,6 +796,10 @@ if (NOT BEZEL_NATIVE)
     target_link_libraries(atlas PUBLIC Jolt::Jolt)
 endif ()
 
+# Hydra calls Atlas ParticleEmitter methods. Declare both sides of the
+# static-library cycle so single-pass linkers rescan the archives.
+target_link_libraries(hydra PRIVATE atlas)
+
 add_library(Atlas::Atlas ALIAS atlas)
 target_include_directories(atlas BEFORE PUBLIC "${SHADER_GENERATED_INCLUDE_DIR}")
 target_include_directories(atlas PUBLIC
