@@ -52,13 +52,30 @@ for species in ("grass", "poppy", "flax", "daisy"):
     else:
         for i in range(4):
             a = i*tau/4
-            face("leaf", point(a, .009, -.03), point(a+tau/4, .009, -.03),
-                 (0, .68, 0))
-        for i in range(9):
-            a = i*tau/9
-            h = .68 + .012*sin(i*3)
-            face(species, (0, .65, 0), point(a-.38, .072, h), point(a+.38, .072, h))
-            face("gold", (0, .679, 0), point(a-.36, .024, .665), point(a+.36, .024, .665))
+            left, right = point(a, .004, -.03), point(a+tau/4, .004, -.03)
+            top = point(a, .003, .66)
+            face("leaf", left, right, top)
+            face("leaf", right, point(a+tau/4, .003, .66), top)
+            y = .17 + .085*i
+            face("leaf", (0, y, 0), point(a-.21, .08, y+.075),
+                 point(a, .15, y+.11))
+            face("leaf", (0, y, 0), point(a, .15, y+.11),
+                 point(a+.21, .08, y+.075))
+        count, radius, cup = {"poppy": (6, .08, .046), "flax": (5, .052, .021),
+                              "daisy": (13, .065, .012)}[species]
+        for i in range(count):
+            a = i*tau/count
+            width = tau*.47/count
+            h = .65 + cup + .006*sin(i*3)
+            left = point(a-width, radius*.73, h)
+            right = point(a+width, radius*.73, h)
+            tip = point(a, radius, h+.003)
+            middle = point(a, radius*.69, h-.009)
+            base = (0, .65, 0)
+            for x, y in [(base,left), (left,tip), (tip,right), (right,base)]:
+                face(species, x, middle, y)
+            face("gold", (0, .67, 0), point(a-tau*.5/count, .018, .661),
+                 point(a+tau*.5/count, .018, .661))
     write_mesh(species, faces)
 
 with wave.open(str(root / "brook.wav"), "wb") as stream:
