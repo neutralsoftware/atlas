@@ -34,8 +34,8 @@ class MainScene : public Scene {
                     v.position = {x, .025f*std::sin(x*.81f + z*1.7f), float(z)};
                     const float wave = -.025f*std::cos(x*.81f + z*1.7f);
                     v.normal = {.81f*wave, 1.f, 1.7f*wave};
-                    v.tangent = {1,0,0};
-                    v.bitangent = {0,0,1};
+                    v.tangent = {1.f,0.f,0.f};
+                    v.bitangent = {0.f,0.f,1.f};
                     v.textureCoordinate = {x, float(z)};
                     const auto i = static_cast<unsigned int>(water.vertices.size());
                     water.vertices.push_back(v);
@@ -123,6 +123,10 @@ class MainScene : public Scene {
         camera.farClip = 3000.f;
         camera.movementSpeed = 14.f;
         window.setCamera(&camera);
+        auto sky = getEnvironment();
+        sky.globalClouds.enabled = true;
+        sky.globalClouds.coverage = .41f;
+        setEnvironment(sky);
         atmosphere.enable();
         atmosphere.cycle = false;
         atmosphere.setTime(16.8f);
