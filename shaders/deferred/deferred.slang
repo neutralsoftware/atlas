@@ -1,6 +1,4 @@
 #if defined(ATLAS_VERTEX)
-#include "utils/matrix.slang"
-
 #include "utils/skinning.slang"
 
 struct UBO
@@ -10,6 +8,7 @@ struct UBO
     row_major float4x4 projection;
     uint isInstanced;
     uint hasSkin;
+    float3 windField;
 };
 
 struct VertexOutput
@@ -68,19 +67,39 @@ VertexOutput vertexMain(VertexInput input)
         finalModel = uniforms.model;
     }
     float4 worldPos = mul(position, finalModel);
+    if (uniforms.isInstanced != 0u && any(uniforms.windField.xy != 0.0))
+    {
+        float2 root = finalModel[3].xz;
+        float height = max(worldPos.y - finalModel[3].y, 0.0);
+        float time = uniforms.windField.z;
+        float gust = sin(dot(root, float2(0.39, 0.21)) - time * 1.8);
+        float flutter = sin(dot(root, float2(1.7, -0.83)) - time * 4.3);
+        worldPos.xz += uniforms.windField.xy * height * saturate(height * 2.0)
+                     * (0.55 + 0.35 * gust + 0.1 * flutter);
+    }
     output.FragPos = worldPos.xyz;
     output.gl_Position = mul(worldPos, (mul(uniforms.view, uniforms.projection)));
     output.TexCoord = input.aTexCoord;
     output.textureUvOffsets = input.textureUvOffsets;
     output.aoUvOffset = input.aoUvOffset;
     output.outColor = input.aColor;
-    row_major float4x4 _81 = transpose(inverseMatrix(mul(skin, finalModel)));
-    row_major float3x3 normalMatrix = float3x3(_81[0].xyz, _81[1].xyz, _81[2].xyz);
-    output.Normal = normalize(mul(input.aNormal, normalMatrix));
+    row_major float4x4 combined = finalModel;
+    if (uniforms.hasSkin != 0u)
+        combined = mul(skin, finalModel);
+    float3 x = combined[0].xyz;
+    float3 y = combined[1].xyz;
+    float3 z = combined[2].xyz;
+    float3 cofactorX = cross(y, z);
+    float determinant = dot(x, cofactorX);
+    float3 normal = determinant == 0.0
+        ? mul(float3x3(x, y, z), input.aNormal)
+        : mul(input.aNormal, float3x3(cofactorX, cross(z, x), cross(x, y))) *
+            (determinant < 0.0 ? -1.0 : 1.0);
+    output.Normal = normalize(normal);
     float3 N = output.Normal;
-    float3 T = mul(mul(float4(input.aTangent, 0.0), skin), finalModel).xyz;
+    float3 T = mul(float4(input.aTangent, 0.0), combined).xyz;
     T = normalize(T - N * dot(T, N));
-    float3 B = mul(mul(float4(input.aBitangent, 0.0), skin), finalModel).xyz;
+    float3 B = mul(float4(input.aBitangent, 0.0), combined).xyz;
     B = cross(N, T) * (dot(cross(N, T), B) < 0.0 ? -1.0 : 1.0);
     TBN = float3x3(float3(T), float3(B), float3(N));
     output.TBN_0 = TBN[0];

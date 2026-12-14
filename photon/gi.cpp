@@ -425,6 +425,14 @@ void photon::GlobalIllumination::updateProbeLayout() {
         collectDdgiObjectsFromQueue(Window::mainWindow->firstRenderables,
                                     seenDdgiObjects, ddgiObjects);
     }
+    // Keep probes local in large scenes. Snap to four cells so a moving
+    // camera does not invalidate temporal irradiance every frame.
+    const float outdoorSpacing = std::max(4.0f, spacing);
+    const auto *camera = Window::mainWindow->getCamera();
+    const auto anchor = [&] {
+        const float stride = 4.f * outdoorSpacing;
+        return glm::round(camera->position.toGlm() / stride) * stride;
+    };
     const uint64_t layoutSignature = hashCombineU64(
         computeDdgiLayoutSignature(ddgiObjects, std::max(0.001f, probeSpacing),
                                    probeSpace->probeResolution, probeSpace->textureBorderSize),
@@ -434,6 +442,18 @@ void photon::GlobalIllumination::updateProbeLayout() {
         irradianceMapPrev != nullptr && distanceMap != nullptr &&
         distanceMapPrev != nullptr && triangleBuffer != nullptr &&
         materialBuffer != nullptr && sceneBLAS != nullptr) {
+        if (cameraRelativeProbes && camera) {
+            const auto origin = anchor() - glm::vec3(7.5f * outdoorSpacing);
+            if (origin != previousOrigin.toGlm()) {
+                // Geometry is unchanged. Reuse its acceleration structures.
+                probeSpace->originWorldSpace = Position3d::fromGlm(origin);
+                clearDdgiTexture(irradianceMap);
+                clearDdgiTexture(irradianceMapPrev);
+                clearDdgiTexture(distanceMap);
+                clearDdgiTexture(distanceMapPrev);
+                frameIndex = 0;
+            }
+        }
         return;
     }
     cachedLayoutSignature = layoutSignature;
@@ -619,7 +639,13 @@ void photon::GlobalIllumination::updateProbeLayout() {
         }
     }
 
-    if (hasGeometry) {
+    cameraRelativeProbes = hasGeometry && camera &&
+        glm::any(glm::greaterThan(boundsMax - boundsMin, glm::vec3(64.f * outdoorSpacing)));
+    if (cameraRelativeProbes) {
+        spacing = outdoorSpacing;
+        boundsMin = anchor() - glm::vec3(8.f * spacing);
+        boundsMax = anchor() + glm::vec3(8.f * spacing);
+    } else if (hasGeometry) {
         glm::vec3 rawExtent = glm::max(boundsMax - boundsMin, glm::vec3(0.0f));
         spacing = std::max(
             spacing,

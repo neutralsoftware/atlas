@@ -293,12 +293,6 @@ void Window::deferredRendering(
         : (features & photon::Transmission) != 0 ? 6 : 4;
 #endif
     this->gBuffer->getFramebuffer()->setDrawBuffers(attachments);
-    commandBuffer->beginPass(gBufferRenderPass);
-
-    this->gBuffer->bind();
-    this->gBuffer->getFramebuffer()->setViewport(
-        0, 0, this->gBuffer->getWidth(), this->gBuffer->getHeight());
-    commandBuffer->clear(0.0f, 0.0f, 0.0f, 1.0f, 1.0f);
 
     std::unordered_set<Renderable *> activeDeferredRenderables;
     std::vector<Renderable *> orderedDeferredRenderables;
@@ -307,7 +301,7 @@ void Window::deferredRendering(
     orderedDeferredRenderables.reserve(this->renderables.size() +
                                        this->firstRenderables.size());
 
-    auto collectDeferredRenderable = [&](Renderable *obj) {
+    auto collectDeferredRenderable = [&](auto &&collect, Renderable *obj) -> void {
         if (obj == nullptr || obj->editorOnly) {
             return;
         }
@@ -343,14 +337,18 @@ void Window::deferredRendering(
         }
         if (activeDeferredRenderables.insert(obj).second) {
             orderedDeferredRenderables.push_back(obj);
+            if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
+                for (const auto &mesh : terrain->prepareVegetation(camera->position))
+                    collect(collect, mesh.get());
+            }
         }
     };
 
     for (auto *obj : this->firstRenderables) {
-        collectDeferredRenderable(obj);
+        collectDeferredRenderable(collectDeferredRenderable, obj);
     }
     for (auto *obj : this->renderables) {
-        collectDeferredRenderable(obj);
+        collectDeferredRenderable(collectDeferredRenderable, obj);
     }
 
     for (auto it = deferredPrograms.begin(); it != deferredPrograms.end();) {
@@ -368,6 +366,12 @@ void Window::deferredRendering(
             ++it;
         }
     }
+
+    commandBuffer->beginPass(gBufferRenderPass);
+    this->gBuffer->bind();
+    this->gBuffer->getFramebuffer()->setViewport(
+        0, 0, this->gBuffer->getWidth(), this->gBuffer->getHeight());
+    commandBuffer->clear(0.0f, 0.0f, 0.0f, 1.0f, 1.0f);
 
     const glm::mat4 deferredView = this->camera->calculateViewMatrix();
     const glm::mat4 deferredProjection = calculateProjectionMatrix();

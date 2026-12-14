@@ -9,6 +9,7 @@ struct TerrainLayer
     float4 pbr;
     float4 emissionNormal;
     float4 detailMaps;
+    float hasPackedPBR;
 };
 
 struct TerrainParameters
@@ -18,6 +19,7 @@ struct TerrainParameters
     TerrainLayer layer2;
     TerrainLayer layer3;
     float4 paintUV;
+    float hasPaint;
     float3 ambient;
     float3 directColor;
     float3 lightDirection;
@@ -55,7 +57,17 @@ struct TerrainSurface
     float3 perturbation;
 };
 
-float sampleTerrainScalar(Texture2D<float4> map, float2 uv, float2 dx, float2 dy)
+typedef Texture2D<float4> TerrainScalarMap;
+
+#if defined(ATLAS_BACKEND_VULKAN)
+[[vk::binding(31, 2)]] SamplerState terrainScalarSampler;
+
+float sampleTerrainScalar(TerrainScalarMap map, float2 uv, float2 dx, float2 dy)
+{
+    return map.SampleGrad(terrainScalarSampler, uv, dx, dy).r;
+}
+#else
+float sampleTerrainScalar(TerrainScalarMap map, float2 uv, float2 dx, float2 dy)
 {
     uint width, height, levels;
     map.GetDimensions(0, width, height, levels);
@@ -75,8 +87,9 @@ float sampleTerrainScalar(Texture2D<float4> map, float2 uv, float2 dx, float2 dy
                       map.Load(int3(upper, mip)).r, blend.x);
     return lerp(low, high, blend.y);
 }
+#endif
 
-float sampleTerrainScalarTriplanar(Texture2D<float4> map, float3 uv,
+float sampleTerrainScalarTriplanar(TerrainScalarMap map, float3 uv,
                                    float3 dx, float3 dy, float3 weights)
 {
     float value = 0.0;
@@ -91,8 +104,8 @@ float sampleTerrainScalarTriplanar(Texture2D<float4> map, float3 uv,
 
 void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
                      Sampler2D albedoMap, Sampler2D pbrMap, Sampler2D normalMap,
-                     Texture2D<float4> metallicMap, Texture2D<float4> roughnessMap,
-                     Texture2D<float4> aoMap, Texture2D<float4> displacementMap,
+                     TerrainScalarMap metallicMap, TerrainScalarMap roughnessMap,
+                     TerrainScalarMap aoMap, TerrainScalarMap displacementMap,
                      float weight, float3 triplanar, float3 normal, float3 viewDirection,
                      float3 position,
                      float3 positionDx, float3 positionDy)
@@ -104,12 +117,14 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     float3 dx = positionDx * layer.mapping.x;
     float3 dy = positionDy * layer.mapping.x;
     if (layer.detailMaps.w > 0.0) {
-        float facing = dot(viewDirection, normal);
-        float3 tangentView = viewDirection - normal * facing;
         float fade = 1.0 - smoothstep(0.05, 0.20, max(length(dx), length(dy)));
-        float3 offset = tangentView * (layer.detailMaps.w * fade / max(facing, 0.25));
-        float height = sampleTerrainScalarTriplanar(displacementMap, uv, dx, dy, triplanar);
-        uv += offset * (height - 1.0);
+        if (fade > 0.0) {
+            float facing = dot(viewDirection, normal);
+            float3 tangentView = viewDirection - normal * facing;
+            float3 offset = tangentView * (layer.detailMaps.w * fade / max(facing, 0.25));
+            float height = sampleTerrainScalarTriplanar(displacementMap, uv, dx, dy, triplanar);
+            uv += offset * (height - 1.0);
+        }
     }
     float3 albedo = float3(1.0);
     if (layer.mapping.w > 0.0) {
@@ -117,9 +132,12 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
                  albedoMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
                  albedoMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
     }
-    float3 orm = pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
-                 pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
-                 pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+    float3 orm = float3(1.0);
+    if (layer.hasPackedPBR > 0.0) {
+        orm = pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
+              pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
+              pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+    }
     if (layer.detailMaps.x > 0.0)
         orm.x = sampleTerrainScalarTriplanar(aoMap, uv, dx, dy, triplanar);
     if (layer.detailMaps.y > 0.0)

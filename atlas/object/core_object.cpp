@@ -252,11 +252,13 @@ void CoreObject::attachVertices(const std::vector<CoreVertex> &newVertices) {
     vertices = newVertices;
     importedRenderBounds.reset();
     importedDrawRanges.clear();
+    invalidateMeshDraws();
 }
 
 void CoreObject::attachIndices(const std::vector<Index> &newIndices) {
     indices = newIndices;
     importedDrawRanges.clear();
+    invalidateMeshDraws();
 }
 
 void CoreObject::setPosition(const Position3d &newPosition) {
@@ -418,21 +420,20 @@ void CoreObject::initialize() {
         throw std::runtime_error("No vertices attached to the object");
     }
 
-    if (vao == nullptr) {
-        vao = opal::DrawingState::create(nullptr);
-    }
+    invalidateMeshDraws();
 
     vbo = opal::Buffer::create(
         opal::BufferUsage::VertexBuffer, vertices.size() * sizeof(CoreVertex),
         vertices.data(), opal::MemoryUsageType::CPUToGPU, id);
 
+    ebo.reset();
     if (!indices.empty()) {
         ebo = opal::Buffer::create(
             opal::BufferUsage::IndexArray, indices.size() * sizeof(Index),
             indices.data(), opal::MemoryUsageType::CPUToGPU, id);
     }
 
-    vao->setBuffers(vbo, ebo);
+    vao = createMeshDrawingState(ebo);
 
     if (this->pipeline == nullptr) {
         this->pipeline = opal::Pipeline::create();
@@ -461,45 +462,42 @@ void CoreObject::initialize() {
     vertexBinding = opal::VertexBinding{(unsigned int)layoutDescriptors[0].stride,
                                         opal::VertexBindingInputRate::Vertex};
 
-    std::vector<opal::VertexAttributeBinding> attributeBindings;
-    attributeBindings.reserve(vertexAttributes.size());
-    for (const auto &attribute : vertexAttributes) {
-        attributeBindings.push_back({attribute, vbo});
-    }
-    vao->configureAttributes(attributeBindings);
-
-    std::size_t vec4Size = sizeof(glm::vec4);
-    for (unsigned int i = 0; i < 4; ++i) {
-        vertexAttributes.push_back(opal::VertexAttribute{
-            .name = "instanceModel" + std::to_string(i),
-            .type = opal::VertexAttributeType::Float,
-            .offset = static_cast<unsigned int>(i * vec4Size),
-            .location = static_cast<unsigned int>(6 + i),
-            .normalized = false,
-            .size = 4,
-            .stride = static_cast<unsigned int>(sizeof(glm::mat4)),
-            .inputRate = opal::VertexBindingInputRate::Instance,
-            .divisor = 1});
-    }
-
-    if (!instances.empty()) {
-        std::vector<glm::mat4> modelMatrices;
-        for (auto &instance : instances) {
-            instance.updateModelMatrix();
-            modelMatrices.push_back(instance.getModelMatrix());
-        }
-
-        instanceVBO = opal::Buffer::create(opal::BufferUsage::GeneralPurpose,
-                                           instances.size() * sizeof(glm::mat4),
-                                           modelMatrices.data(),
-                                           opal::MemoryUsageType::CPUToGPU, id);
-        auto instanceBindings = makeInstanceAttributeBindings(instanceVBO);
-        vao->configureAttributes(instanceBindings);
-    }
+    for (const auto &binding : makeInstanceAttributeBindings({}))
+        vertexAttributes.push_back(binding.attribute);
 
     this->pipeline->setVertexAttributes(vertexAttributes, vertexBinding);
 
     vao->unbind();
+    prepareLodGeometry();
+}
+
+std::shared_ptr<opal::DrawingState> CoreObject::createMeshDrawingState(
+    const std::shared_ptr<opal::Buffer> &indexBuffer,
+    const std::shared_ptr<opal::Buffer> &instanceBuffer) const {
+    auto state = opal::DrawingState::create(vbo, indexBuffer);
+#ifdef OPENGL
+    std::vector<opal::VertexAttributeBinding> bindings;
+    for (const auto &attr : CoreVertex::getLayoutDescriptors()) {
+        bindings.push_back({{
+            .name = attr.name,
+            .type = attr.type,
+            .offset = static_cast<unsigned int>(attr.offset),
+            .location = static_cast<unsigned int>(attr.layoutPos),
+            .normalized = attr.normalized,
+            .size = static_cast<unsigned int>(attr.size),
+            .stride = static_cast<unsigned int>(attr.stride),
+            .inputRate = opal::VertexBindingInputRate::Vertex,
+        }, vbo});
+    }
+    if (instanceBuffer) {
+        auto instanceBindings = makeInstanceAttributeBindings(instanceBuffer);
+        bindings.insert(bindings.end(), instanceBindings.begin(), instanceBindings.end());
+    }
+    state->configureAttributes(bindings);
+#else
+    state->instanceBuffer = instanceBuffer;
+#endif
+    return state;
 }
 
 std::optional<std::shared_ptr<opal::Pipeline>> CoreObject::getPipeline() {
@@ -574,6 +572,9 @@ void CoreObject::drawDecal(
         return it == textures.end() ? nullptr : &*it;
     };
     auto &target = *decalPipeline;
+    const auto *instancePass = instances.empty() ? nullptr :
+        &prepareInstanceDraws(decalProjection * decalView,
+                              glm::vec3(glm::inverse(decalView)[3]), false);
     target.bind();
     const auto *color = findTexture(TextureType::Color);
     const auto *opacity = findTexture(TextureType::Opacity);
@@ -593,10 +594,6 @@ void CoreObject::drawDecal(
     target.setUniform1f("decalOffset", decalOffset);
     bindSkin(target);
     target.setUniform1i("isInstanced", !instances.empty());
-    if (!instances.empty() && instances != savedInstances) {
-        updateInstances();
-        savedInstances = instances;
-    }
     target.setUniform4f("decalTint", material.albedo.r, material.albedo.g,
                         material.albedo.b, material.albedo.a);
     target.setUniform2f("decalTextureScale", material.textureScale[0],
@@ -608,13 +605,16 @@ void CoreObject::drawDecal(
     bindTexture("decalColor", color, 0);
     bindTexture("decalOpacity", opacity, 1);
 
-    const auto instanceCount = std::max<size_t>(1, instances.size());
-    commands->bindDrawingState(vao);
     commands->bindPipeline(decalPipeline);
-    if (indices.empty())
-        commands->draw(vertices.size(), instanceCount, 0, 0, id);
-    else
-        commands->drawIndexed(indices.size(), instanceCount, 0, 0, 0, id);
+    if (instancePass) {
+        drawInstanceBatches(commands, *instancePass);
+    } else {
+        commands->bindDrawingState(vao);
+        if (indices.empty())
+            commands->draw(vertices.size(), 1, 0, 0, id);
+        else
+            commands->drawIndexed(indices.size(), 1, 0, 0, 0, id);
+    }
     commands->unbindDrawingState();
 }
 
@@ -630,7 +630,12 @@ bool CoreObject::intersectsClipBounds(const glm::mat4 &rows,
     const auto center = bounds.minimum * 0.5f + bounds.maximum * 0.5f;
     const auto extent = bounds.maximum * 0.5f - bounds.minimum * 0.5f;
     for (int axis = 0; axis < 3; ++axis) {
-        const glm::vec4 sides[] = {rows[3] + rows[axis], rows[3] - rows[axis]};
+        glm::vec4 lower = rows[3] + rows[axis];
+#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
+        if (axis == 2)
+            lower = rows[2];
+#endif
+        const glm::vec4 sides[] = {lower, rows[3] - rows[axis]};
         for (const auto &plane : sides) {
             if (glm::dot(plane, glm::vec4(center, 1.0f)) +
                     glm::dot(glm::abs(glm::vec3(plane)), extent) <
@@ -649,12 +654,58 @@ void CoreObject::render(float dt,
 
 void CoreObject::renderUsingProgram(
     float dt, std::shared_ptr<opal::CommandBuffer> commandBuffer,
-    bool updatePipeline, const ShaderProgram &program) {
+    bool updatePipeline, const ShaderProgram &program, bool shadowPass) {
     if (!isVisible || isDecal()) {
         return;
     }
     if (program.programId == 0) {
         atlas_error("Shader program not compiled.");
+        return;
+    }
+
+    prepareLodGeometry();
+    auto *window = Window::mainWindow;
+    const auto *camera = window ? window->getCamera() : nullptr;
+    const bool instanced = !instances.empty() &&
+        std::ranges::find(program.capabilities, ShaderCapability::Instances) !=
+            program.capabilities.end();
+    const auto eye = shadowPass && camera ? camera->position.toGlm()
+        : instanced || lodDistances[0] > 0.0f ? glm::vec3(glm::inverse(view)[3]) : glm::vec3(0);
+    const InstancePass *instancePass = nullptr;
+    size_t lod = 0;
+    if (instanced) {
+        instancePass = &prepareInstanceDraws(projection * view, eye, true);
+        if (std::ranges::all_of(instancePass->batches, [](const auto &batch) { return !batch.state; }))
+            return;
+    } else if (lodDistances[0] > 0.0f) {
+        const auto offset = glm::vec3(model[3]) - eye;
+        const auto distance = glm::dot(offset, offset);
+        if (lodDistances[2] > 0.0f && distance > lodDistances[2] * lodDistances[2])
+            return;
+        lod = selectLod(distance);
+    }
+
+    if (shadowPass && pipeline) {
+        pipeline->setUniform1i("isInstanced", instanced);
+        pipeline->setUniformMat4f("model", model);
+        pipeline->setUniformMat4f("view", view);
+        pipeline->setUniformMat4f("projection", projection);
+        bindSkin(*pipeline);
+        commandBuffer->bindPipeline(pipeline);
+        if (instancePass) {
+            drawInstanceBatches(commandBuffer, *instancePass);
+        } else if (lod != 0) {
+            const auto &geometry = lodGeometry[lod - 1];
+            commandBuffer->bindDrawingState(geometry.state);
+            commandBuffer->drawIndexed(geometry.indexCount, 1, 0, 0, 0, id);
+        } else {
+            commandBuffer->bindDrawingState(vao);
+            if (indices.empty())
+                commandBuffer->draw(vertices.size(), 1, 0, 0, id);
+            else
+                commandBuffer->drawIndexed(indices.size(), 1, 0, 0, 0, id);
+        }
+        commandBuffer->unbindDrawingState();
         return;
     }
 
@@ -665,8 +716,24 @@ void CoreObject::renderUsingProgram(
                                          Window::mainWindow->device != nullptr
                                      ? Window::mainWindow->device->frameCount
                                      : 0;
-        debugPacket.triangleCount = static_cast<uint32_t>(
-            indices.empty() ? vertices.size() / 3 : indices.size() / 3);
+        const auto fullIndexCount = indices.empty() ? vertices.size() : indices.size();
+        if (instancePass) {
+            debugPacket.drawCallsForObject = 0;
+            uint64_t triangles = 0;
+            for (size_t i = 0; i < instancePass->batches.size(); ++i) {
+                const auto count = instancePass->batches[i].indices.size();
+                if (count == 0)
+                    continue;
+                ++debugPacket.drawCallsForObject;
+                triangles += (i == 0 ? fullIndexCount : lodGeometry[i - 1].indexCount) /
+                             3 * static_cast<uint64_t>(count);
+            }
+            debugPacket.triangleCount = static_cast<uint32_t>(
+                std::min<uint64_t>(triangles, std::numeric_limits<uint32_t>::max()));
+        } else {
+            debugPacket.triangleCount = static_cast<uint32_t>(
+                (lod == 0 ? fullIndexCount : lodGeometry[lod - 1].indexCount) / 3);
+        }
         debugPacket.vertexBufferSizeMb =
             static_cast<float>(sizeof(CoreVertex) * vertices.size()) /
             (1024.0f * 1024.0f);
@@ -691,8 +758,10 @@ void CoreObject::renderUsingProgram(
             "Pipeline not created - call refreshPipeline() first");
     }
 
-    this->pipeline->setUniform1i("isInstanced", 0);
-    this->pipeline->setUniformBool("isInstanced", false);
+    this->pipeline->setUniform1i("isInstanced", instanced);
+    if (instanced)
+        this->pipeline->setUniform3f("windField", instanceWind.x, instanceWind.y,
+                                    window ? window->getTime() : 0.0f);
     bindSkin(*this->pipeline);
     this->pipeline->setUniformMat4f("model", model);
     this->pipeline->setUniformMat4f("view", view);
@@ -1088,35 +1157,21 @@ void CoreObject::renderUsingProgram(
                                      scene->environment.rimLight.color.b);
     }
 
-    if (std::find(program.capabilities.begin(),
-                  program.capabilities.end(),
-                  ShaderCapability::Instances) !=
-            program.capabilities.end() &&
-        !instances.empty()) {
-        if (this->instances != this->savedInstances) {
-            updateInstances();
-            this->savedInstances = this->instances;
-        }
-        this->pipeline->setUniform1i("isInstanced", 1);
-        this->pipeline->setUniformBool("isInstanced", true);
-
-        if (!indices.empty()) {
-            commandBuffer->bindDrawingState(vao);
-            commandBuffer->bindPipeline(this->pipeline);
-            commandBuffer->drawIndexed(indices.size(), instances.size(), 0, 0,
-                                       0, id);
-            commandBuffer->unbindDrawingState();
-            return;
-        }
-        commandBuffer->bindDrawingState(vao);
+    if (instancePass) {
         commandBuffer->bindPipeline(this->pipeline);
-        commandBuffer->draw(vertices.size(), instances.size(), 0, 0, id);
+        drawInstanceBatches(commandBuffer, *instancePass);
+        commandBuffer->unbindDrawingState();
+        return;
+    }
+    if (lod != 0) {
+        const auto &geometry = lodGeometry[lod - 1];
+        commandBuffer->bindDrawingState(geometry.state);
+        commandBuffer->bindPipeline(this->pipeline);
+        commandBuffer->drawIndexed(geometry.indexCount, 1, 0, 0, 0, id);
         commandBuffer->unbindDrawingState();
         return;
     }
 
-    this->pipeline->setUniform1i("isInstanced", 0);
-    this->pipeline->setUniformBool("isInstanced", false);
     if (!indices.empty()) {
         commandBuffer->bindDrawingState(vao);
         commandBuffer->bindPipeline(this->pipeline);
@@ -1175,7 +1230,6 @@ CoreObject CoreObject::clone() const {
     newObject.vao = nullptr;
     newObject.vbo = nullptr;
     newObject.ebo = nullptr;
-    newObject.instanceVBO = nullptr;
     newObject.shaderProgram = this->shaderProgram;
     newObject.pipeline = this->pipeline;
 
@@ -1192,6 +1246,7 @@ void CoreObject::updateVertices() {
 
     importedRenderBounds.reset();
     importedDrawRanges.clear();
+    invalidateMeshDraws();
     vbo->bind();
     vbo->updateData(0, vertices.size() * sizeof(CoreVertex), vertices.data());
     vbo->unbind();
@@ -1249,34 +1304,6 @@ void CoreObject::makeEmissive(Scene *scene, Color emissionColor,
         AtlasVertexShader::Color, AtlasFragmentShader::Color));
 
     scene->addLight(light.get());
-}
-
-void CoreObject::updateInstances() {
-    if (instances.empty()) {
-        return;
-    }
-
-    if (this->instanceVBO == nullptr) {
-        instanceVBO =
-            opal::Buffer::create(opal::BufferUsage::GeneralPurpose,
-                                 instances.size() * sizeof(glm::mat4), nullptr,
-                                 opal::MemoryUsageType::CPUToGPU, id);
-        auto instanceBindings = makeInstanceAttributeBindings(instanceVBO);
-        vao->configureAttributes(instanceBindings);
-    }
-
-    std::vector<glm::mat4> modelMatrices;
-    modelMatrices.reserve(instances.size());
-
-    for (auto &instance : instances) {
-        instance.updateModelMatrix();
-        modelMatrices.push_back(instance.getModelMatrix());
-    }
-
-    instanceVBO->bind(id);
-    instanceVBO->updateData(0, instances.size() * sizeof(glm::mat4),
-                            modelMatrices.data());
-    instanceVBO->unbind(id);
 }
 
 void Instance::updateModelMatrix() {

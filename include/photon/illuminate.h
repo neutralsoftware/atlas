@@ -396,6 +396,7 @@ class GlobalIllumination {
     int frameIndex = 0;
     /** @brief Cached hash to detect when probe layout must be rebuilt. */
     uint64_t cachedLayoutSignature = 0;
+    bool cameraRelativeProbes = false;
     /** @brief Indicates whether cachedLayoutSignature contains valid data. */
     bool hasCachedLayoutSignature = false;
 #endif

@@ -15,6 +15,9 @@ struct TerrainVertexInput
     [[vk::location(2)]] float2 uv : TEXCOORD2;
     [[vk::location(4)]] float3 morphNormal : TEXCOORD4;
     [[vk::location(3)]] float3 morphTarget : TEXCOORD3;
+#if defined(ATLAS_BACKEND_VULKAN)
+    uint vertexIndex : SV_VertexID;
+#endif
 };
 
 struct TerrainTransform
@@ -24,22 +27,39 @@ struct TerrainTransform
     row_major float4x4 projection;
     float2 inverseExtent;
     float morph;
+#if defined(ATLAS_BACKEND_VULKAN)
+    int verticesPerChunk;
+#endif
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<TerrainTransform> terrainTransform;
+#if defined(ATLAS_BACKEND_VULKAN)
+struct TerrainMorphs
+{
+    float4 values[8];
+};
+[[vk::binding(1, 0)]] ConstantBuffer<TerrainMorphs> terrainMorphs;
+#endif
 
 [shader("vertex")]
 TerrainVaryings vertexMain(TerrainVertexInput input)
 {
     TerrainVaryings output;
-    float3 position = lerp(input.position, input.morphTarget, terrainTransform.morph);
+    float morph = terrainTransform.morph;
+#if defined(ATLAS_BACKEND_VULKAN)
+    if (terrainTransform.verticesPerChunk > 0) {
+        uint slot = input.vertexIndex / uint(terrainTransform.verticesPerChunk);
+        morph = terrainMorphs.values[slot / 4][slot % 4];
+    }
+#endif
+    float3 position = lerp(input.position, input.morphTarget, morph);
     float4 worldPosition = mul(float4(position, 1.0), terrainTransform.model);
     float4 viewPosition = mul(worldPosition, terrainTransform.view);
     output.position = mul(viewPosition, terrainTransform.projection);
     output.uv = input.uv + (position.xz - input.position.xz) * terrainTransform.inverseExtent;
     output.localPosition = position;
     output.worldPosition = worldPosition.xyz;
-    output.localNormal = lerp(input.normal, input.morphNormal, terrainTransform.morph);
+    output.localNormal = lerp(input.normal, input.morphNormal, morph);
     return output;
 }
 #endif
@@ -65,22 +85,22 @@ TerrainVaryings vertexMain(TerrainVertexInput input)
 [[vk::binding(13, 2)]] Sampler2D terrainNormal2;
 [[vk::binding(14, 2)]] Sampler2D terrainNormal3;
 
-[[vk::binding(15, 2)]] Texture2D<float4> terrainMetallic0;
-[[vk::binding(16, 2)]] Texture2D<float4> terrainMetallic1;
-[[vk::binding(17, 2)]] Texture2D<float4> terrainMetallic2;
-[[vk::binding(18, 2)]] Texture2D<float4> terrainMetallic3;
-[[vk::binding(19, 2)]] Texture2D<float4> terrainRoughness0;
-[[vk::binding(20, 2)]] Texture2D<float4> terrainRoughness1;
-[[vk::binding(21, 2)]] Texture2D<float4> terrainRoughness2;
-[[vk::binding(22, 2)]] Texture2D<float4> terrainRoughness3;
-[[vk::binding(23, 2)]] Texture2D<float4> terrainAO0;
-[[vk::binding(24, 2)]] Texture2D<float4> terrainAO1;
-[[vk::binding(25, 2)]] Texture2D<float4> terrainAO2;
-[[vk::binding(26, 2)]] Texture2D<float4> terrainAO3;
-[[vk::binding(27, 2)]] Texture2D<float4> terrainDisplacement0;
-[[vk::binding(28, 2)]] Texture2D<float4> terrainDisplacement1;
-[[vk::binding(29, 2)]] Texture2D<float4> terrainDisplacement2;
-[[vk::binding(30, 2)]] Texture2D<float4> terrainDisplacement3;
+[[vk::binding(15, 2)]] TerrainScalarMap terrainMetallic0;
+[[vk::binding(16, 2)]] TerrainScalarMap terrainMetallic1;
+[[vk::binding(17, 2)]] TerrainScalarMap terrainMetallic2;
+[[vk::binding(18, 2)]] TerrainScalarMap terrainMetallic3;
+[[vk::binding(19, 2)]] TerrainScalarMap terrainRoughness0;
+[[vk::binding(20, 2)]] TerrainScalarMap terrainRoughness1;
+[[vk::binding(21, 2)]] TerrainScalarMap terrainRoughness2;
+[[vk::binding(22, 2)]] TerrainScalarMap terrainRoughness3;
+[[vk::binding(23, 2)]] TerrainScalarMap terrainAO0;
+[[vk::binding(24, 2)]] TerrainScalarMap terrainAO1;
+[[vk::binding(25, 2)]] TerrainScalarMap terrainAO2;
+[[vk::binding(26, 2)]] TerrainScalarMap terrainAO3;
+[[vk::binding(27, 2)]] TerrainScalarMap terrainDisplacement0;
+[[vk::binding(28, 2)]] TerrainScalarMap terrainDisplacement1;
+[[vk::binding(29, 2)]] TerrainScalarMap terrainDisplacement2;
+[[vk::binding(30, 2)]] TerrainScalarMap terrainDisplacement3;
 
 TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 worldNormal)
 {
@@ -100,7 +120,9 @@ TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 
                      terrainCoverage(terrain.layer2, height, slope, climate));
     automatic = lerp(automatic, float4(0.0, 0.0, 0.0, 1.0),
                      terrainCoverage(terrain.layer3, height, slope, climate));
-    float4 paint = terrainPaint.Sample(input.uv * terrain.paintUV.xy + terrain.paintUV.zw);
+    float4 paint = float4(0.0);
+    if (terrain.hasPaint > 0.0)
+        paint = terrainPaint.Sample(input.uv * terrain.paintUV.xy + terrain.paintUV.zw);
     paint *= float4(terrain.layer0.tint.a, terrain.layer1.tint.a,
                     terrain.layer2.tint.a, terrain.layer3.tint.a);
     float coverage = dot(paint, float4(1.0));

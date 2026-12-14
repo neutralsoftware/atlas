@@ -19,10 +19,14 @@
 #include "aurora/procedural.h"
 #include "opal/opal.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -228,6 +232,32 @@ struct TerrainDataDescriptor {
     float initialHeight = 0.0f;
 };
 
+struct VegetationZone {
+    glm::vec2 minimum{0.0f};
+    glm::vec2 maximum{0.0f};
+    float densityMultiplier = 1.0f;
+};
+
+struct Vegetation {
+    Resource model;
+    float density = 0.25f;
+    float renderDistance = 64.0f;
+    glm::vec2 scaleRange{1.0f};
+    glm::vec2 elevationRange{-std::numeric_limits<float>::max(),
+                             std::numeric_limits<float>::max()};
+    float maximumSlope = 90.0f;
+    float heightOffset = 0.0f;
+    uint32_t seed = 0;
+    size_t maxInstances = 16384;
+    bool randomYaw = true;
+    bool alignToSlope = false;
+    bool castsShadows = false;
+    std::optional<glm::vec2> lodDistances;
+    std::vector<VegetationZone> zones;
+    // Horizontal deflection per metre of stem in the deferred pass.
+    glm::vec2 wind{0.0f};
+};
+
 class TerrainData {
   public:
     explicit TerrainData(const TerrainDataDescriptor &descriptor = {});
@@ -278,6 +308,9 @@ class TerrainData {
     TerrainMeshData generateMesh() const;
 
   private:
+    friend class Terrain;
+    std::shared_ptr<std::shared_mutex> streamingMutex =
+        std::make_shared<std::shared_mutex>();
     uint32_t width;
     uint32_t height;
 
@@ -341,6 +374,11 @@ class Terrain : public GameObject {
     std::shared_ptr<TerrainData> generateData() const;
     void prepareData();
     void replaceData(std::shared_ptr<TerrainData> replacement);
+    size_t addVegetation(Vegetation layer);
+    void setVegetation(size_t layer, Vegetation replacement);
+    void clearVegetation();
+    std::span<const Vegetation> getVegetation() const { return vegetation; }
+    std::span<const std::shared_ptr<CoreObject>> prepareVegetation(const Position3d &camera);
     void beforePhysics() override;
     void onRemovedFromWorld() override;
 
@@ -538,6 +576,31 @@ class Terrain : public GameObject {
     const TerrainData &getData() const { return *data; }
 
   private:
+    std::vector<Vegetation> vegetation;
+    struct VegetationCache {
+        struct Layer {
+            std::vector<std::shared_ptr<CoreObject>> meshes;
+            glm::vec2 anchor{0.0f};
+            bool populated = false;
+        };
+        std::vector<Layer> layers;
+        std::vector<std::shared_ptr<CoreObject>> activeMeshes;
+        glm::mat4 transform{0.0f};
+        uint64_t revision = 0;
+
+        VegetationCache() = default;
+        VegetationCache(const VegetationCache &) {}
+        VegetationCache &operator=(const VegetationCache &other) {
+            if (this != &other) {
+                layers.clear();
+                activeMeshes.clear();
+                transform = glm::mat4(0.0f);
+                revision = 0;
+            }
+            return *this;
+        }
+    } vegetationCache;
+
     struct CollisionFocus {
         glm::vec3 center;
         float radius;
@@ -575,13 +638,59 @@ class Terrain : public GameObject {
         void clear();
     } collision;
 
+    static constexpr uint32_t chunksPerDrawPage = 32;
+    struct ChunkDrawPage {
+        std::shared_ptr<opal::DrawingState> state;
+        uint32_t vertexStride;
+        uint32_t indexStride;
+        uint32_t nextSlot = 0;
+    };
+    std::array<std::weak_ptr<ChunkDrawPage>, TerrainData::lodCount> uploadPages;
+
     struct ChunkLod {
         std::shared_ptr<opal::DrawingState> state;
         uint32_t vertexCount = 0;
         uint32_t indexCount = 0;
         uint64_t revision = 0;
         uint64_t lastUsed = 0;
+        std::shared_ptr<ChunkDrawPage> page;
+        uint32_t firstIndex = 0;
     };
+
+    struct MeshStreaming {
+        struct Request {
+            std::shared_ptr<const TerrainData> source;
+            TerrainChunkRegion region;
+            uint32_t level;
+            uint64_t revision;
+        };
+        struct Job {
+            std::future<std::optional<TerrainMeshData>> mesh;
+            std::shared_ptr<const Request> request;
+            uint64_t keepUntil;
+        };
+        struct PassBudget {
+            uint32_t requests = 0;
+            uint32_t uploads = 0;
+            bool shadow = false;
+            std::chrono::steady_clock::duration uploadTime{};
+        };
+
+        std::unordered_map<size_t, Job> jobs;
+        std::optional<long> frame;
+        std::array<PassBudget, 2> budgets{};
+
+        MeshStreaming() = default;
+        MeshStreaming(const MeshStreaming &) {}
+        MeshStreaming &operator=(const MeshStreaming &other) {
+            if (this != &other) {
+                jobs.clear();
+                frame.reset();
+                budgets = {};
+            }
+            return *this;
+        }
+    } meshStreaming;
 
     struct Chunk {
         TerrainChunkRegion region;
@@ -589,6 +698,8 @@ class Terrain : public GameObject {
         glm::vec3 maximum;
         uint64_t boundsRevision = 0;
         bool boundsReady = false;
+        uint64_t movingBodiesTick = 0;
+        bool nearMovingBodies = false;
         uint64_t paintRevision = 0;
         std::shared_ptr<opal::Texture> paintTexture;
         std::array<ChunkLod, TerrainData::lodCount> lods;
@@ -601,11 +712,15 @@ class Terrain : public GameObject {
     bool hasNearbyMovingBodies(glm::vec3 center, glm::vec3 extent) const;
     uint64_t drawnHeightRevision = 0;
     uint64_t renderTick = 0;
-    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level);
+    glm::mat4 selectionModel{0.0f};
+    ChunkLod uploadChunk(const Chunk &chunk, uint32_t level,
+                         const TerrainMeshData &mesh);
+    bool streamChunk(Chunk &chunk, uint32_t level,
+                     MeshStreaming::PassBudget &budget);
     std::shared_ptr<opal::Pipeline> terrainPipeline;
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
-    void updateChunkPaint(Chunk &chunk);
+    void updateChunkPaint(std::span<Chunk *const> chunksToPaint);
     void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                               bool deferred);
     void renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBuffer,

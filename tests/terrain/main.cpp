@@ -32,7 +32,6 @@ class MainScene : public Scene {
     Camera camera;
     Terrain terrain;
     Position3d spawn;
-    Model grassClump;
     bool flyAround = false;
     bool mouseCaptured = true;
     JPH::TempAllocatorMalloc characterScratch;
@@ -299,17 +298,21 @@ class MainScene : public Scene {
         atmosphere.castShadowsFromSunlight(4096);
         setUseAtmosphereSkybox(true);
 
-        grassClump = Model();
-        grassClump.fromResource(Workspace::get().createResource(
-            "private/grassClump2.glb", "Grass Clump", ResourceType::Model));
-        for (const auto &mesh : grassClump.getObjects()) {
-            mesh->material.metallic = 0.0f;
-            mesh->material.roughness = 0.85f;
-            mesh->material.reflectivity = 0.0f;
-        }
-        grassClump.setPosition(spawn + Position3d{0.0f, 0.0f, 0.0f});
-        grassClump.setScale({0.07f, 0.07f, 0.07f});
-        window.addObject(&grassClump);
+        const glm::vec2 meadow(spawn.x, spawn.z);
+        terrain.addVegetation({
+            .model = Workspace::get().createResource(
+                "meadow/grass.obj", "Grass Clump", ResourceType::Model),
+            .density = 0.25f,
+            .renderDistance = 64.0f,
+            .scaleRange = {0.85f, 1.25f},
+            .maximumSlope = 52.0f,
+            .seed = 28,
+            .lodDistances = glm::vec2(12.0f, 28.0f),
+            .zones = {
+                {meadow - glm::vec2(150.0f), meadow + glm::vec2(150.0f), 1.0f},
+                {meadow + glm::vec2(-36.0f, -14.0f), meadow + glm::vec2(-22.0f, 23.0f), 0.25f},
+            },
+        });
 
         const char *rendererSetting = std::getenv("ATLAS_TEST_RENDERER");
         const std::string_view renderer =
@@ -332,8 +335,6 @@ class MainScene : public Scene {
                 << "ATLAS_TEST_RENDERER must be path, ddgi, or deferred.\n";
         }
 
-        window.enableDLSSSuperResolution();
-
         std::cout << "WASD walk, Shift sprint, Space jump, R restart, Esc "
                      "release mouse, Enter capture mouse, F toggle flight\n";
     }
@@ -349,7 +350,6 @@ int main() {
     settings.title = "Atlas Terrain Walk";
     settings.width = 1200;
     settings.height = 800;
-    settings.renderScale = 0.7;
     settings.mouseCaptured = true;
 
     Window window(settings);

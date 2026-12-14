@@ -1084,7 +1084,7 @@ void registerGamepadMappings() {
 }
 
 void appendShadowCaster(Renderable *obj, std::unordered_set<Renderable *> &seen,
-                        std::vector<Renderable *> &casters) {
+                        std::vector<Renderable *> &casters, const Camera *camera) {
     if (obj == nullptr) {
         return;
     }
@@ -1104,7 +1104,7 @@ void appendShadowCaster(Renderable *obj, std::unordered_set<Renderable *> &seen,
     }
     if (auto *compound = dynamic_cast<CompoundObject *>(obj)) {
         for (auto *child : compound->objects) {
-            appendShadowCaster(child, seen, casters);
+            appendShadowCaster(child, seen, casters, camera);
         }
         return;
     }
@@ -1113,13 +1113,18 @@ void appendShadowCaster(Renderable *obj, std::unordered_set<Renderable *> &seen,
     }
     if (seen.insert(obj).second) {
         casters.push_back(obj);
+        if (auto *terrain = dynamic_cast<Terrain *>(obj); terrain && camera) {
+            for (const auto &mesh : terrain->prepareVegetation(camera->position))
+                appendShadowCaster(mesh.get(), seen, casters, camera);
+        }
     }
 }
 
 std::vector<Renderable *>
 collectShadowCasters(const std::vector<Renderable *> &firstRenderables,
                      const std::vector<Renderable *> &renderables,
-                     const std::vector<Renderable *> &lateForwardRenderables) {
+                     const std::vector<Renderable *> &lateForwardRenderables,
+                     const Camera *camera) {
     std::vector<Renderable *> casters;
     casters.reserve(firstRenderables.size() + renderables.size() +
                     lateForwardRenderables.size());
@@ -1128,16 +1133,16 @@ collectShadowCasters(const std::vector<Renderable *> &firstRenderables,
                  lateForwardRenderables.size());
 
     for (auto *obj : firstRenderables) {
-        appendShadowCaster(obj, seen, casters);
+        appendShadowCaster(obj, seen, casters, camera);
     }
     for (auto *obj : renderables) {
         if (obj != nullptr && obj->renderLateForward) {
             continue;
         }
-        appendShadowCaster(obj, seen, casters);
+        appendShadowCaster(obj, seen, casters, camera);
     }
     for (auto *obj : lateForwardRenderables) {
-        appendShadowCaster(obj, seen, casters);
+        appendShadowCaster(obj, seen, casters, camera);
     }
 
     return casters;
@@ -1155,6 +1160,11 @@ computeShadowCasterSignature(const std::vector<Renderable *> &shadowCasters) {
 
         if (auto *terrain = dynamic_cast<Terrain *>(obj))
             hashCombine(signature, terrain->getHeightRevision());
+        if (auto *mesh = dynamic_cast<CoreObject *>(obj)) {
+            hashCombine(signature, mesh->isVisible);
+            if (mesh->isVisible)
+                hashCombine(signature, mesh->getInstanceRevision());
+        }
 
         const Position3d position = obj->getPosition();
         hashCombine(signature, position.x);
@@ -5229,6 +5239,14 @@ void Window::renderLightsToShadowMaps(
         return;
     }
 
+    const auto renderCaster = [&](Renderable *caster) {
+        if (auto *mesh = dynamic_cast<CoreObject *>(caster);
+            mesh && (typeid(*mesh) == typeid(CoreObject) || typeid(*mesh) == typeid(ModelMesh)))
+            mesh->renderUsingProgram(getDeltaTime(), commandBuffer, false, mesh->shaderProgram, true);
+        else
+            caster->render(getDeltaTime(), commandBuffer, false);
+    };
+
     const auto hasShadows = [](const auto &lights) {
         return std::any_of(lights.begin(), lights.end(), [](const auto *light) {
             return light != nullptr && light->doesCastShadows &&
@@ -5397,7 +5415,7 @@ void Window::renderLightsToShadowMaps(
 
     const std::vector<Renderable *> shadowCasters =
         collectShadowCasters(this->firstRenderables, this->renderables,
-                             this->lateForwardRenderables);
+                             this->lateForwardRenderables, camera);
     const std::size_t shadowCasterSignature =
         computeShadowCasterSignature(shadowCasters);
     const bool castersMoved =
@@ -5497,7 +5515,7 @@ void Window::renderLightsToShadowMaps(
                 obj->setPipeline(pipeline);
                 obj->setViewMatrix(params.lightView);
                 obj->setProjectionMatrix(params.lightProjection);
-                obj->render(getDeltaTime(), commandBuffer, false);
+                renderCaster(obj);
             }
         };
 
@@ -5599,7 +5617,7 @@ void Window::renderLightsToShadowMaps(
 
             obj->setProjectionMatrix(lightProjection);
             obj->setViewMatrix(lightView);
-            obj->render(getDeltaTime(), commandBuffer, false);
+            renderCaster(obj);
         }
 
         commandBuffer->endPass();
@@ -5655,7 +5673,7 @@ void Window::renderLightsToShadowMaps(
             obj->setPipeline(areaLightsPipeline);
             obj->setProjectionMatrix(lightProjection);
             obj->setViewMatrix(lightView);
-            obj->render(getDeltaTime(), commandBuffer, false);
+            renderCaster(obj);
         }
 
         commandBuffer->endPass();
@@ -5723,10 +5741,10 @@ void Window::renderLightsToShadowMaps(
                                           glm::vec4(light->position.toGlm(), light->distance));
                     continue;
                 }
-                obj->setProjectionMatrix(glm::mat4(1.0));
+                obj->setProjectionMatrix(shadowTransforms.at(face));
                 obj->setViewMatrix(glm::mat4(1.0));
                 obj->setPipeline(pointLightPipeline);
-                obj->render(getDeltaTime(), commandBuffer, false);
+                renderCaster(obj);
             }
 
             commandBuffer->endPass();
