@@ -301,10 +301,10 @@ class MainScene : public Scene {
         const glm::vec2 meadow(spawn.x, spawn.z);
         terrain.addVegetation({
             .model = Workspace::get().createResource(
-                "private/grassClump2.glb", "Grass Clump", ResourceType::Model),
+                "meadow/grass.obj", "Grass Clump", ResourceType::Model),
             .density = 0.25f,
             .renderDistance = 64.0f,
-            .scaleRange = {0.05f, 0.085f},
+            .scaleRange = {0.85f, 1.25f},
             .maximumSlope = 52.0f,
             .seed = 28,
             .lodDistances = glm::vec2(12.0f, 28.0f),

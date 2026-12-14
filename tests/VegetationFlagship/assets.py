@@ -19,14 +19,29 @@ def point(a, r, h):
 
 
 def face(material, *points):
-    lines.append("usemtl " + material)
-    lines.extend("v %.6f %.6f %.6f" % p for p in points)
-    lines.append("f -3 -2 -1")
-    lines.append("f -1 -2 -3")
+    faces.setdefault(material, []).append(points)
+
+
+def write_mesh(species, faces):
+    lines = ["mtllib field.mtl"]
+    normal = 0
+    for material, triangles in faces.items():
+        lines.append("usemtl " + material)
+        for a, b, c in triangles:
+            lines.extend("v %.6f %.6f %.6f" % p for p in (a, b, c))
+            u = [x-y for x, y in zip(b, a)]
+            v = [x-y for x, y in zip(c, a)]
+            n = [u[i-2]*v[i-1]-v[i-2]*u[i-1] for i in range(3)]
+            length = sum(x*x for x in n)**.5
+            for sign, order in [(1, (-3,-2,-1)), (-1, (-1,-2,-3))]:
+                normal += 1
+                lines.append("vn %.6f %.6f %.6f" % tuple(sign*x/length for x in n))
+                lines.append("f " + " ".join(f"{i}//{normal}" for i in order))
+    (root / f"{species}.obj").write_text("\n".join(lines)+"\n")
 
 
 for species in ("grass", "poppy", "flax", "daisy"):
-    lines = ["mtllib field.mtl"]
+    faces = {}
     if species == "grass":
         for i in range(19):
             a = i * 2.4
@@ -44,7 +59,7 @@ for species in ("grass", "poppy", "flax", "daisy"):
             h = .68 + .012*sin(i*3)
             face(species, (0, .65, 0), point(a-.38, .072, h), point(a+.38, .072, h))
             face("gold", (0, .679, 0), point(a-.36, .024, .665), point(a+.36, .024, .665))
-    (root / f"{species}.obj").write_text("\n".join(lines)+"\n")
+    write_mesh(species, faces)
 
 with wave.open(str(root / "brook.wav"), "wb") as stream:
     rate = 22050
