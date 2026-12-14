@@ -759,6 +759,9 @@ void CoreObject::renderUsingProgram(
     }
 
     this->pipeline->setUniform1i("isInstanced", instanced);
+    if (instanced)
+        this->pipeline->setUniform3f("windField", instanceWind.x, instanceWind.y,
+                                    window ? window->getTime() : 0.0f);
     bindSkin(*this->pipeline);
     this->pipeline->setUniformMat4f("model", model);
     this->pipeline->setUniformMat4f("view", view);

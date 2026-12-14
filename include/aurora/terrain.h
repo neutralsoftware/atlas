@@ -254,6 +254,8 @@ struct Vegetation {
     bool castsShadows = false;
     std::optional<glm::vec2> lodDistances;
     std::vector<VegetationZone> zones;
+    // Horizontal deflection per metre of stem in the deferred pass.
+    glm::vec2 wind{0.0f};
 };
 
 class TerrainData {

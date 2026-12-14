@@ -12,7 +12,7 @@ bool finite(glm::vec2 value) {
 }
 
 void validate(const Vegetation &layer) {
-    if (layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
+    if (!finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
         !finite(layer.scaleRange) || layer.scaleRange.x <= 0.0f ||
         layer.scaleRange.y < layer.scaleRange.x || !finite(layer.elevationRange) ||
@@ -104,6 +104,7 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
         for (size_t row = begin; row < finish; ++row) {
             const auto z = first.y + row;
             auto &placements = rows[row];
+            placements.reserve(end.x - first.x);
             for (auto x = first.x; x < end.x; ++x) {
                 const auto seed = mixBits(x + 0x9e3779b97f4a7c15ull) ^
                                   mixBits(z + 0x6a09e667f3bcc909ull) ^ mixBits(layer.seed);
@@ -178,6 +179,7 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
             runtime.populated = false;
             const auto lod = distancesFor(replacement);
             for (const auto &mesh : runtime.meshes) {
+                mesh->instanceWind = replacement.wind;
                 mesh->castsShadows = replacement.castsShadows;
                 mesh->setLodDistances(lod.x, lod.y, replacement.renderDistance);
             }
@@ -226,7 +228,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
         if (runtime.populated && runtime.anchor == anchor)
             continue;
 
-        const auto instances = scatter(*data, layer, model, inverse, anchor, radius);
+        auto instances = scatter(*data, layer, model, inverse, anchor, radius);
         if (runtime.meshes.empty() && !instances.empty()) {
             Model asset;
             asset.fromResource(layer.model);
@@ -234,14 +236,20 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
             asset.setLodDistances(lod.x, lod.y, layer.renderDistance);
             auto meshes = std::move(asset.getObjects());
             for (const auto &mesh : meshes) {
+                mesh->instanceWind = layer.wind;
                 mesh->castsShadows = layer.castsShadows;
                 mesh->instanceLodSpread = 0.25f;
                 mesh->initialize();
             }
             runtime.meshes = std::move(meshes);
         }
-        for (const auto &mesh : runtime.meshes)
-            mesh->instances = instances;
+        for (size_t j = 0; j < runtime.meshes.size(); ++j) {
+            auto &target = runtime.meshes[j]->instances;
+            if (j + 1 == runtime.meshes.size())
+                target = std::move(instances);
+            else
+                target = instances;
+        }
         runtime.anchor = anchor;
         runtime.populated = true;
         changed = true;

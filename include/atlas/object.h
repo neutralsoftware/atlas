@@ -662,6 +662,7 @@ class CoreObject : public GameObject {
         std::array<InstanceBatch, 3> batches;
     };
     std::array<float, 3> lodDistances{};
+    glm::vec2 instanceWind{0.0f};
     float instanceLodSpread = 0.0f;
     std::array<LodGeometry, 2> lodGeometry{};
     bool lodGeometryReady = false;
