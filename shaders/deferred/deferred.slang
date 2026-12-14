@@ -8,6 +8,7 @@ struct UBO
     row_major float4x4 projection;
     uint isInstanced;
     uint hasSkin;
+    float3 windField;
 };
 
 struct VertexOutput
@@ -66,6 +67,16 @@ VertexOutput vertexMain(VertexInput input)
         finalModel = uniforms.model;
     }
     float4 worldPos = mul(position, finalModel);
+    if (uniforms.isInstanced != 0u && any(uniforms.windField.xy != 0.0))
+    {
+        float2 root = finalModel[3].xz;
+        float height = max(worldPos.y - finalModel[3].y, 0.0);
+        float time = uniforms.windField.z;
+        float gust = sin(dot(root, float2(0.39, 0.21)) - time * 1.8);
+        float flutter = sin(dot(root, float2(1.7, -0.83)) - time * 4.3);
+        worldPos.xz += uniforms.windField.xy * height * saturate(height * 2.0)
+                     * (0.55 + 0.35 * gust + 0.1 * flutter);
+    }
     output.FragPos = worldPos.xyz;
     output.gl_Position = mul(worldPos, (mul(uniforms.view, uniforms.projection)));
     output.TexCoord = input.aTexCoord;
