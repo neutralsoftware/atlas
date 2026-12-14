@@ -454,7 +454,11 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
             glm::vec2(0.0f)) * glm::abs(glm::vec2(scale.x, scale.z));
         const bool brushing = showBrush && brushPreview.w > 0.0f &&
                               glm::length(brushOffset) <= brushPreview.z;
-        const bool checkPhysics = !brushing && distance > threshold;
+        // A constant height field is represented exactly at every level.
+        // Chunk borders retain all samples, including beside sculpted terrain.
+        if (!brushing && conservativeHeights.x == conservativeHeights.y)
+            return {&chunk, distance, TerrainData::lodCount - 1, 0.0f};
+        const bool checkPhysics = collisionEnabled && !brushing && distance > threshold;
         if (checkPhysics && chunk.movingBodiesTick != renderTick) {
             const auto localCenter = (chunk.minimum + chunk.maximum) * 0.5f;
             const auto localExtent = (chunk.maximum - chunk.minimum) * 0.5f;
