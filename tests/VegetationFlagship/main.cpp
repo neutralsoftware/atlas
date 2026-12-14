@@ -43,7 +43,11 @@ class MainScene : public Scene {
                 }
             }
         }
-        water.material.albedo = {.045f,.27f,.26f,1.f};
+        water.attachTexture(Texture::fromResource(Workspace::get().createResource(
+            "water_normal.png", "River ripples", ResourceType::Image), TextureType::Normal));
+        water.material.textureScale = {.095f,.095f};
+        water.material.albedo = {.012f,.082f,.074f,1.f};
+        water.material.reflectivity = .04f;
         water.material.roughness = .085f;
         water.material.ior = 1.333f;
         water.material.attenuationColor = {.21f,.76f,.67f,1.f};
@@ -101,8 +105,8 @@ class MainScene : public Scene {
             const bool grass = name == "grass";
             terrain.addVegetation({
                 .model = workspace.createResource("meadow/"+name+".obj",name,ResourceType::Model),
-                .density = grass ? 3.f : .24f,
-                .renderDistance = grass ? 47.f : 64.f,
+                .density = grass ? 6.f : .62f,
+                .renderDistance = grass ? 34.f : 42.f,
                 .scaleRange = {.72f,1.31f},
                 .elevationRange = {.32f,80.f},
                 .maximumSlope = 37.f,
@@ -124,6 +128,10 @@ class MainScene : public Scene {
         auto sky = getEnvironment();
         sky.globalClouds.enabled = true;
         sky.globalClouds.coverage = .41f;
+        sky.lightBloom.maxSamples = 0;
+        sky.fog.intensity = .00135f;
+        sky.fog.color = {.52f,.65f,.82f,1.f};
+        sky.fog.heightFalloff = .009f;
         setEnvironment(sky);
         atmosphere.enable();
         atmosphere.cycle = false;
@@ -154,6 +162,10 @@ class MainScene : public Scene {
     }
 
     void update(Window &window) override {
+        if (!window.usePathTracing) {
+            const float drift = std::fmod(window.getTime() * .047f, 1.f);
+            water.material.textureOffset = {0.f, drift};
+        }
         if (window.isKeyPressed(Key::F))
             touring = !touring;
         if (window.isKeyPressed(Key::R)) {
