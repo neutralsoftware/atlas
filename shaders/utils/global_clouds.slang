@@ -69,7 +69,9 @@ float globalCloudDensity(float3 position, GlobalCloudParameters clouds, float fo
         return 0.0;
     float3 p = (position - clouds.windOffset) / clouds.layer.y;
     float baseWeight = 1.0 - smoothstep(0.14, 0.34, footprint);
-    float billows = ATLAS_CLOUD_MIX(0.5, cloudNoise(p * 2.8), baseWeight);
+    float billows = 0.5;
+    if (baseWeight > 0.0)
+        billows = ATLAS_CLOUD_MIX(0.5, cloudNoise(p * 2.8), baseWeight);
     float detailWeight = 1.0 - smoothstep(0.035, 0.12, footprint);
     float erosion = 0.08;
     if (detailWeight > 0.0)
