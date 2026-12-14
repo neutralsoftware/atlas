@@ -10,15 +10,13 @@ class MainScene : public Scene {
     Terrain terrain;
     ModelMesh water;
     Camera camera;
-    AudioPlayer brook;
+    std::optional<AudioPlayer> brook;
     float elapsed = 0;
     bool touring = true;
 
     void tour() {
-        const float z = 50.f - 3.5f * elapsed;
-        const float x = valley::channel(z) + 14.f + 2.f*std::sin(.18f*elapsed);
-        const float lift = 12.f * (1.f - std::cos(.14f*elapsed));
-        camera.setPosition({x, valley::elevation(x,z) + 1.15f + lift, z});
+        const auto [x,y,z,lift] = valley::flight(elapsed);
+        camera.setPosition({x,y,z});
         camera.lookAt({valley::channel(z-18.f) + 5.f, 2.4f + lift*.28f, z-18.f});
     }
 
@@ -145,9 +143,14 @@ class MainScene : public Scene {
                     std::cerr << window.getPathTracingError() << '\n';
             }
         }
-        brook.setSource(workspace.createResource("meadow/brook.wav","Brook",ResourceType::Audio));
-        brook.setLoop(true);
-        brook.play();
+        if (!alcGetCurrentContext()) {
+            std::cerr << "No audio context, continuing silently.\n";
+            return;
+        }
+        brook.emplace();
+        brook->setSource(workspace.createResource("meadow/brook.wav","Brook",ResourceType::Audio));
+        brook->setLoop(true);
+        brook->play();
     }
 
     void update(Window &window) override {

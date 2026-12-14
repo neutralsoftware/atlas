@@ -18,4 +18,15 @@ inline float elevation(float x, float z) {
          + ridge * (.37f + .18f*std::sin(z*.015f + x*.023f)
                    + .11f*std::cos(z*.044f - x*.032f)));
 }
+
+struct Flight {
+    float x, y, z, lift;
+};
+
+inline Flight flight(float elapsed) {
+    const float z = 50.f - 3.5f * elapsed;
+    const float x = channel(z) + 14.f + 2.f*std::sin(.18f*elapsed);
+    const float lift = 12.f * (1.f - std::cos(.14f*elapsed));
+    return {x, elevation(x,z) + 1.15f + lift, z, lift};
+}
 }
