@@ -7,7 +7,11 @@ python tests/VegetationFlagship/woodland.py
 just run VegetationFlagship
 ```
 
-The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, generated rushes and three generated trees live under the ignored `tests/resources/private/woodland` directory. Run the script again to upgrade an older pack. It checks cached downloads and uses 4K terrain and hardwood bark color and normal maps, 2K ground roughness and 2K plant textures. Without that pack the scene falls back to the original meadow assets. Regenerate the grass, wildflowers and brook audio with `python tests/VegetationFlagship/assets.py`.
+The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, generated rushes and five generated trees live under the ignored `tests/resources/private/woodland` directory. Run the script again to upgrade an older pack. It checks cached downloads and uses 4K terrain and hardwood bark color and normal maps, 2K ground roughness and 2K plant textures including leaf normals and roughness. Without that pack the scene falls back to the original meadow assets. Regenerate the grass, wildflowers and brook audio with `python tests/VegetationFlagship/assets.py`.
+
+The pack also downloads [3 English Oak Set (Quercus Robur) *Updated](https://sketchfab.com/3d-models/3-english-oak-set-quercus-robur-updated-750fac732a8c453e9dd748f1396275fa) by [yag1z](https://sketchfab.com/yag1z) via [Objaverse](https://huggingface.co/datasets/allenai/objaverse). The three trees are separated, recentered, rotated, resized and converted to masked foliage. Retain this attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) when sharing the scene or renders.
+
+For optional [Poliigon Poplar Bark](https://www.poliigon.com/texture/poplar-bark-texture/2985) on saplings, place the licensed color and OpenGL normal maps in tests/resources/private/woodland/poliigon/2985 as color.jpg and normal_gl.jpg before running the script. Keep the downloaded maps private. Without both files the saplings use the Poly Haven bark.
 
 | Key | View |
 | --- | --- |

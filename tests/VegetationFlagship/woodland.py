@@ -37,8 +37,8 @@ def download(name):
             if not (root / path).resolve().is_relative_to(root.resolve()):
                 raise ValueError(path)
             fetch(root / path, entry["url"], entry["md5"])
-    for key in {"fir_tree_01": ["bark_diff", "bark_nor_gl", "twig_diff", "twig_alpha"],
-                "tree_small_02": ["leaves_diff", "leaves_alpha"]}.get(
+    for key in {"fir_tree_01": ["bark_diff", "bark_nor_gl", "twig_diff", "twig_alpha", "twig_nor_gl", "twig_arm"],
+                "tree_small_02": ["leaves_diff", "leaves_alpha", "leaves_nor_gl", "leaves_arm"]}.get(
                     name, ["Alpha"] if "Alpha" in files else []):
         entry = files[key]["2k"]["jpg"]
         fetch(root / (name + "_" + key + ".jpg"), entry["url"], entry["md5"])
@@ -113,7 +113,11 @@ def save_mesh(name, parts, materials, images):
     (root / (name+".gltf")).write_text(json.dumps(doc))
 
 
-def tree(name, seed, height, radius, fir):
+def tree(name, seed, height, radius, fir, species=None):
+    folder = root / "poliigon" / "2985"
+    maps = [folder / filename for filename in ("color.jpg", "normal_gl.jpg")]
+    poplar = name == "young_alder" and all(path.is_file() for path in maps)
+    species = species or name
     rng = Random(seed)
     positions, normals, coords, indices = [], [], [], []
     parts = []
@@ -139,32 +143,43 @@ def tree(name, seed, height, radius, fir):
                 k = len(positions)
                 positions.append((x+width*nx, y+width*ny, z+width*nz))
                 normals.append((nx, ny, nz))
-                coords.append((i/sides, -v*(1.9 if horizontal else .51 if name == "grove" else .75)))
+                if poplar:
+                    coords.append((i/sides, -v/1.6))
+                else:
+                    coords.append((i/sides, -v*(1.9 if horizontal else .51 if species == "grove" else .75)))
                 if i and j:
                     p = k-sides-1
                     indices.extend((v,) for v in (p-1, k-1, k, p-1, k, p))
 
-    lean = rng.uniform(-1.16, 1.16)
+    lean = height*rng.uniform(-.085, .085)
+    bend = height*rng.uniform(.009, .025)
+    phase = rng.random()*tau
     def trunk(t):
-        return lean*t+.11*sin(t*7), height*t, .14*sin(t*9)
+        return (lean*t + bend*(sin(t*7+phase)-sin(phase)), height*t,
+                bend*(cos(t*6+phase)-cos(phase)))
 
-    stem([(*trunk(t), height*(.013 if name=="alder" else .019)*(1-t)**.75*s) for t, s in
-          [(-.07, 1.65), (0, 1.5), (.08, 1), (.27, 1), (.47, 1), (.66, 1), (.84, 1), (1, 1)]], 16)
+    stem([(*trunk(t), height*(.013 if species=="alder" else .019)*(1-t)**.75*s) for t, s in
+          [(-.07, 1.65), (0, 1.5), (.08, 1), (.27, 1), (.47, 1), (.66, 1), (.84, 1), (.998, 1)]], 16)
     for i in range(7):
         angle = tau*i/7 + .25*sin(i*seed)
         reach = height*(.058+.021*cos(i*seed))
         stem([(cos(angle)*reach*t, height*y, sin(angle)*reach*t, height*r)
               for t, y, r in [(0,.035,.012),(.38,.008,.009),(1,-.023,.003)]], 5, angle)
     branches = []
-    count = 64 if fir else 32
+    count = 64 if fir else 34 if species == "grove" else 26
+    crown_start = .24 if fir else rng.uniform(.22, .39)
     for i in range(count):
-        t = .26 + .73*i/count if fir else .29 + .69*i/count
-        angle = i*2.4 + rng.uniform(-.32, .32)
-        reach = radius*rng.uniform(.65, 1.1)*((1-t)**.6 if fir else sqrt(1-((t-.59)/.45)**2))
+        t = crown_start + (.99-crown_start)*(i+rng.random()*.75)/count
+        angle = i*2.4 + rng.uniform(-.42, .42)
+        lobe = 1 + .21*sin(3*angle+phase) + .1*cos(5*angle-7*t)
+        profile = (1-t)**.6 if fir else sqrt(max(.04, 1-((t-.59)/.45)**2))
+        reach = radius*rng.uniform(.63, 1.13)*profile*lobe
         x, y, z = trunk(t)
-        rise = reach*(.06 if fir else rng.uniform(.27, .96))
-        rings = [(x+cos(angle)*reach*f, y+rise*f*f, z+sin(angle)*reach*f,
-                  (.032 if fir else .071)*(1-f)+.009) for f in (0, .52, 1)]
+        rise = reach*(rng.uniform(-.17,.08) if fir else rng.uniform(.28, .94))
+        elbow = reach*rng.uniform(-.21, .21)
+        rings = [(x+cos(angle)*reach*f-sin(angle)*elbow*4*f*(1-f),
+                  y+rise*f*f, z+sin(angle)*reach*f+cos(angle)*elbow*4*f*(1-f),
+                  (.032 if fir else height*.006)*(1-f)+.009) for f in (0, .52, 1)]
         stem(rings, 5, angle)
         branches.append((rings, angle, reach))
         if not fir and i % 2 == 0:
@@ -178,34 +193,53 @@ def tree(name, seed, height, radius, fir):
     positions, normals, coords, indices = [], [], [], []
     for rings, angle, reach in branches:
         for i in range(7 if fir else 9):
-            f = rng.uniform(.32, 1.08)
+            f = rng.uniform(.38, 1.0)
             section = 0 if f < .52 else 1
             u = f/.52 if section == 0 else (f-.52)/.48
             x, y, z = [a+(b-a)*u for a, b in zip(rings[section][:3], rings[section+1][:3])]
             a = angle + rng.uniform(-1.5, 1.5)
             pitch = rng.uniform(-.44, .75) if fir else rng.uniform(-.65, 1.47)
-            length = min(reach+.55, rng.uniform(.95, 1.75) if fir else rng.uniform(.91, 1.61))
-            width = length*(.42 if fir else .52)
-            left, top, right, bottom = (.30, .33, .71, .78) if fir else (.0, .0, .82, .78)
+            length = min(reach+.55, rng.uniform(.95, 1.75) if fir else rng.uniform(.91, 1.61)) * min(1., height / 7.)
+            left, top, right, bottom = (.30, .33, .71, .78) if fir else (.005, .005, .683, .986)
+            if not fir and i % 3 == 0:
+                left, right, bottom = .689, .844, .637
+                length *= .75
+            width = length*(right-left)/(bottom-top)*rng.uniform(.48, .63)
+            if rng.random() < .5:
+                left, right = right, left
+            twist = rng.uniform(-.34, .34)
+            arch = rng.uniform(.08, .23)
             k = len(positions)
-            for s, h in [(-1, 0), (1, 0), (1, 1), (-1, 1)]:
-                positions.append((x+cos(a)*length*cos(pitch)*h-sin(a)*width*s,
-                                  y+length*(sin(pitch)*h + .13*s*(h-.45)),
-                                  z+sin(a)*length*cos(pitch)*h+cos(a)*width*s))
-                outward = angle + .48*s
-                ny = .48 + .34*h
-                horizontal = sqrt(1-ny*ny)
-                normals.append((cos(outward)*horizontal, ny, sin(outward)*horizontal))
-                coords.append((left if s < 0 else right, top if h else bottom))
-            indices.extend((k+v,) for v in (0, 1, 2, 0, 2, 3))
+            for h in (0, .5, 1):
+                for s in (-1, 1):
+                    edge = width*s
+                    positions.append((x+cos(a)*length*cos(pitch)*h-sin(a)*edge,
+                                      y+length*(sin(pitch)*h + arch*4*h*(1-h)) + twist*edge*(2*h-1),
+                                      z+sin(a)*length*cos(pitch)*h+cos(a)*edge))
+                    outward = angle + .48*s + .26*sin(a)
+                    ny = .52 + .19*h + .13*cos(a) - arch*(2*h-1)
+                    horizontal = sqrt(max(0, 1-ny*ny))
+                    normals.append((cos(outward)*horizontal, ny, sin(outward)*horizontal))
+                    coords.append((left if s < 0 else right, bottom+(top-bottom)*h))
+                if h:
+                    indices.extend((k+v,) for v in (0, 1, 3, 0, 3, 2))
+                    k += 2
     parts.append((positions, normals, coords, indices))
-    images = ["fir_tree_01_bark_diff.jpg" if fir else bark[name]+"_Diffuse.jpg",
+    images = ["fir_tree_01_bark_diff.jpg" if fir else bark[species]+"_Diffuse.jpg",
               "spray.png" if fir else "leaves.png",
-              "fir_tree_01_bark_nor_gl.jpg" if fir else bark[name]+"_nor_gl.jpg"]
+              "fir_tree_01_bark_nor_gl.jpg" if fir else bark[species]+"_nor_gl.jpg"]
+    if poplar:
+        images[0], images[2] = [path.relative_to(root).as_posix() for path in maps]
     materials = [dict(name=name+str(i), doubleSided=i == 1, pbrMetallicRoughness=dict(
         baseColorTexture=dict(index=i), metallicFactor=0, roughnessFactor=.84)) for i in range(2)]
     materials[0]["normalTexture"] = dict(index=2)
-    materials[1].update(alphaMode="MASK", alphaCutoff=.24)
+    prefix = "fir_tree_01_twig" if fir else "tree_small_02_leaves"
+    images.extend([prefix+"_nor_gl.jpg", prefix+"_arm.jpg"])
+    materials[1].update(alphaMode="MASK", alphaCutoff=.31,
+                        normalTexture=dict(index=3, scale=.68),
+                        occlusionTexture=dict(index=4, strength=.72))
+    materials[1]["pbrMetallicRoughness"].update(
+        metallicRoughnessTexture=dict(index=4), roughnessFactor=1)
     save_mesh(name, parts, materials, images)
 
 
@@ -249,5 +283,64 @@ def rushes():
 tree("grove", 72, 12.5, 4.12, False)
 tree("alder", 83, 8.6, 2.86, False)
 tree("fir", 30, 15, 3.1, True)
+tree("spreading_oak", 357, 10.1, 5.2, False, "grove")
+tree("young_alder", 113, 4.7, 1.52, False, "alder")
 
 rushes()
+
+
+def english_oaks():
+    path = root / "english_oaks.glb"
+    fetch(path, "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
+          "glbs/000-129/750fac732a8c453e9dd748f1396275fa.glb",
+          "490d9381ed593341e6cd899c137b5cf8")
+    data = path.read_bytes()
+    size = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20+size])
+    binary = memoryview(data)[28+size:]
+
+    def view(index):
+        v = doc["bufferViews"][index]
+        start = v.get("byteOffset", 0)
+        return binary[start:start+v["byteLength"]]
+
+    def read(index, fmt):
+        a = doc["accessors"][index]
+        start = a.get("byteOffset", 0)
+        end = start + a["count"] * struct.calcsize(fmt)
+        return list(struct.iter_unpack(fmt, view(a["bufferView"])[start:end]))
+
+    images = []
+    for i, image in enumerate(doc["images"]):
+        images.append(f"english_oak_{i}.png")
+        (root / images[-1]).write_bytes(view(image["bufferView"]))
+    (root / "english_oaks_credit.json").write_text(json.dumps(doc["asset"]["extras"], indent=2))
+
+    def part(mesh, center, split=None):
+        primitive = doc["meshes"][mesh]["primitives"][0]
+        attrs = primitive["attributes"]
+        xyz = read(attrs["POSITION"], "<3f")
+        normals = read(attrs["NORMAL"], "<3f")
+        uv = read(attrs["TEXCOORD_0"], "<2f")
+        indices = read(primitive["indices"], "<I")
+        start, end = split or (0, len(xyz))
+        selected = []
+        for i in range(0, len(indices), 3):
+            triangle = indices[i:i+3]
+            if start <= triangle[0][0] < end:
+                assert all(start <= vertex < end for vertex, in triangle)
+                selected.extend((vertex-start,) for vertex, in triangle)
+        return ([(.54*(x-center), .54*z, -.54*y) for x, y, z in xyz[start:end]],
+                [(x, z, -y) for x, y, z in normals[start:end]], uv[start:end], selected)
+
+    for name, trunk, center, split in (("english_oak", 2, 0, (1800, 3880)),
+                                        ("leaning_oak", 3, 20, (0, 1800)),
+                                        ("bare_oak", 1, 39.5, None)):
+        materials = [doc["materials"][i] for i in ([3, 2] if split else [1, 0])]
+        materials[1].update(alphaMode="MASK", alphaCutoff=.36)
+        materials[1]["pbrMetallicRoughness"]["roughnessFactor"] = .74
+        save_mesh(name, [part(trunk, center), part(4 if split else 0, center, split)],
+                  materials, images)
+
+
+english_oaks()
