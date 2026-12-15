@@ -22,6 +22,7 @@ struct RaytracingSettings {
     uint probeUpdateCount;
     float3 skyColor;
     uint useSkybox;
+    float3 probeScroll;
 };
 
 struct Material {
@@ -333,8 +334,10 @@ void computeMain(uint3 dispatchThreadID: SV_DispatchThreadID) {
                             .xyz;
                 }
                 normal = dot(normal, direction) > 0.0 ? -normal : normal;
+                ProbeSpace historySpace = ps;
+                historySpace.origin -= rt.probeScroll * ps.spacing;
                 float3 previous = rt.frameIndex >= max(rt.probeUpdateStride, 1u)
-                    ? sampleDDGIIrradiance(previousIrradiance, previousDistance, ps,
+                    ? sampleDDGIIrradiance(previousIrradiance, previousDistance, historySpace,
                                           position, normal)
                     : float3(0.0);
                 float metallic = saturate(material.metallic);

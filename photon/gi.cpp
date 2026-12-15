@@ -447,11 +447,15 @@ void photon::GlobalIllumination::updateProbeLayout() {
             if (origin != previousOrigin.toGlm()) {
                 // Geometry is unchanged. Reuse its acceleration structures.
                 probeSpace->originWorldSpace = Position3d::fromGlm(origin);
+#ifdef VULKAN
+                probeScroll += glm::round((origin - previousOrigin.toGlm()) / outdoorSpacing);
+#else
                 clearDdgiTexture(irradianceMap);
                 clearDdgiTexture(irradianceMapPrev);
                 clearDdgiTexture(distanceMap);
                 clearDdgiTexture(distanceMapPrev);
                 frameIndex = 0;
+#endif
             }
         }
         return;
@@ -791,6 +795,7 @@ void photon::GlobalIllumination::updateProbeLayout() {
     }
 
     if (resetHistory) {
+        probeScroll = glm::vec3(0.f);
         if (!needCreate && !sizeChanged) {
             clearDdgiTexture(irradianceMap);
             clearDdgiTexture(irradianceMapPrev);
@@ -846,7 +851,8 @@ void photon::GlobalIllumination::render(
     const unsigned int requestedRays =
         static_cast<unsigned int>(std::max(1, this->raysPerProbe));
     const unsigned int effectiveRays = std::max(1u, requestedRays);
-    unsigned int updateStride = static_cast<unsigned int>(std::max(1, this->probeUpdateStride));
+    unsigned int updateStride = frameIndex == 0 || probeScroll != glm::vec3(0.f) ? 1u :
+        std::min(totalProbes, static_cast<unsigned int>(std::max(1, probeUpdateStride)));
     unsigned int updateOffset =
         (updateStride > 1u)
             ? static_cast<unsigned int>(std::max(0, frameIndex)) % updateStride
@@ -1128,6 +1134,10 @@ void photon::GlobalIllumination::render(
                                        this->maxRayDistance);
     giRaytracingPipeline->setUniform1f("rt.normalBias", this->normalBias);
     giRaytracingPipeline->setUniform1f("rt.hysteresis", this->hysteresis);
+#ifdef VULKAN
+    giRaytracingPipeline->setUniform3f("rt.probeScroll", probeScroll.x, probeScroll.y, probeScroll.z);
+    giPipeline->setUniform3f("rt.probeScroll", probeScroll.x, probeScroll.y, probeScroll.z);
+#endif
     int ddgiFrameIndex = std::max(0, frameIndex);
     giRaytracingPipeline->setUniform1i("rt.frameIndex", ddgiFrameIndex);
     giRaytracingPipeline->setUniform1i("rt.probeUpdateOffset",
@@ -1198,7 +1208,7 @@ void photon::GlobalIllumination::render(
 #ifdef VULKAN
     shadowVisibilityReady = false;
     auto gbuffer = Window::mainWindow->getGBuffer();
-    if (shadowPipeline && gbuffer && sceneTLAS && sceneTLAS->isBuilt) {
+    if (traceDirectShadows && shadowPipeline && gbuffer && sceneTLAS && sceneTLAS->isBuilt) {
         int width = gbuffer->getWidth();
         int height = gbuffer->getHeight();
         if (!shadowVisibility || shadowVisibility->creationData.width != width ||
@@ -1228,6 +1238,7 @@ void photon::GlobalIllumination::render(
         shadowVisibilityReady = true;
     }
 #endif
+    probeScroll = glm::vec3(0.f);
     frameIndex = std::min(frameIndex + 1, 1 << 30);
 }
 

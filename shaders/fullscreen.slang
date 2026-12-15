@@ -168,7 +168,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         color = applyFXAA(Texture, input.TexCoord);
     }
-    float4 param_5 = color;
+    float4 param_5 = composeSSR(color, input.TexCoord);
     float4 _2637 = applyColorEffects(param_5, gl_FragCoord);
     color = _2637;
     if (parameters.hasDepthTexture == 1)

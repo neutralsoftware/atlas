@@ -397,6 +397,9 @@ class GlobalIllumination {
     /** @brief Cached hash to detect when probe layout must be rebuilt. */
     uint64_t cachedLayoutSignature = 0;
     bool cameraRelativeProbes = false;
+    bool traceDirectShadows = true;
+    bool refreshLayout = true;
+    glm::vec3 probeScroll{0.f};
     /** @brief Indicates whether cachedLayoutSignature contains valid data. */
     bool hasCachedLayoutSignature = false;
 #endif

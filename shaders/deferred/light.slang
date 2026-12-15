@@ -68,6 +68,8 @@ struct UBO {
     int useAutomaticAtmosphericAmbient;
     row_major float4x4 worldFromClip;
     float3 cameraForward;
+    float diffuseBounce;
+    float sunShadowSoftness;
 };
 
 struct Environment {
@@ -286,6 +288,47 @@ float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, f
 
 int3 gbufferPixel(float2 uv, uint2 extent) {
     return int3(min(uint2(saturate(uv) * float2(extent)), extent - 1), 0);
+}
+
+float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 extent,
+                             float viewDistance) {
+    DirectionalLight sun = DirectionalLights[0];
+    float3 toSun = normalize(-sun.direction);
+    float3 incoming = 0.0;
+    float radius = clamp(float(extent.y) * 1.15 / max(viewDistance, 1.0), 8.0, 86.0);
+    for (int i = 0; i < 12; ++i) {
+        float angle = float(i) * 2.39996323;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 12.0) / float2(extent);
+        if (any(tap < 0.0) || any(tap > 1.0))
+            continue;
+        int3 pixel = gbufferPixel(tap, extent);
+        float4 hit = gPosition.Load(pixel);
+        float3 delta = hit.xyz - position;
+        float d2 = dot(delta, delta);
+        if (hit.w >= 1.0 || d2 < 0.0001 || d2 > 12.0)
+            continue;
+        float3 ray = delta * rsqrt(d2);
+        float3 n = gNormal.Load(pixel).xyz;
+        float coupling = saturate(dot(normal, ray)) * saturate(dot(n, -ray));
+        if (coupling <= 0.0)
+            continue;
+        float visible = 1.0;
+        if (parameters.shadowParamCount > 0 && ShadowParams[0].lightType == 0 &&
+            ShadowParams[0].lightIndex == 0) {
+            ShadowParameters s = ShadowParams[0];
+            float4 clip = mul(mul(float4(hit.xyz, 1.0), s.lightView), s.lightProjection);
+            float3 p = clip.xyz / clip.w;
+            float2 st = p.xy * float2(0.5, -0.5) + 0.5;
+            if (all(st >= 0.0) && all(st <= 1.0)) {
+                float stored = texture1.SampleLevel(st * s.atlasRect.zw + s.atlasRect.xy, 0).x;
+                visible = float(p.z <= stored + s.bias0);
+            }
+        }
+        float3 diffuse = gAlbedoSpec.Load(pixel).rgb;
+        float3 irradiance = sun.diffuse * (sun.intensity * visible * saturate(dot(n, toSun)));
+        incoming += diffuse * (irradiance + 0.24) * coupling / (1.0 + d2);
+    }
+    return incoming * (2.0 * INV_PI / 12.0);
 }
 
 float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) {
@@ -518,10 +561,14 @@ FragmentOutput fragmentMain(FragmentInput input) {
     if (ddgiEnabled) {
         ddgiIrradiance = sampleDDGIIrradiance(
             irradianceMap, ddgiDistanceMap, ps, FragPos, ddgiNormal, ddgiCoverage);
+        if (uniforms.diffuseBounce > 0.0)
+            ddgiCoverage *= 0.74;
     }
     float3 ambient = ambientBase * (1.0f - ddgiCoverage);
     if (!all(isfinite(ddgiIrradiance))) {
         ddgiIrradiance = float3(0.0f);
+        ddgiCoverage = 0.0;
+        ambient = ambientBase;
     }
     ddgiIrradiance = max(ddgiIrradiance, float3(0.0f));
 
@@ -535,6 +582,12 @@ FragmentOutput fragmentMain(FragmentInput input) {
                          (1.0f - metallic) * (1.0f - transmission) *
                          occlusion * ddgiGain * ddgiCoverage;
     ambient += ddgiDiffuse;
+    if (indirectEnabled && uniforms.diffuseBounce > 0.0 && parameters.directionalLightCount > 0 &&
+        viewDistance < 38.0) {
+        float3 bounce = diffuseInterreflection(input.TexCoord, FragPos, N, geometryExtent, viewDistance);
+        ambient += bounce * albedo * uniforms.diffuseBounce * (1.0 - 0.55 * ddgiCoverage) *
+                   (1.0 - metallic) * (1.0 - transmission) * (1.0 - smoothstep(20.0, 38.0, viewDistance));
+    }
 
     float3 viewFresnel = fresnelSchlick(max(dot(N, V), 0.0), F0);
 

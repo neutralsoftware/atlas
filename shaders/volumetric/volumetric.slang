@@ -88,7 +88,7 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
     int steps = volume.hasShadow != 0 && shaftLength > 0.0 ? shadowSteps : 1;
     if (volume.fogDensity > 0.0 && volume.density > 0.0 && fogLength != shaftLength)
         steps = max(steps, 8);
-    float integrationLength = max(shaftLength, fogLength);
+    float integrationLength = shaftLength > 0.0 ? shaftLength : fogLength;
     for (int step = 0; step < steps; ++step)
     {
         float t0 = float(step) / float(steps);
@@ -119,6 +119,14 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
             break;
     }
 
+    if (fogLength > integrationLength)
+    {
+        float tail = volume.fogDensity * heightFogIntegral(origin.y + direction.y * integrationLength,
+            direction.y, fogLength - integrationLength, volume.baseHeight, volume.heightFalloff);
+        float tailT = exp(-tail);
+        scattered += transmittance * (1.0 - tailT) * volume.fogColor;
+        transmittance *= tailT;
+    }
     return float4(scattered, 1.0 - transmittance);
 }
 

@@ -267,6 +267,7 @@ void Window::deferredRendering(
     }
 
     struct DeferredPipelineCacheEntry {
+        opal::CullMode culling = opal::CullMode::Back;
         std::shared_ptr<opal::Pipeline> pipeline;
         int width = 0;
         int height = 0;
@@ -321,6 +322,8 @@ void Window::deferredRendering(
                     model->material.textureScale;
                 meshRenderable->material.textureOffset =
                     model->material.textureOffset;
+                meshRenderable->material.detailNormalOffset = model->material.detailNormalOffset;
+                meshRenderable->material.detailNormalScale = model->material.detailNormalScale;
                 meshRenderable->useDeferredRendering =
                     model->useDeferredRendering;
                 if (!meshRenderable->canUseDeferredRendering()) {
@@ -405,15 +408,19 @@ void Window::deferredRendering(
         }
 
         auto &pipelineEntry = deferredPipelines[obj];
+        const auto culling = coreObject && coreObject->material.doubleSided
+            ? opal::CullMode::None : this->cullMode;
         const int gbufferWidth = this->gBuffer->getWidth();
         const int gbufferHeight = this->gBuffer->getHeight();
         if (pipelineEntry.pipeline == nullptr ||
+            pipelineEntry.culling != culling ||
             pipelineEntry.width != gbufferWidth ||
             pipelineEntry.height != gbufferHeight ||
             pipelineEntry.rasterizerMode != this->rasterizerMode) {
             auto deferredPipeline = opal::Pipeline::create();
             deferredPipeline->setViewport(0, 0, gbufferWidth, gbufferHeight);
-            deferredPipeline->setCullMode(this->cullMode);
+            deferredPipeline->setCullMode(culling);
+            pipelineEntry.culling = culling;
             deferredPipeline->setRasterizerMode(this->rasterizerMode);
             deferredPipeline->setFrontFace(this->deferredFrontFace);
             deferredPipeline->enableDepthTest(true);
@@ -466,10 +473,11 @@ void Window::deferredRendering(
         const int ddgiLayoutInterval = 4;
         const int ddgiRenderInterval = 1;
 
-        bool needImmediateLayout = ddgiSystem->probeRadianceBuffer == nullptr ||
+        bool needImmediateLayout = ddgiSystem->refreshLayout || ddgiSystem->probeRadianceBuffer == nullptr ||
                                    ddgiSystem->probeSpace == nullptr;
         if (needImmediateLayout || ddgiLayoutCountdown <= 0) {
             ddgiSystem->updateProbeLayout();
+            ddgiSystem->refreshLayout = false;
             ddgiLayoutCountdown = ddgiLayoutInterval - 1;
         } else {
             ddgiLayoutCountdown--;
@@ -656,6 +664,8 @@ void Window::deferredRendering(
     const bool useAtmosphericSky = scene->isUsingAtmosphereSkybox();
     bindAtmosphericSky(*lightPipeline, scene);
     const glm::vec3 cameraForward(-deferredView[0][2], -deferredView[1][2], -deferredView[2][2]);
+    lightPipeline->setUniform1f("uniforms.diffuseBounce", scene->environment.diffuseBounce);
+    lightPipeline->setUniform1f("uniforms.sunShadowSoftness", scene->environment.sunShadowSoftness);
     lightPipeline->setUniform3f("uniforms.cameraForward", cameraForward.x,
                                 cameraForward.y, cameraForward.z);
     lightPipeline->setUniformMat4f("uniforms.worldFromClip",
@@ -1046,18 +1056,21 @@ void Window::deferredRendering(
             "sunShadow", hasShadow ? sun->shadowRenderTarget->texture.id
                                    : gBuffer->depthTexture.id, 1);
         volumetricPipeline->setUniformMat4f("volume.worldFromClip", glm::inverse(clipFromWorld));
+        const bool nearShafts = hasShadow && sun->shadowAtlasReady &&
+            volumetricSettings.maxDistance <= sun->shadowCascades.front().range.z;
+        const auto *shadow = !hasShadow ? nullptr : nearShafts ?
+            &sun->shadowCascades.front().params : &sun->lastShadowParams;
         volumetricPipeline->setUniformMat4f(
-            "volume.lightFromWorld",
-            hasShadow ? sun->lastShadowParams.lightProjection * sun->lastShadowParams.lightView
-                      : glm::mat4(1.0f));
+            "volume.lightFromWorld", shadow ? shadow->lightProjection * shadow->lightView
+                                            : glm::mat4(1.0f));
         const float atlasScale = hasShadow && sun->shadowAtlasReady
             ? static_cast<float>(sun->shadowRenderTarget->getWidth() / 2) /
               sun->shadowRenderTarget->getWidth() : 1.0f;
-        const float atlasOffset = atlasScale < 1.0f ? atlasScale : 0.0f;
+        const float atlasOffset = !nearShafts && atlasScale < 1.0f ? atlasScale : 0.0f;
         volumetricPipeline->setUniform3f("volume.shadowTile", atlasOffset, atlasOffset, atlasScale);
         volumetricPipeline->setUniform1i("volume.hasShadow", hasShadow);
         volumetricPipeline->setUniform1f("volume.shadowBias",
-                                         hasShadow ? sun->lastShadowParams.bias : 0.0f);
+                                         shadow ? shadow->bias : 0.0f);
         volumetricPipeline->setUniform3f("volume.cameraPosition", camera->position.x,
                                          camera->position.y, camera->position.z);
         const glm::vec3 direction = glm::dot(dirLight.direction, dirLight.direction) > 1e-8f
@@ -1093,7 +1106,7 @@ void Window::deferredRendering(
 
     const bool useRealtimeTransmission =
         (this->realtimePBRFeatureFlags & photon::Transmission) != 0;
-    if (useSSR || useRealtimeTransmission) {
+    if (useSSR || useRealtimeTransmission || scene->environment.waterLevel) {
         const int quality = std::clamp(this->ssrQuality, 0, 2);
         if (!ssrFramebuffer || ssrFramebuffer->getWidth() != targetWidth ||
             ssrFramebuffer->getHeight() != targetHeight) {
@@ -1162,6 +1175,20 @@ void Window::deferredRendering(
                                     (useAtmosphericSky || (scene->skybox && scene->skybox->cubemap.id != 0));
         ssrPipeline->setUniform1i("environmentEnabled", useEnvironment);
         ssrPipeline->setUniform1i("ssaoEnabled", hasSSAO);
+        ssrPipeline->setUniform1i("waterEnabled", scene->environment.waterLevel.has_value());
+        ssrPipeline->setUniform1f("waterLevel", scene->environment.waterLevel.value_or(0.f));
+        ssrPipeline->setUniform1f("waterTime", cloudTime);
+        const auto *sun = directionalLights.empty() ? nullptr : directionalLights.front();
+        const bool waterShadows = scene->environment.waterLevel && sun && sun->doesCastShadows &&
+                                  sun->shadowRenderTarget && sun->shadowRenderTarget->texture.id != 0;
+        const auto *shadow = !waterShadows ? nullptr : sun->shadowAtlasReady ?
+            &sun->shadowCascades.front().params : &sun->lastShadowParams;
+        ssrPipeline->bindTexture2D("waterShadow", shadow ? sun->shadowRenderTarget->texture.id
+                                                         : gBuffer->depthTexture.id, 7);
+        ssrPipeline->setUniform1f("waterShadowScale", shadow ? (sun->shadowAtlasReady ? .5f : 1.f) : 0.f);
+        ssrPipeline->setUniform1f("waterShadowBias", shadow ? shadow->bias : 0.f);
+        ssrPipeline->setUniformMat4f("waterShadowMatrix", shadow ? shadow->lightProjection * shadow->lightView
+                                                               : glm::mat4(1.f));
         static constexpr float maxDistances[] = {20.0f, 35.0f, 60.0f};
         static constexpr int stepCounts[] = {18, 32, 56};
         static constexpr int binaryStepCounts[] = {4, 5, 6};

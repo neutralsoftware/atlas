@@ -182,7 +182,8 @@ float3 sampleDDGIIrradiance(Texture2D<float4> ddgiTexture,
         }
     }
 
-    coverage = volumeWeight * saturate(validWeight);
+    float confidence = smoothstep(0.0, 0.075, weightSum);
+    coverage = volumeWeight * saturate(validWeight) * confidence;
     return result / max(weightSum, 0.04f * validWeight + 1e-6f);
 }
 

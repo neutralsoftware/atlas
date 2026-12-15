@@ -2,6 +2,10 @@
 #include "atlas/audio.h"
 #include "aurora/terrain.h"
 #include "valley.h"
+#include "atlas/effect.h"
+#include <array>
+#include <chrono>
+#include <filesystem>
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
@@ -13,44 +17,265 @@ class MainScene : public Scene {
     std::optional<AudioPlayer> brook;
     float elapsed = 0;
     bool touring = true;
+    bool cut = true;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point previous{};
+    std::array<float, 300> times{};
+    size_t frames = 0;
+    int sweepFrame = 0;
+    int sweepLength = 0;
+    const bool reel = std::getenv("ATLAS_FOREST_REEL") != nullptr;
+
+    void measure() {
+        auto now = Clock::now();
+        if (cut || previous == Clock::time_point{}) {
+            frames = 0;
+        } else {
+            times[frames++] =
+                std::chrono::duration<float, std::milli>(now - previous)
+                    .count();
+            if (frames == times.size()) {
+                float total = 0;
+                for (float t : times)
+                    total += t;
+                std::ranges::sort(times);
+                std::cout << 1000.f * frames / total << " FPS, p95 "
+                          << times[284] << " ms, p99 " << times[296] << " ms"
+                          << std::endl;
+                frames = 0;
+            }
+        }
+        previous = now;
+    }
+    std::unique_ptr<RenderTarget> screen;
+    std::shared_ptr<ColorCorrection> grade =
+        ColorCorrection::create({.79f, 1.018f, 1.09f});
+    std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
+    static constexpr auto assets = "private/woodland/";
+
+    struct View {
+        Key key;
+        float x, z, lift, dx, dy, dz;
+        float fov;
+    };
+
+    static inline const std::array<View, 8> views{
+        {{Key::Key1, -48, -140, 1.59f, 8, -2.7f, -13, 61.f},
+         {Key::Key2, 55, -150, 1.76f, -23, 1.9f, 17, 58.f},
+         {Key::Key3, valley::brook(456) + 2.45f, 456, 1.28f,
+          valley::brook(463) - valley::brook(456) - 2.36f, -2.57f, 7, 42.f},
+         {Key::Key4, 105, -80, 31, -94, -25, 69, 61.f},
+         {Key::Key5, valley::channel(-425) - 5.3f, -425, 1.24f, -11, -.65f, 21,
+          52.f},
+         {Key::Key6, -32, -142, 1.41f, -18, 5.3f, -1.5f, 61.f},
+         {Key::Key7, valley::brook(-134) + .58f, -134, 1.49f,
+          valley::brook(-127) - valley::brook(-134) - .58f, -5.9f, 7, 53.f},
+         {Key::Key8, valley::brook(462) + 2.26f, 462, 1.2f,
+          valley::brook(469) - valley::brook(462) - 2.2f, -2.44f, 7, 39.f}}};
+
+    void select(const View &view) {
+        camera.fov = view.fov;
+        grade->params.exposure = view.key == Key::Key3   ? 1.46f
+                                 : view.key == Key::Key8 ? 1.18f
+                                 : view.key == Key::Key1 ? .97f
+                                                         : .79f;
+        const float y =
+            std::max(0.f, valley::elevation(view.x, view.z)) + view.lift;
+        camera.setPosition({view.x, y, view.z});
+        camera.lookAt({view.x + view.dx, y + view.dy, view.z + view.dz});
+        touring = false;
+        cut = true;
+    }
+
+    void track(const View &view, float t) {
+        const float h =
+            std::max(0.f, valley::elevation(view.x, view.z)) + view.lift;
+        const float travel = view.key == Key::Key4 ? 12.f
+                             : view.fov < 54.f     ? 1.13f
+                                                   : 1.8f;
+        const float step = travel * t / std::hypot(view.dx, view.dz);
+        const float x = view.x + view.dx * step;
+        const float z = view.z + view.dz * step;
+        const float y = h + .14f * t;
+        camera.setPosition({x, y, z});
+        camera.lookAt({x + view.dx - .08f * t * view.dz, y + view.dy + t * .46f,
+                       z + view.dz + .08f * t * view.dx});
+    }
+
+    static float clearOfCamera(glm::vec2 p) {
+        if (std::abs(p.x - valley::channel(p.y) - 14.f) < 7.7f)
+            return 0.f;
+        for (const auto &v : views) {
+            const glm::vec2 delta = p - glm::vec2(v.x, v.z);
+            if (glm::dot(delta, delta) < 7.f)
+                return 0.f;
+        }
+        return 1.f;
+    }
+
+    static float woodland(glm::vec2 p) {
+        float trail = std::abs(p.x + 42.f + 2.f * std::sin(p.y * .21f));
+        float gap = std::clamp((trail - 1.6f) * .38f, .09f, 1.f);
+        float opening = std::min(glm::distance(p, glm::vec2(-48.f, -142.f)),
+                                 glm::distance(p, glm::vec2(-56.f, -146.f)));
+        float brookGap = std::abs(p.x - valley::brook(p.y) + 10.f);
+        float light = glm::smoothstep(1.5f, 7.f, brookGap);
+        return light * valley::canopy(p.x, p.y) * clearOfCamera(p) * gap *
+               std::clamp((opening - 7.8f) * .4f, 0.f, 1.f);
+    }
+
+    static float grassland(glm::vec2 p) {
+        float edge = std::abs(p.x - valley::channel(p.y) - 14.f);
+        return 1.f - .96f * valley::canopy(p.x, p.y) *
+                         glm::smoothstep(4.f, 12.f, edge);
+    }
+
+    static float flowers(glm::vec2 p) {
+        float patch = .46f + .34f * std::sin(p.x * .68f + p.y * .41f) +
+                      .29f * std::cos(p.y * .82f - p.x * .27f);
+        return grassland(p) * std::clamp(patch, 0.f, 1.f);
+    }
+
+    void populate(bool detailed) {
+        unsigned seed = 49;
+        auto scatter = [&](std::string name, float density, float range,
+                           glm::vec2 scale, glm::vec2 heights, size_t limit,
+                           glm::vec2 lod, float breeze, bool shadows,
+                           bool slope, float sink, float (*mask)(glm::vec2)) {
+            const auto path = name.ends_with(".obj") ? "meadow/" + name
+                                                     : assets + name + ".gltf";
+            terrain.addVegetation(
+                {.model = Workspace::get().createResource(path, name,
+                                                          ResourceType::Model),
+                 .density = density,
+                 .renderDistance = range,
+                 .scaleRange = scale,
+                 .elevationRange = heights,
+                 .maximumSlope = heights.y < 5 ? 66.f
+                                 : slope       ? 49.f
+                                               : 38.f,
+                 .heightOffset = sink,
+                 .seed = seed++,
+                 .maxInstances = limit,
+                 .alignToSlope = slope,
+                 .castsShadows = shadows,
+                 .lodDistances = lod,
+                 .wind = {breeze, breeze * .38f},
+                 .densityMask = mask,
+                 .shadowDistance = range > 200 ? 60.f : 21.f,
+                 .preserveLodComponents =
+                     range > 200 || name == "grass.obj" || name == "rushes",
+                 .varyFoliageColor = breeze > 0.f});
+        };
+        scatter("grass.obj", 7.6f, 49, {.67f, 1.22f}, {-.12f, 152}, 99000,
+                {10, 24}, .22f, false, true, 0, grassland);
+        for (std::string name : {"poppy", "flax", "daisy"})
+            scatter(name + ".obj", name == "daisy" ? 1.38f : .18f, 56,
+                    {.62f, 1.16f}, {.4f, 85}, 13000, {14, 32}, .19f, false,
+                    true, 0, flowers);
+        if (!detailed)
+            return;
+        scatter("grove", .019f, 380, {.78f, 1.38f}, {1.1f, 118}, 18000,
+                {32, 94}, .011f, true, false, -.14f, woodland);
+        scatter("alder", .014f, 290, {.62f, 1.3f}, {.35f, 73}, 9000, {27, 74},
+                .016f, true, false, -.1f, woodland);
+        scatter("fir", .013f, 570, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
+                .009f, true, false, -.24f, woodland);
+        scatter("shrub_02_single", .092f, 93, {.46f, 1.32f}, {.35f, 132}, 2600,
+                {15, 35}, .066f, true, false, -.08f, woodland);
+        scatter("fern_02_single", 1.48f, 40, {.84f, 2.4f}, {.04f, 112}, 11000,
+                {9, 21}, .15f, false, true, -.01f,
+                [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
+        scatter("shrub_sorrel_01_single", 4, 20, {1.3f, 3.8f}, {.1f, 91}, 8200,
+                {6, 13}, .09f, false, true, 0,
+                [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
+        scatter("grass_medium_01_single", 2, 24, {1, 2.45f}, {-.12f, 118}, 6200,
+                {7, 16}, .19f, false, true, 0, grassland);
+        scatter("grass_medium_01_single", 7, 31, {1.14f, 3.24f}, {-.04f, 2.4f},
+                36000, {8, 17}, .16f, false, false, -.04f, nullptr);
+        scatter("rock_moss_set_01_single", .006f, 140, {.25f, 1.36f},
+                {-1.25f, 260}, 670, {17, 53}, 0, true, true, -.11f,
+                clearOfCamera);
+        scatter("rock_09_single", .54f, 19, {.7f, 3.5f}, {-2.f, 137}, 1000,
+                {3, 8}, 0, false, true, -.01f, nullptr);
+        scatter("tree_stump_01_single", .006f, 48, {.55f, 1.19f}, {.36f, 150},
+                100, {8, 21}, 0, true, true, -.06f, woodland);
+        scatter("dead_tree_trunk_02_single", .0028f, 56, {.68f, 1.21f},
+                {.14f, 132}, 65, {9, 24}, 0, true, true, -.06f, woodland);
+        scatter("rock_moss_set_01_single", .22f, 46, {.32f, 1.17f},
+                {-.77f, 1.58f}, 1050, {6, 18}, 0, false, true, -.11f,
+                clearOfCamera);
+        scatter("grass.obj", 7, 32, {1.02f, 1.4f}, {.07f, 3.8f}, 38000, {9, 19},
+                .14f, false, false, -.025f, nullptr);
+        scatter("fern_02_single", 2.4f, 28, {.56f, 1.77f}, {.09f, 1.45f}, 3700,
+                {6, 14}, .11f, false, true, -.02f, nullptr);
+        scatter("shrub_sorrel_01_single", 4.3f, 23, {1.8f, 3.8f}, {.05f, 1.64f},
+                3700, {6, 12}, .09f, false, true, -.005f, nullptr);
+        scatter("rock_09_single", 3.1f, 17, {1.1f, 3.3f}, {-.42f, .34f}, 900,
+                {4, 10}, 0, true, true, -.028f, nullptr);
+        if (std::filesystem::exists(std::filesystem::path(TEST_PATH) /
+                                    "resources" / assets / "rushes.gltf"))
+            scatter("rushes", 1.48f, 36, {.76f, 1.34f}, {-.18f, .84f}, 4200,
+                    {9, 20}, .09f, true, false, 0, [](glm::vec2 p) {
+                        float clump = std::sin(.92f * p.x + 1.51f * p.y) +
+                                      .71f * std::cos(2.26f * p.x - .73f * p.y);
+                        return glm::smoothstep(-.46f, .32f, clump);
+                    });
+    }
 
     void tour() {
-        const auto [x,y,z,lift] = valley::flight(elapsed);
-        camera.setPosition({x,y,z});
-        camera.lookAt({valley::channel(z-18.f) + 5.f, 2.4f + lift*.28f, z-18.f});
+        grade->params.exposure = .79f;
+        camera.fov = 60.f;
+        const auto [x, y, z, lift] = valley::flight(elapsed);
+        camera.setPosition({x, y, z});
+        camera.lookAt(
+            {valley::channel(z - 18.f) + 5.f, 2.4f + lift * .28f, z - 18.f});
     }
 
     void rivers() {
         // Two ribbons extend into the banks. The terrain masks their edges.
         for (int stream = 0; stream < 2; ++stream) {
             for (int z = -1024; z <= 1024; ++z) {
-                const float center = stream ? -135.f - .75f*valley::channel(-z)
-                                            : valley::channel(z);
+                const float center =
+                    stream ? valley::brook(z) : valley::channel(z);
                 for (int dx = -14; dx <= 14; ++dx) {
                     const float x = center + dx;
                     CoreVertex v;
-                    v.position = {x, .025f*std::sin(x*.81f + z*1.7f), float(z)};
-                    const float wave = -.025f*std::cos(x*.81f + z*1.7f);
-                    v.normal = {.81f*wave, 1.f, 1.7f*wave};
-                    v.tangent = {1.f,0.f,0.f};
-                    v.bitangent = {0.f,0.f,1.f};
-                    v.textureCoordinate = {x, float(z)};
-                    const auto i = static_cast<unsigned int>(water.vertices.size());
+                    float phase = x * .81f + z * 1.7f;
+                    float swell = z * .64f - x * 1.14f;
+                    v.position = {
+                        x, .018f * std::sin(phase) + .013f * std::sin(swell),
+                        float(z)};
+                    const float wave = -.018f * std::cos(phase);
+                    const float cross = -.013f * std::cos(swell);
+                    v.normal = {.81f * wave - 1.14f * cross, 1.f,
+                                1.7f * wave + .64f * cross};
+                    v.tangent = {1.f, 0.f, 0.f};
+                    v.bitangent = {0.f, 0.f, 1.f};
+                    v.textureCoordinate = {float(dx), float(z)};
+                    const auto i =
+                        static_cast<unsigned int>(water.vertices.size());
                     water.vertices.push_back(v);
                     if (z > -1024 && dx > -14)
-                        water.indices.insert(water.indices.end(),
-                            {i-30, i-1, i-29, i-29, i-1, i});
+                        water.indices.insert(
+                            water.indices.end(),
+                            {i - 30, i - 1, i - 29, i - 29, i - 1, i});
                 }
             }
         }
-        water.attachTexture(Texture::fromResource(Workspace::get().createResource(
-            "water_normal.png", "River ripples", ResourceType::Image), TextureType::Normal));
-        water.material.textureScale = {.095f,.095f};
-        water.material.albedo = {.012f,.082f,.074f,1.f};
-        water.material.reflectivity = .04f;
+        water.attachTexture(Texture::fromResource(
+            Workspace::get().createResource("water_normal.png", "River ripples",
+                                            ResourceType::Image),
+            TextureType::Normal));
+        water.material.textureScale = {.18f, .115f};
+        water.material.albedo = {.009f, .025f, .021f, 1.f};
+        water.material.reflectivity = .037f;
+        water.material.normalMapStrength = .49f;
+        water.material.detailNormalScale = 2.37f;
+        water.material.transmittance = .16f;
         water.material.roughness = .085f;
         water.material.ior = 1.333f;
-        water.material.attenuationColor = {.21f,.76f,.67f,1.f};
+        water.material.attenuationColor = {.21f, .76f, .67f, 1.f};
         water.material.attenuationDistance = 3.f;
         water.castsShadows = false;
     }
@@ -78,106 +303,242 @@ class MainScene : public Scene {
 
         return textures;
     }
+
   public:
     void initialize(Window &window) override {
+        if (reel)
+            sweepLength = 228;
+        else if (const char *length = std::getenv("ATLAS_FOREST_SWEEP"))
+            sweepLength = std::clamp(std::atoi(length), 16, 10000);
         auto &workspace = Workspace::get();
         workspace.setRootPath(std::string(TEST_PATH) + "/resources");
-        auto data = std::make_shared<TerrainData>(TerrainDataDescriptor{1025,1025,{2,2}});
-        for (int z = 0; z <= 1024; ++z)
-            for (int x = 0; x <= 1024; ++x)
-                data->setElevation(x,z,valley::elevation(2*x-1024,2*z-1024));
+        auto data = std::make_shared<TerrainData>(
+            TerrainDataDescriptor{1025, 1025, {2, 2}});
+        const auto pack =
+            std::filesystem::path(TEST_PATH) / "resources" / assets;
+        const bool detailed =
+            std::filesystem::exists(pack / "fir.gltf") &&
+            std::filesystem::exists(pack / "ganges_river_pebbles_Rough.jpg");
+        for (int z = 0; z <= 1024; ++z) {
+            for (int x = 0; x <= 1024; ++x) {
+                float u = float(2 * x - 1024), v = float(2 * z - 1024);
+                float y = valley::elevation(u, v);
+                data->setElevation(x, z, y);
+                if (detailed && y < 150.f) {
+                    float litter = (1.f - grassland({u, v})) *
+                                   std::clamp((150.f - y) / 45.f, 0.f, 1.f);
+                    float bank = std::clamp(.65f - y, 0.f, 1.f);
+                    float cover = std::max(litter, bank);
+                    if (y < .42f) {
+                        auto pebbles = static_cast<uint8_t>(
+                            255.f * glm::smoothstep(-.42f, .12f, -y));
+                        data->setPaint(x, z,
+                                       {0, 0, pebbles,
+                                        static_cast<uint8_t>(255 - pebbles)});
+                        continue;
+                    }
+                    if (cover > .025f)
+                        data->setPaint(
+                            x, z,
+                            {0, 0, 0, static_cast<uint8_t>(245.f * cover)});
+                }
+            }
+        }
         terrain = Terrain(data);
         terrain.collisionEnabled = false;
-        terrain.lodDistance = 80.f;
+        terrain.rayTracingLod = 1;
+        terrain.lodDistance = 99.f;
         auto layers = Terrain::defaultBiomes();
-        for (const auto &texture : getGroundTextures())
-            layers[0].attachTexture(texture);
-        layers[0].color = {.58f,.91f,.38f,1.f};
-        layers[0].textureSize = 5.f;
+        if (detailed) {
+            auto surface = [&](int index, std::string name, float size,
+                               Color tint) {
+                auto &layer = layers[index];
+                layer.color = tint;
+                layer.textureSize = size;
+                layer.textureVariation = .94f;
+                auto map = [&](std::string suffix, TextureType type) {
+                    auto file = name + "_" + suffix + ".jpg";
+                    layer.attachTexture(Texture::fromResource(
+                        workspace.createResource(assets + file, file,
+                                                 ResourceType::Image),
+                        type));
+                };
+                map("Diffuse", TextureType::Color);
+                map("nor_gl", TextureType::Normal);
+                map("Rough", TextureType::Roughness);
+            };
+            surface(0, "grass_ground", 4.7f, {.62f, 1.18f, .39f, 1.f});
+            surface(1, "mossy_rock", 8.6f, {.87f, .88f, .86f, 1.f});
+            layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
+            surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
+            surface(3, "forest_leaves_03", 3.15f, {.84f, .88f, .72f, 1.f});
+        } else {
+            std::cerr << "Run python tests/VegetationFlagship/woodland.py for "
+                         "the forest assets.\n";
+            for (const auto &texture : getGroundTextures())
+                layers[0].attachTexture(texture);
+            layers[0].color = {.58f, .91f, .38f, 1.f};
+        }
         layers[1].minSlope = .32f;
-        layers[2].minHeight = 325.f;
-        layers[2].heightBlend = 80.f;
+        if (!detailed) {
+            layers[2].minHeight = 325.f;
+            layers[2].heightBlend = 80.f;
+        }
         for (const auto &layer : layers)
             terrain.addBiome(layer);
-
-        unsigned seed = 49;
-        for (std::string name : {"grass","poppy","flax","daisy"}) {
-            const bool grass = name == "grass";
-            terrain.addVegetation({
-                .model = workspace.createResource("meadow/"+name+".obj",name,ResourceType::Model),
-                .density = grass ? 6.f : .62f,
-                .renderDistance = grass ? 34.f : 42.f,
-                .scaleRange = {.72f,1.31f},
-                .elevationRange = {.32f,80.f},
-                .maximumSlope = 37.f,
-                .seed = seed++,
-                .maxInstances = grass ? 36000u : 5200u,
-                .lodDistances = glm::vec2(13,31),
-                .wind = {.32f,.11f}
-            });
-        }
-        rivers();
+        populate(detailed);
         window.addObject(&terrain);
-        window.addObject(&water);
         tour();
-        camera.fov = 66.f;
+        camera.fov = 60.f;
         camera.nearClip = .08f;
-        camera.farClip = 3000.f;
-        camera.movementSpeed = 14.f;
+        camera.farClip = 1240.f;
+        camera.movementSpeed = 4.f;
         window.setCamera(&camera);
         auto sky = getEnvironment();
         sky.globalClouds.enabled = true;
-        sky.globalClouds.coverage = .41f;
+        sky.globalClouds.coverage = .56f;
         sky.lightBloom.maxSamples = 0;
-        sky.fog.intensity = .00135f;
-        sky.fog.color = {.52f,.65f,.82f,1.f};
-        sky.fog.heightFalloff = .009f;
+        sky.globalClouds.shadowStrength = .32f;
+        sky.fog.intensity = .00056f;
+        sky.fog.maxDistance = 880.f;
+        sky.fog.color = {.52f, .65f, .82f, 1.f};
+        sky.fog.heightFalloff = .008f;
+        sky.diffuseBounce = 3.2f;
+        sky.sunShadowSoftness = 1.68f;
+        sky.volumetricLighting = {.enabled = true,
+                                  .density = .19f,
+                                  .weight = .014f,
+                                  .decay = .94f,
+                                  .exposure = .76f,
+                                  .maxDistance = 25.f};
         setEnvironment(sky);
+        setAmbientColor({1.f, .92f, .72f, 1.f});
+        setAmbientIntensity(.73f);
         atmosphere.enable();
         atmosphere.cycle = false;
-        atmosphere.setTime(16.8f);
+        atmosphere.sky.solarIrradiance = 6.85f;
+        atmosphere.sky.mieScattering = {.0022f, .0022f, .0022f};
+        atmosphere.sky.rayleighScattering = {.0054f, .0148f, .039f};
+        atmosphere.sunColor = {1.f, .905f, .745f, 1.f};
+        atmosphere.sunSize = 1.85f;
+        atmosphere.setTime(15.32f);
         atmosphere.useGlobalLight();
-        atmosphere.castShadowsFromSunlight(2048);
+        atmosphere.castShadowsFromSunlight(2560);
         setUseAtmosphereSkybox(true);
         window.useDeferredRendering();
-        if (const char *mode = std::getenv("ATLAS_TEST_RENDERER")) {
-            if (std::string_view(mode) == "ddgi")
-                window.enableGlobalIllumination();
-            if (std::string_view(mode) == "path") {
-                window.enablePathTracing();
-                if (window.usePathTracing)
-                    water.material.transmittance = .89f;
-                else
-                    std::cerr << window.getPathTracingError() << '\n';
+        const char *renderer = std::getenv("ATLAS_TEST_RENDERER");
+        const std::string_view mode = renderer ? renderer : "ddgi";
+        if (mode == "ddgi") {
+            window.enableGlobalIllumination();
+#if defined(METAL) || defined(VULKAN)
+            if (auto gi = window.ddgiSystem) {
+                gi->traceDirectShadows = false;
+                gi->raysPerProbe = 64;
+                gi->probeUpdateStride = 4;
+                gi->maxRayDistance = 32.f;
+                gi->hysteresis = .89f;
+                gi->probeSpace->debugColor = {1.47f, 1.4f, 1.28f, 0.f};
+                std::cout << "DDGI enabled with raster canopy shadows"
+                          << std::endl;
             }
+#endif
+        } else if (mode == "path") {
+            window.enablePathTracing();
+            if (!window.usePathTracing)
+                std::cerr << window.getPathTracingError() << '\n';
         }
+        if (window.usePathTracing) {
+            rivers();
+            water.material.transmittance = 1.f;
+            window.addObject(&water);
+        } else {
+            sky.waterLevel = 0.f;
+            setEnvironment(sky);
+        }
+        window.setRealtimePBRFeatures(photon::NormalRealtimePBRFeatures |
+                                      photon::IndirectLighting |
+                                      photon::Transmission);
+        window.enableSSR();
+        window.setSSRQuality(1);
+        window.enableDLSSSuperResolution();
+        screen =
+            std::make_unique<RenderTarget>(window, RenderTargetType::Scene);
+        screen->addEffect(grade);
+        if (!window.usePathTracing)
+            screen->addEffect(shutter);
+        screen->display(window);
+        screen->show();
+        window.addRenderTarget(screen.get());
         if (!alcGetCurrentContext()) {
             std::cerr << "No audio context, continuing silently.\n";
             return;
         }
         brook.emplace();
-        brook->setSource(workspace.createResource("meadow/brook.wav","Brook",ResourceType::Audio));
+        brook->setSource(workspace.createResource("meadow/brook.wav", "Brook",
+                                                  ResourceType::Audio));
         brook->setLoop(true);
         brook->play();
     }
 
     void update(Window &window) override {
-        if (!window.usePathTracing) {
-            const float drift = std::fmod(window.getTime() * .047f, 1.f);
-            water.material.textureOffset = {0.f, drift};
+        if (sweepLength) {
+            const int index = sweepFrame / sweepLength;
+            if (index > int(views.size())) {
+                window.close();
+                return;
+            }
+            if (sweepFrame % sweepLength == 0) {
+                if (index)
+                    select(views[index - 1]);
+                std::cout << "Shot " << index << " upscaler "
+                          << int(window.getActiveUpscaler()) << std::endl;
+            }
+            if (reel && index)
+                track(views[index - 1],
+                      (sweepFrame % sweepLength - 135.f) / 180.f);
+            ++sweepFrame;
         }
-        if (window.isKeyPressed(Key::F))
+        for (const auto &v : views)
+            if (window.isKeyPressed(v.key))
+                select(v);
+        if (window.isKeyPressed(Key::F)) {
             touring = !touring;
+            cut = touring;
+        }
         if (window.isKeyPressed(Key::R)) {
             elapsed = 0;
             touring = true;
+            cut = true;
         }
         if (touring) {
             elapsed = std::min(260.f, elapsed + window.getDeltaTime());
             tour();
-        } else {
+        } else if (!cut && !sweepLength) {
             camera.update(window);
         }
+        auto sky = getEnvironment();
+        const auto eye = camera.position;
+        const float mist =
+            valley::canopy(eye.x, eye.z) *
+            std::clamp((14.f - eye.y + valley::elevation(eye.x, eye.z)) * .1f,
+                       0.f, 1.f);
+        sky.volumetricLighting.density = .092f + .23f * mist;
+        sky.volumetricLighting.weight = .008f + .023f * mist;
+        setEnvironment(sky);
+        if (cut)
+            window.resetCameraHistory();
+        static const bool timing = std::getenv("ATLAS_MEASURE") != nullptr;
+        if (timing) {
+            if (sweepLength && (sweepFrame - 1) % sweepLength < 32)
+                previous = {};
+            else
+                measure();
+        }
+        shutter->params.separation =
+            cut ? 0.f
+                : std::clamp(.004f / std::max(window.getDeltaTime(), .001f),
+                             .06f, .32f);
+        cut = false;
     }
 };
 
@@ -186,7 +547,19 @@ int main() {
     settings.title = "Atlas | Twin Rivers";
     settings.width = 1920;
     settings.height = 1080;
-    settings.mouseCaptured = true;
+    settings.renderScale = .74f;
+    if (const char *scale = std::getenv("ATLAS_FOREST_SCALE")) {
+        float value = std::strtof(scale, nullptr);
+        if (value >= .5f && value <= 1.f)
+            settings.renderScale = value;
+    }
+    settings.ssaoScale = .4f;
+    settings.validationLayers =
+        std::getenv("ATLAS_FOREST_VALIDATION") != nullptr;
+    if (std::getenv("ATLAS_FOREST_REEL"))
+        settings.captureFrameRate = 60;
+    settings.mouseCaptured =
+        !settings.captureFrameRate && !std::getenv("ATLAS_FOREST_SWEEP");
     Window window(settings);
     MainScene scene;
     window.setScene(&scene);

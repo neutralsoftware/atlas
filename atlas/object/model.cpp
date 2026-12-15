@@ -701,6 +701,9 @@ void importMaterialProperties(aiMaterial *material, CoreObject &object) {
         }
     }
 
+    int doubleSided = 0;
+    if (material->Get(AI_MATKEY_TWOSIDED, doubleSided) == AI_SUCCESS)
+        object.material.doubleSided = doubleSided != 0;
     aiString alphaMode;
     if (material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS &&
         std::string_view(alphaMode.C_Str()) == "MASK") {

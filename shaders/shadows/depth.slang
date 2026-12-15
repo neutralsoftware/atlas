@@ -13,11 +13,13 @@ struct UBO
 struct VertexOutput
 {
     float4 gl_Position : SV_Position;
+    [[vk::location(0)]] float2 uv : TEXCOORD0;
 };
 
 struct VertexInput
 {
     [[vk::location(0)]] float3 aPos : TEXCOORD0;
+    [[vk::location(2)]] float2 uv : TEXCOORD2;
     [[vk::location(6)]] float4 instanceModel_0 : TEXCOORD6;
     [[vk::location(7)]] float4 instanceModel_1 : TEXCOORD7;
     [[vk::location(8)]] float4 instanceModel_2 : TEXCOORD8;
@@ -55,6 +57,25 @@ VertexOutput vertexMain(VertexInput input)
         float4 _67 = mul(_66, _61);
         output.gl_Position = _67;
     }
+    output.uv = input.uv;
     return output;
+}
+#endif
+
+#if defined(ATLAS_FRAGMENT)
+struct Mask
+{
+    float2 scale;
+    float2 offset;
+    float cutoff;
+    float opacity;
+};
+[[vk::binding(0, 1)]] ConstantBuffer<Mask> mask;
+[[vk::binding(0, 2)]] Sampler2D shadowColor;
+[shader("fragment")]
+void fragmentMain([[vk::location(0)]] float2 uv : TEXCOORD0)
+{
+    if (shadowColor.Sample(uv * mask.scale + mask.offset).a * mask.opacity < mask.cutoff)
+        discard;
 }
 #endif
