@@ -136,9 +136,13 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     }
     float3 albedo = float3(1.0);
     if (layer.mapping.w > 0.0) {
-        albedo = albedoMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
-                 albedoMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
-                 albedoMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+        albedo = float3(0.0);
+        if (triplanar.x > 0.0)
+            albedo += albedoMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x;
+        if (triplanar.y > 0.0)
+            albedo += albedoMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y;
+        if (triplanar.z > 0.0)
+            albedo += albedoMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
         if (layer.variation > 0.0 && triplanar.y > 0.0) {
             float2 macroUV = float2(uv.z, -uv.x) * 0.137;
             float3 broad = albedoMap.SampleGrad(macroUV, float2(dx.z, -dx.x) * 0.137,
@@ -149,9 +153,13 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     }
     float3 orm = float3(1.0);
     if (layer.hasPackedPBR > 0.0) {
-        orm = pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x +
-              pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y +
-              pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
+        orm = float3(0.0);
+        if (triplanar.x > 0.0)
+            orm += pbrMap.SampleGrad(uv.zy, dx.zy, dy.zy).rgb * triplanar.x;
+        if (triplanar.y > 0.0)
+            orm += pbrMap.SampleGrad(uv.xz, dx.xz, dy.xz).rgb * triplanar.y;
+        if (triplanar.z > 0.0)
+            orm += pbrMap.SampleGrad(uv.xy, dx.xy, dy.xy).rgb * triplanar.z;
     }
     if (layer.detailMaps.x > 0.0)
         orm.x = sampleTerrainScalarTriplanar(aoMap, uv, dx, dy, triplanar);
@@ -163,9 +171,15 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
     surface.pbr += weight * layer.pbr * float4(orm.zyx, 1.0);
     surface.emission += weight * layer.emissionNormal.rgb;
     if (layer.emissionNormal.a > 0.0) {
-        float2 x = normalMap.SampleGrad(uv.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
-        float2 y = normalMap.SampleGrad(uv.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
-        float2 z = normalMap.SampleGrad(uv.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
+        float2 x = float2(0.0);
+        if (triplanar.x > 0.0)
+            x = normalMap.SampleGrad(uv.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
+        float2 y = float2(0.0);
+        if (triplanar.y > 0.0)
+            y = normalMap.SampleGrad(uv.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
+        float2 z = float2(0.0);
+        if (triplanar.z > 0.0)
+            z = normalMap.SampleGrad(uv.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
         float3 perturbation = float3(0.0, x.y, x.x) * triplanar.x +
                               float3(y.x, 0.0, y.y) * triplanar.y +
                               float3(z.x, z.y, 0.0) * triplanar.z;
