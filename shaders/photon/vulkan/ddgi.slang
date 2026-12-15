@@ -23,6 +23,8 @@ struct RaytracingSettings {
     float3 skyColor;
     uint useSkybox;
     float3 probeScroll;
+    column_major float4x4 sunClip;
+    float2 sunParams;
 };
 
 struct Material {
@@ -162,6 +164,8 @@ ConstantBuffer<RaytracingSettings> rt;
 ConstantBuffer<AtmosphericSkyParameters> atmosphericSky;
 [[vk::binding(10, 2)]]
 Sampler2D materialTextures[48];
+[[vk::binding(58, 2)]]
+Texture2D<float4> sunDepth;
 [[vk::binding(60, 2)]]
 SamplerCube skybox;
 [[vk::binding(61, 2)]]
@@ -218,7 +222,20 @@ float3 evaluateLights(float3 position, float3 normal, uint seed) {
     float3 radiance = 0.0;
     for (uint index = 0; index < sc.directionalLightCount; ++index) {
         float3 direction = normalize(-directionalLights[index].direction);
-        radiance += directionalLights[index].diffuse *
+        float canopy = 1.0;
+        if (index == 0 && rt.sunParams.x > 0.0) {
+            float4 clip = mul(rt.sunClip, float4(position + normal * rt.normalBias, 1.0));
+            float3 p = clip.xyz / clip.w;
+            float2 uv = p.xy * float2(0.5, -0.5) + 0.5;
+            if (all(uv >= 0.0) && all(uv < 1.0) && p.z > 0.0 && p.z < 1.0) {
+                uint w, h;
+                sunDepth.GetDimensions(w, h);
+                float stored = sunDepth.Load(int3(uv * float2(w, h) * rt.sunParams.x, 0)).r;
+                float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+                canopy = lerp(1.0, float(p.z <= stored + rt.sunParams.y), smoothstep(0.0, 0.08, edge));
+            }
+        }
+        radiance += canopy * directionalLights[index].diffuse *
                     max(directionalLights[index].intensity, 0.0) *
                     max(dot(normal, direction), 0.0) *
                     lightVisibility(position, normal, direction, rt.maxRayDistance);

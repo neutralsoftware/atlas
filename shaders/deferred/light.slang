@@ -326,7 +326,8 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
         }
         float3 diffuse = gAlbedoSpec.Load(pixel).rgb;
         float3 irradiance = sun.diffuse * (sun.intensity * visible * saturate(dot(n, toSun)));
-        incoming += diffuse * (irradiance + 0.24) * coupling / (1.0 + d2);
+        float3 sky = ambientLight.color.xyz * ambientLight.intensity * saturate(0.5 + 0.5 * n.y);
+        incoming += diffuse * (irradiance + sky) * coupling / (1.0 + d2);
     }
     return incoming * (2.0 * INV_PI / 12.0);
 }
@@ -372,7 +373,9 @@ FragmentOutput fragmentMain(FragmentInput input) {
         FragPos = float3(0.0);
     }
     float depthSample = gPositionSample.w;
-    float3 sampledNormal = gNormal.Load(pixel).xyz;
+    float4 normalSample = gNormal.Load(pixel);
+    bool leaf = abs(normalSample.w - 0.5) < 0.001;
+    float3 sampledNormal = normalSample.xyz;
     float normalLength = length(sampledNormal);
     bool hasNormal = all(isfinite(sampledNormal)) &&
                      normalLength > 9.99999975e-06;
@@ -495,8 +498,16 @@ FragmentOutput fragmentMain(FragmentInput input) {
             float cloudVisibility = i == 0 && globalClouds.enabled != 0
                 ? globalCloudShadow(FragPos, normalize(-DirectionalLights[i].direction), globalClouds)
                 : 1.0;
-            directionalResult += calcDirectionalLight(DirectionalLights[i], N, V, F0,
-                albedo, metallic, roughness, transmission) *
+            float3 direct = calcDirectionalLight(DirectionalLights[i], N, V, F0,
+                albedo, metallic, roughness, transmission);
+            if (leaf) {
+                float3 L = normalize(-DirectionalLights[i].direction);
+                float forward = pow(saturate(dot(-L, V)), 5.0);
+                float scatter = (0.18 + 0.54 * forward) * saturate(0.35 - dot(N, L));
+                direct += DirectionalLights[i].diffuse * DirectionalLights[i].intensity *
+                          albedo * INV_PI * scatter;
+            }
+            directionalResult += direct *
                 shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
         }
         for (int i = 0; i < parameters.pointLightCount; ++i)
@@ -562,7 +573,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
         ddgiIrradiance = sampleDDGIIrradiance(
             irradianceMap, ddgiDistanceMap, ps, FragPos, ddgiNormal, ddgiCoverage);
         if (uniforms.diffuseBounce > 0.0)
-            ddgiCoverage *= 0.74;
+            ddgiCoverage *= 0.9;
     }
     float3 ambient = ambientBase * (1.0f - ddgiCoverage);
     if (!all(isfinite(ddgiIrradiance))) {

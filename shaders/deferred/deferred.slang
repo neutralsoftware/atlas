@@ -546,7 +546,8 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         n = normalize(input.Normal);
     }
-    output.gNormal = float4(n, 1.0);
+    bool leaf = uniforms.alphaCutoff >= 0.0 && any(input.vegetationTint != 1.0);
+    output.gNormal = float4(n, leaf ? 0.5 : 1.0);
     float3 a = clamp(albedoColor * input.vegetationTint, float3(0.0), float3(1.0));
     if (!all(a == a))
     {
