@@ -923,6 +923,7 @@ class Window {
         std::shared_ptr<opal::Texture> depth, motion, output;
         glm::mat4 previous{1.f};
         glm::vec2 jitter{0.f}, projectionOffset{0.f};
+        float jitterStrength = 0.f;
         unsigned frame = 0;
         opal::SuperResolution scaler;
     } reconstruction;
