@@ -21,6 +21,7 @@ class MainScene : public Scene {
     bool cut = true;
     using Clock = std::chrono::steady_clock;
     Clock::time_point previous{};
+    Clock::time_point started = Clock::now();
     std::array<float, 300> times{};
     size_t frames = 0;
     int sweepFrame = 0;
@@ -122,7 +123,7 @@ class MainScene : public Scene {
         float brookGap = std::abs(p.x - valley::brook(p.y) + 10.f);
         float light = glm::smoothstep(1.5f, 7.f, brookGap);
         return light * valley::canopy(p.x, p.y) * clearOfCamera(p) * gap *
-               std::clamp((opening - 5.1f) * .4f, 0.f, 1.f);
+               std::clamp((opening - 6.7f) * .4f, 0.f, 1.f);
     }
 
     static float grassland(glm::vec2 p) {
@@ -166,7 +167,8 @@ class MainScene : public Scene {
                  .shadowDistance = range > 200 ? 60.f : 21.f,
                  .preserveLodComponents =
                      range > 200 || name == "grass.obj" || name == "rushes",
-                 .varyFoliageColor = breeze > 0.f});
+                 .varyFoliageColor = breeze > 0.f,
+                 .widthVariation = range > 200 ? .29f : .12f});
         };
         scatter("grass.obj", 6.2f, 44, {.67f, 1.22f}, {-.12f, 152}, 99000,
                 {10, 24}, .22f, false, true, 0, grassland);
@@ -409,7 +411,7 @@ class MainScene : public Scene {
         window.setCamera(&camera);
         auto sky = getEnvironment();
         sky.globalClouds.enabled = true;
-        sky.globalClouds.coverage = .56f;
+        sky.globalClouds.coverage = .41f;
         sky.lightBloom.maxSamples = 0;
         sky.globalClouds.shadowStrength = .32f;
         sky.fog.intensity = .00056f;
@@ -429,18 +431,18 @@ class MainScene : public Scene {
         setAmbientIntensity(.73f);
         atmosphere.enable();
         atmosphere.cycle = false;
-        atmosphere.sky.solarIrradiance = 6.85f;
+        atmosphere.sky.solarIrradiance = 8.25f;
         atmosphere.sky.mieScattering = {.0022f, .0022f, .0022f};
         atmosphere.sky.rayleighScattering = {.0054f, .0148f, .039f};
         atmosphere.sunColor = {1.f, .905f, .745f, 1.f};
         atmosphere.sunSize = 1.85f;
-        atmosphere.setTime(15.32f);
+        atmosphere.setTime(14.1f);
         atmosphere.useGlobalLight();
         atmosphere.castShadowsFromSunlight(2560);
         setUseAtmosphereSkybox(true);
         window.useDeferredRendering();
         const char *renderer = std::getenv("ATLAS_TEST_RENDERER");
-        const std::string_view mode = renderer ? renderer : "ddgi";
+        const std::string_view mode = window.isOfflineRendering() ? "path" : renderer ? renderer : "ddgi";
         if (mode == "ddgi") {
             window.enableGlobalIllumination();
 #if defined(METAL) || defined(VULKAN)
@@ -542,6 +544,9 @@ class MainScene : public Scene {
             window.resetCameraHistory();
         static const bool timing = std::getenv("ATLAS_MEASURE") != nullptr;
         if (timing) {
+            if (window.currentFrame == 2)
+                std::cout << "Through first frame: " << std::chrono::duration<float>(
+                    Clock::now() - started).count() << " s" << std::endl;
             if (sweepLength && (sweepFrame - 1) % sweepLength < 32)
                 previous = {};
             else
@@ -575,6 +580,10 @@ int main() {
         !settings.captureFrameRate && !std::getenv("ATLAS_FOREST_SWEEP");
     Window window(settings);
     MainScene scene;
+    if (auto folder = std::getenv("ATLAS_FOREST_OFFLINE")) {
+        const auto frames = std::getenv("ATLAS_FOREST_FRAMES");
+        window.enableOfflineRendering(folder, 24, frames ? std::max(1, std::atoi(frames)) : 6240);
+    }
     window.setScene(&scene);
     window.run();
 }

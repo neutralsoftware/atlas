@@ -12,7 +12,8 @@ bool finite(glm::vec2 value) {
 }
 
 void validate(const Vegetation &layer) {
-    if (!std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
+    if (!std::isfinite(layer.widthVariation) || layer.widthVariation < 0.f || layer.widthVariation >= 1.f ||
+        !std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
         !finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
         !finite(layer.scaleRange) || layer.scaleRange.x <= 0.0f ||
@@ -139,7 +140,10 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
                 const float yaw = layer.randomYaw ? randomUnit(seed + 4) * 360.0f : 0.0f;
                 auto &instance = placements.emplace_back();
                 instance.position = {position.x, position.y + layer.heightOffset, position.z};
-                instance.scale = {size, size, size};
+                const auto width = [&](unsigned salt) {
+                    return size * (1.f + layer.widthVariation * (2.f * randomUnit(seed + salt) - 1.f));
+                };
+                instance.scale = {width(5), size, width(6)};
                 instance.rotation.yaw = yaw;
                 if (layer.alignToSlope) {
                     const auto alignment = glm::normalize(glm::quat(1.0f + normal.y, glm::cross(up, normal)));
@@ -241,7 +245,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
         auto instances = scatter(*data, layer, model, inverse, anchor, radius);
         if (runtime.meshes.empty() && !instances.empty()) {
             Model asset;
-            asset.fromResource(layer.model);
+            asset.loadModel(layer.model, {}, false, false, &cache.textures);
             const auto lod = distancesFor(layer);
             asset.setLodDistances(lod.x, lod.y, layer.renderDistance);
             auto meshes = std::move(asset.getObjects());

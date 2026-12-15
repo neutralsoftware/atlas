@@ -1212,7 +1212,8 @@ void Model::fromResourceWithEmbeddedAnimations(
 void Model::loadModel(
     const Resource &resource,
     const std::function<void(float, const std::string &)> &progress,
-    bool loadAnimations, bool embeddedAnimationsOnly) {
+    bool loadAnimations, bool embeddedAnimationsOnly,
+    std::unordered_map<std::string, Texture> *sharedTextures) {
     Assimp::Importer importer;
     if (resource.type != ResourceType::Model) {
         atlas_warning("Resource is not a model: " + resource.name);
@@ -1349,7 +1350,8 @@ void Model::loadModel(
     if (progress)
         progress(0.88f, "Loading meshes and materials");
     // Texture cache to avoid loading the same texture multiple times
-    std::unordered_map<std::string, Texture> textureCache;
+    std::unordered_map<std::string, Texture> localTextures;
+    auto &textureCache = sharedTextures && !scene->HasTextures() ? *sharedTextures : localTextures;
 
     preloadMaterialTextures(scene, textureCache, progress);
 
@@ -1482,7 +1484,7 @@ void Model::preloadMaterialTextures(
                 aoPath = directory + "/" + aoTexturePath.C_Str();
                 cacheKey += "|" + std::string(aoTexturePath.C_Str());
             }
-            if (!scheduled.insert(cacheKey).second)
+            if (textureCache.contains(cacheKey) || !scheduled.insert(cacheKey).second)
                 continue;
 
             const auto *ao = aoPath.empty()
