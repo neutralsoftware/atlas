@@ -2252,11 +2252,18 @@ bool Window::stepFrame() {
         !camera->useOrthographic && getRenderScale() < 1.f && opal::SuperResolution::available();
     if (upscaleDeferred && deferredUpscaler != opal::Reconstruction::None) {
         auto &r = reconstruction;
-        r.frame = r.frame % 128 + 1;
+        const auto current = calculateProjectionMatrix() * camera->calculateViewMatrix();
+        const float strength = current == r.previous ? 0.f : 0.65f;
+        r.jitterStrength = std::clamp(strength, r.jitterStrength - .08f, r.jitterStrength + .08f);
+        const auto phases = unsigned(std::round(8.f / (getRenderScale() * getRenderScale())));
+        r.frame = r.frame % std::max(1u, phases) + 1;
         r.jitter = {opal::SuperResolution::jitter(r.frame, 2), opal::SuperResolution::jitter(r.frame, 3)};
+        r.jitter *= r.jitterStrength;
         r.projectionOffset = {2.f * r.jitter.x / screenTarget->getWidth(),
                               -2.f * r.jitter.y / screenTarget->getHeight()};
     } else {
+        reconstruction.frame = 0;
+        reconstruction.jitterStrength = 0.f;
         reconstruction.jitter = glm::vec2(0.f);
         reconstruction.projectionOffset = glm::vec2(0.f);
     }
