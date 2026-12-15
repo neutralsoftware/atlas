@@ -125,7 +125,7 @@ class MainScene : public Scene {
         float brookGap = std::abs(p.x - valley::brook(p.y) + 10.f);
         float light = glm::smoothstep(1.5f, 7.f, brookGap);
         return light * valley::canopy(p.x, p.y) * clearOfCamera(p) * gap *
-               std::clamp((opening - 6.7f) * .4f, 0.f, 1.f);
+               std::clamp((opening - 5.85f) * .4f, 0.f, 1.f);
     }
 
     static float grassland(glm::vec2 p) {
@@ -168,10 +168,12 @@ class MainScene : public Scene {
                  .densityMask = mask,
                  .shadowDistance = range > 200 ? 54.f : range <= 17 ? 7.f : 19.f,
                  .preserveLodComponents =
-                     range > 200 || name == "grass.obj" || name == "rushes",
+                     range > 200 || name == "young_alder" ||
+                     name == "grass.obj" || name == "rushes",
                  .varyFoliageColor = breeze > 0.f,
                  .widthVariation = range > 200 ? .29f : .12f,
-                 .pathTracingDistance = range > 200 ? 62.f : name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f});
+                 .pathTracingDistance = range > 200 ? 62.f : name == "young_alder" ? 30.f :
+                                        name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f});
         };
         scatter("grass.obj", 5.9f, 38, {.67f, 1.22f}, {-.12f, 152}, 99000,
                 {8, 18}, .13f, false, true, 0, grassland);
@@ -187,12 +189,12 @@ class MainScene : public Scene {
                 .016f, true, false, -.1f, woodland);
         scatter("fir", .013f, 570, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
                 .009f, true, false, -.24f, woodland);
-        scatter("shrub_02_single", .092f, 93, {.46f, 1.32f}, {.35f, 132}, 2600,
+        scatter("shrub_02_single", .127f, 93, {.46f, 1.32f}, {.35f, 132}, 3500,
                 {15, 35}, .066f, true, false, -.08f, woodland);
-        scatter("fern_02_single", 1.33f, 32, {.72f, 2.13f}, {.04f, 112}, 11000,
+        scatter("fern_02_single", 1.76f, 32, {.72f, 2.13f}, {.04f, 112}, 11000,
                 {9, 21}, .15f, false, true, -.01f,
                 [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
-        scatter("shrub_sorrel_01_single", 8.6f, 15, {2.1f, 6.8f}, {.1f, 91}, 12000,
+        scatter("shrub_sorrel_01_single", 12.4f, 15, {2.1f, 6.8f}, {.1f, 91}, 16000,
                 {4, 9}, .064f, true, true, -.006f,
                 [](glm::vec2 p) {
                     const float patch = .52f + .36f * std::sin(1.71f * p.x + 1.38f * p.y)
@@ -231,6 +233,22 @@ class MainScene : public Scene {
                                       .71f * std::cos(2.26f * p.x - .73f * p.y);
                         return glm::smoothstep(-.46f, .32f, clump);
                     });
+        const auto pack = std::filesystem::path(TEST_PATH) / "resources" / assets;
+        if (std::filesystem::exists(pack / "spreading_oak.gltf"))
+            scatter("spreading_oak", .004f, 235, {.72f, 1.18f}, {1, 117}, 2400,
+                    {26, 64}, .01f, true, false, -.15f, woodland);
+        if (std::filesystem::exists(pack / "young_alder.gltf"))
+            scatter("young_alder", .032f, 79, {.45f, 1.15f}, {.5f, 98}, 1250,
+                    {15, 34}, .029f, true, false, -.08f, [](glm::vec2 p) {
+                        float patch = std::sin(.46f * p.x + .21f * p.y) +
+                                      .78f * std::cos(.36f * p.y - .17f * p.x);
+                        return woodland(p) * glm::smoothstep(-.52f, .67f, patch);
+                    });
+        for (std::string name : {"english_oak", "leaning_oak", "bare_oak"})
+            if (std::filesystem::exists(pack / (name + ".gltf")))
+                scatter(name, name == "bare_oak" ? .0006f : .0026f, 205,
+                        {.62f, 1.04f}, {1.6f, 109}, 1100, {20, 52},
+                        name == "bare_oak" ? 0.f : .009f, true, false, -.21f, woodland);
     }
 
     void tour() {
