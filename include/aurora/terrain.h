@@ -729,6 +729,10 @@ class Terrain : public GameObject {
     std::shared_ptr<opal::Pipeline> terrainPipeline;
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
+#ifdef VULKAN
+    std::shared_ptr<opal::Texture> paintAtlas;
+    uint64_t atlasPaintRevision = 0;
+#endif
     void updateChunkPaint(std::span<Chunk *const> chunksToPaint);
     void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                               bool deferred);
