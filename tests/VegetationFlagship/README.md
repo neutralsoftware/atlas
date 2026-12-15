@@ -11,7 +11,7 @@ The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, gener
 
 The pack also downloads [3 English Oak Set (Quercus Robur) *Updated](https://sketchfab.com/3d-models/3-english-oak-set-quercus-robur-updated-750fac732a8c453e9dd748f1396275fa) by [yag1z](https://sketchfab.com/yag1z) via [Objaverse](https://huggingface.co/datasets/allenai/objaverse). The three trees are separated, recentered, rotated, resized and converted to masked foliage. Retain this attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) when sharing the scene or renders.
 
-For optional [Poliigon Poplar Bark](https://www.poliigon.com/texture/poplar-bark-texture/2985) on saplings, place the licensed color and OpenGL normal maps in tests/resources/private/woodland/poliigon/2985 as color.jpg and normal_gl.jpg before running the script. Keep the downloaded maps private. Without both files the saplings use the Poly Haven bark.
+Saplings use [Chinese Hackberry Bark](https://polyhaven.com/a/chinese_hackberry_bark) from Poly Haven (CC0). The script downloads 4K color and OpenGL normal maps plus a 2K packed occlusion, roughness and metallic map without signing in.
 
 | Key | View |
 | --- | --- |
