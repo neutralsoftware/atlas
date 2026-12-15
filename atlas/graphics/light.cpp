@@ -282,11 +282,21 @@ ShadowParams DirectionalLight::calculateLightSpaceMatrix(
             continue;
         }
 
-        const auto &vertices = obj->getVertices();
-        if (vertices.empty())
-            continue;
-
-        if (const auto *coreObj = dynamic_cast<const CoreObject *>(obj)) {
+        if (auto *coreObj = dynamic_cast<CoreObject *>(obj)) {
+            if (!coreObj->instances.empty()) {
+                coreObj->getInstanceRevision();
+                if (!coreObj->instanceNodes.empty()) {
+                    const auto &bounds = coreObj->instanceNodes.front().bounds;
+                    worldMin = glm::min(worldMin, bounds.minimum);
+                    worldMax = glm::max(worldMax, bounds.maximum);
+                    for (int corner = 0; corner < 8; ++corner)
+                        worldPoints.emplace_back(corner & 1 ? bounds.maximum.x : bounds.minimum.x,
+                                                 corner & 2 ? bounds.maximum.y : bounds.minimum.y,
+                                                 corner & 4 ? bounds.maximum.z : bounds.minimum.z);
+                    continue;
+                }
+            }
+            const auto &vertices = coreObj->vertices;
             glm::mat4 model = glm::mat4(1.0f);
             model = glm::translate(model, coreObj->getPosition().toGlm());
             model *= glm::mat4_cast(
@@ -300,6 +310,7 @@ ShadowParams DirectionalLight::calculateLightSpaceMatrix(
                 worldMax = glm::max(worldMax, worldPos);
             }
         } else {
+            const auto vertices = obj->getVertices();
             glm::vec3 pos = obj->getPosition().toGlm();
             glm::vec3 scale = obj->getScale().toGlm();
             for (const auto &vertex : vertices) {
