@@ -12,8 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
-NATIVE_RELEASE = os.environ.get("ATLAS_TEST_RELEASE") == "1"
-NATIVE_BUILD = BUILD / ("forest-release" if NATIVE_RELEASE else "native-tests")
+
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 
@@ -114,8 +113,15 @@ def test_directory(test=""):
     return ROOT / "tests" / test
 
 
-def build_native_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=None):
+def native_build(test_dir, debug=False):
+    default = "1" if test_dir.name.lower() == "vegetationflagship" and not debug else "0"
+    release = os.environ.get("ATLAS_TEST_RELEASE", default) == "1"
+    return BUILD / ("forest-release" if release else "native-tests")
+
+
+def build_native_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=None, debug=False):
     test_dir = test_directory(test)
+    build_dir = native_build(test_dir, debug)
     if not (test_dir / "main.cpp").is_file():
         available = ", ".join(
             sorted(path.parent.name for path in (ROOT / "tests").glob("*/main.cpp"))
@@ -128,9 +134,9 @@ def build_native_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=Non
         backend,
         bezel_native,
         ftet_wild,
-        directory=NATIVE_BUILD,
+        directory=build_dir,
         options={
-            **({"CMAKE_BUILD_TYPE": "Release"} if NATIVE_RELEASE else {}),
+            **({"CMAKE_BUILD_TYPE": "Release"} if build_dir.name == "forest-release" else {}),
             "ATLAS_BUILD_EDITOR": "OFF",
             "ATLAS_BUILD_RUNTIME": "OFF",
             "ATLAS_BUILD_TESTS": "ON",
@@ -139,12 +145,12 @@ def build_native_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=Non
     execute(
         "cmake",
         "--build",
-        NATIVE_BUILD,
+        build_dir,
         "--target",
         f"atlas_test_{test_dir.name}",
         "--parallel",
     )
-    return test_dir, executable(f"atlas_test_{test_dir.name}", NATIVE_BUILD / "bin")
+    return test_dir, executable(f"atlas_test_{test_dir.name}", build_dir / "bin")
 
 
 def native_environment(test_dir, debug=False):
@@ -152,9 +158,10 @@ def native_environment(test_dir, debug=False):
     if MACOS:
         env["MTL_HUD_ENABLED"] = "1" if debug else "0"
     if WINDOWS:
-        directories = [NATIVE_BUILD / "bin", NATIVE_BUILD / "lib"]
+        build_dir = native_build(test_dir, debug)
+        directories = [build_dir / "bin", build_dir / "lib"]
         for manifest in sorted(
-                NATIVE_BUILD.glob(f"atlas-test-{test_dir.name}-dlls-*.txt")
+                build_dir.glob(f"atlas-test-{test_dir.name}-dlls-*.txt")
         ):
             directories.extend(
                 Path(line).parent
@@ -168,7 +175,7 @@ def native_environment(test_dir, debug=False):
 
 
 def run_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=None, debug=False):
-    test_dir, binary = build_native_test(test, backend, bezel_native, ftet_wild)
+    test_dir, binary = build_native_test(test, backend, bezel_native, ftet_wild, debug)
     env = native_environment(test_dir, debug)
 
     if debug:

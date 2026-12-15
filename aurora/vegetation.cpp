@@ -231,9 +231,12 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
         const auto radius = worldToLocal * layer.renderDistance + interval * 0.5f;
         if (!finite(radius) || glm::any(glm::lessThanEqual(interval, glm::vec2(0.0f))))
             return {};
-        const auto anchor = (glm::floor(glm::vec2(eye.x, eye.z) / interval) + 0.5f) * interval;
-        if (runtime.populated && runtime.anchor == anchor)
+        const glm::vec2 focus(eye.x, eye.z);
+        if (runtime.populated && glm::all(glm::lessThanEqual(
+                glm::abs(runtime.anchor - focus), interval * 0.5f)))
             continue;
+        const auto step = interval * 0.85f;
+        const auto anchor = glm::round(focus / step) * step;
 
         auto instances = scatter(*data, layer, model, inverse, anchor, radius);
         if (runtime.meshes.empty() && !instances.empty()) {
