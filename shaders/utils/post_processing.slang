@@ -384,12 +384,20 @@ float4 resolveVolume(float2 uv)
             totalWeight += weight;
         }
     }
-    return totalWeight > 0.0001 ? result / totalWeight : float4(0.0);
+    if (totalWeight > 0.0001)
+        return result / totalWeight;
+    float4 fallback = VolumetricLightTexture.SampleLevel(uv, 0);
+    if (!geometry)
+        return fallback;
+    float2 neighbor = VolumetricDepthTexture.SampleLevel(uv, 0).xy;
+    float neighborDistance = exp2(neighbor.x) - 1.0;
+    float coverage = saturate(distance / max(neighborDistance, 0.01));
+    return fallback * lerp(coverage, 1.0, smoothstep(8.0, 30.0, distance) * neighbor.y);
 }
 
 float4 composeLighting(float2  uv, float4  baseColor)
 {
-    float4 color = composeSSR(baseColor, uv);
+    float4 color = baseColor;
     if (parameters.hasBrightTexture == 1)
     {
         color.xyz += sampleBright(uv).xyz * 0.12;
@@ -413,11 +421,16 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
     {
         return fallbackColor;
     }
-    float4 worldPos = PositionTexture.Sample(texCoord);
-    if (worldPos.w <= 0.0)
+    uint width, height;
+    PositionTexture.GetDimensions(width, height);
+    float2 dimensions = float2(width, height);
+    float2 center = (min(floor(texCoord * dimensions), dimensions - 1.0) + 0.5) / dimensions;
+    float4 worldPos = PositionTexture.SampleLevel(center, 0);
+    if (worldPos.w <= 0.0 || worldPos.w >= 1.0)
     {
         return fallbackColor;
     }
+    worldPos.w = 1.0;
     float3 viewSpacePos = (mul(worldPos, uniforms.viewMatrix)).xyz;
     float distanceToCamera = length(viewSpacePos);
     if (distanceToCamera < (uniforms.nearPlane * 2.0))
@@ -425,28 +438,14 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
         return fallbackColor;
     }
     float4 currentClipPos = mul(worldPos, (mul(uniforms.viewMatrix, uniforms.projectionMatrix)));
-    float _1543 = currentClipPos.w;
-    float4 _1544 = currentClipPos;
-    float3 _1547 = _1544.xyz / float3(_1543);
-    currentClipPos.x = _1547.x;
-    currentClipPos.y = _1547.y;
-    currentClipPos.z = _1547.z;
-    float2 currentUV = (currentClipPos.xy * 0.5) + float2(0.5);
+    float4 prevClipPos = mul(worldPos, mul(uniforms.lastViewMatrix, uniforms.projectionMatrix));
+    if (prevClipPos.w <= 0.0001 || currentClipPos.w <= 0.0001)
+        return fallbackColor;
+    float2 velocity = (currentClipPos.xy / currentClipPos.w - prevClipPos.xy / prevClipPos.w)
+                      * (0.5 * separation);
 #if defined(ATLAS_BACKEND_VULKAN)
-    currentUV.y = 1.0 - currentUV.y;
+    velocity.y = -velocity.y;
 #endif
-    float4 prevClipPos = mul(worldPos, (mul(uniforms.lastViewMatrix, uniforms.projectionMatrix)));
-    float _1569 = prevClipPos.w;
-    float4 _1570 = prevClipPos;
-    float3 _1573 = _1570.xyz / float3(_1569);
-    prevClipPos.x = _1573.x;
-    prevClipPos.y = _1573.y;
-    prevClipPos.z = _1573.z;
-    float2 prevUV = (prevClipPos.xy * 0.5) + float2(0.5);
-#if defined(ATLAS_BACKEND_VULKAN)
-    prevUV.y = 1.0 - prevUV.y;
-#endif
-    float2 velocity = (currentUV - prevUV) * separation;
     float velocityLength = length(velocity);
     float maxVelocity = 0.119999997;
     if (velocityLength > maxVelocity)
@@ -533,6 +532,9 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
             }
         }
         float4 sampled = sampleColor(sampleCoord);
+        float4 fragment = float4(sampleCoord * dimensions, 0.0, 1.0);
+        sampled = composeSSR(sampled, sampleCoord);
+        sampled = applyColorEffects(sampled, fragment);
         sampled = composeLighting(sampleCoord, sampled);
         float gaussian = exp((-4.0) * t * t);
         float weight = gaussian * depthWeight;

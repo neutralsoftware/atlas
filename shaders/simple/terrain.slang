@@ -16,7 +16,7 @@ struct TerrainVertexInput
     [[vk::location(4)]] float3 morphNormal : TEXCOORD4;
     [[vk::location(3)]] float3 morphTarget : TEXCOORD3;
 #if defined(ATLAS_BACKEND_VULKAN)
-    uint vertexIndex : SV_VertexID;
+    uint vertexIndex : SV_VulkanVertexID;
 #endif
 };
 

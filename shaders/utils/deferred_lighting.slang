@@ -207,15 +207,19 @@ float calculateShadow(
                                  1.5 / dims, 32.0 / dims);
         }
     }
+    bool softSun = shadowParam.lightType == 0 && uniforms.sunShadowSoftness > 0.0;
+    int samples = softSun ? 12 : 64;
+    if (softSun)
+        filterRadius = clamp(uniforms.sunShadowSoftness, 0.5, 4.0) / dims;
     float shadow = 0.0;
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; i < samples; ++i) {
         float angle = float(i) * 2.39996323 + rotation;
-        float2 disk = sqrt((float(i) + 0.5) / 64.0) * float2(cos(angle), sin(angle));
+        float2 disk = sqrt((float(i) + 0.5) / float(samples)) * float2(cos(angle), sin(angle));
         shadow += filteredShadowComparison(index, uv + disk * filterRadius,
                                             depth + dot(depthGradient, disk * filterRadius), dims, depthGradient, shadowParam.atlasRect,
                                             texture1, texture2, texture3, texture4, texture5);
     }
-    return shadow / 64.0;
+    return shadow / float(samples);
 }
 
 float

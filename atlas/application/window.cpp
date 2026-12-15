@@ -1534,7 +1534,7 @@ Window::Window(const WindowConfiguration &config)
     this->showHostWindow = config.showHostWindow && !this->renderToExternalView;
 
 #ifdef VULKAN
-    auto context = opal::Context::create({.useOpenGL = false});
+    auto context = opal::Context::create({.useOpenGL = false, .createValidationLayers = config.validationLayers});
     atlas_log("Using Vulkan backend");
 #elif defined(METAL)
     auto context = opal::Context::create({.useOpenGL = false,
@@ -1630,6 +1630,7 @@ Window::Window(const WindowConfiguration &config)
         SDL_SetWindowAspectRatio(window, aspectRatio, aspectRatio);
     }
 
+    this->captureFrameRate = config.captureFrameRate;
     this->renderScale = std::clamp(config.renderScale, 0.25f, 1.0f);
     this->ssaoRenderScale = std::clamp(config.ssaoScale, 0.25f, 1.0f);
     this->useMultisampling = config.multisampling;
@@ -2026,7 +2027,7 @@ bool Window::stepFrame() {
         this->frameTime = 0.0f;
     } else {
         this->frameTime = rawDelta;
-        this->deltaTime = std::min(rawDelta, MAX_DELTA_TIME);
+        this->deltaTime = captureFrameRate ? 1.f / captureFrameRate : std::min(rawDelta, MAX_DELTA_TIME);
     }
 
     if (this->frameTime > 0.0f) {
@@ -5014,6 +5015,7 @@ void Window::setWindowed(const WindowConfiguration &config) {
     SDL_Window *window = this->windowRef;
     int windowWidth = config.width;
     int windowHeight = config.height;
+    this->captureFrameRate = config.captureFrameRate;
     this->renderScale = std::clamp(config.renderScale, 0.25f, 1.0f);
     this->ssaoRenderScale = std::clamp(config.ssaoScale, 0.25f, 1.0f);
     this->useMultisampling = config.multisampling;
@@ -5126,7 +5128,9 @@ std::string Monitor::getName() const {
     return name != nullptr ? std::string(name) : std::string();
 }
 
-float Window::getTime() { return atlasGetTimeSeconds(); }
+float Window::getTime() {
+    return captureFrameRate ? static_cast<float>(currentFrame) / captureFrameRate : atlasGetTimeSeconds();
+}
 
 bool Window::isKeyActive(Key key) {
     int keyCount = 0;
@@ -5423,7 +5427,13 @@ void Window::renderLightsToShadowMaps(
         this->lastShadowCasterSignature != shadowCasterSignature;
 
     const bool cascaded = camera && hasShadows(directionalLights);
-    const auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+    auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+#ifdef VULKAN
+    if (cascaded && !camera->useOrthographic) {
+        cameraProjection[2][0] -= reconstruction.projectionOffset.x;
+        cameraProjection[2][1] -= reconstruction.projectionOffset.y;
+    }
+#endif
     const auto cameraDirection = camera
         ? Normal3d::fromGlm(glm::normalize(camera->target.toGlm() - camera->position.toGlm()))
         : Normal3d{};
@@ -5493,26 +5503,53 @@ void Window::renderLightsToShadowMaps(
         target->bind();
         commandBuffer->clearDepth(1.0f);
 
-        const auto renderTile = [&](int tile, const ShadowParams &params) {
+        const auto renderTile = [&](int tile, const ShadowParams &params, float minDepth) {
             const int x = (tile % 2) * tileSize;
             const int y = (tile / 2) * tileSize;
-            auto pipeline = opal::Pipeline::create();
-            pipeline->setCullMode(opal::CullMode::None);
-            pipeline->setFrontFace(frontFace);
-            pipeline->enableDepthTest(true);
-            pipeline->enableDepthWrite(true);
-            pipeline->setDepthCompareOp(opal::CompareOp::Less);
-            pipeline->enablePolygonOffset(true);
-            pipeline->setPolygonOffset(1.0f, 1.0f);
-            pipeline = depthProgram.requestPipeline(pipeline);
-            pipeline->setViewport(x, y, tileSize, tileSize);
+            const auto createDepthPipeline = [&](ShaderProgram &program) {
+                auto p = opal::Pipeline::create();
+                p->setCullMode(opal::CullMode::None);
+                p->setFrontFace(frontFace);
+                p->enableDepthTest(true);
+                p->enableDepthWrite(true);
+                p->setDepthCompareOp(opal::CompareOp::Less);
+                p->enablePolygonOffset(true);
+                p->setPolygonOffset(1.0f, 1.0f);
+                p = program.requestPipeline(p);
+                p->setViewport(x, y, tileSize, tileSize);
+                return p;
+            };
+            auto pipeline = createDepthPipeline(depthProgram);
+            std::shared_ptr<opal::Pipeline> masked;
             for (auto *obj : shadowCasters) {
                 if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
                     terrain->renderShadow(commandBuffer, params.lightView, params.lightProjection,
                                           x, y, tileSize, tileSize);
                     continue;
                 }
-                obj->setPipeline(pipeline);
+                auto *mesh = dynamic_cast<CoreObject *>(obj);
+                if (mesh && mesh->instanceShadowDistance > 0.f &&
+                    minDepth > 2.f * mesh->instanceShadowDistance)
+                    continue;
+                auto active = pipeline;
+                if (mesh && mesh->material.alphaCutoff >= 0.f && mesh->useTexture) {
+                    auto color = std::ranges::find(mesh->textures, TextureType::Color, &Texture::type);
+                    if (color != mesh->textures.end() && color->texture) {
+                        if (!maskedDepthProgram.shader)
+                            maskedDepthProgram = ShaderProgram::fromDefaultShaders(
+                                AtlasVertexShader::Depth, AtlasFragmentShader::MaskedDepth);
+                        if (!masked)
+                            masked = createDepthPipeline(maskedDepthProgram);
+                        active = masked;
+                        const auto &m = mesh->material;
+                        active->bindTexture("shadowColor", color->texture, 0, mesh->getId());
+                        active->setUniform2f("mask.scale", m.textureScale[0], m.textureScale[1]);
+                        active->setUniform2f("mask.offset", m.textureOffset[0], m.textureOffset[1]);
+                        active->setUniform1f("mask.cutoff", m.alphaCutoff);
+                        active->setUniform1f("mask.opacity", m.albedo.a);
+                    }
+                }
+                obj->setPipeline(active);
                 obj->setViewMatrix(params.lightView);
                 obj->setProjectionMatrix(params.lightProjection);
                 renderCaster(obj);
@@ -5553,10 +5590,10 @@ void Window::renderLightsToShadowMaps(
                 const auto range = glm::vec4(start, splits[i], fadeOut, end) * depthSpan +
                                    glm::vec4(camera->nearClip);
                 light->shadowCascades[i] = {params, range};
-                renderTile(static_cast<int>(i), params);
+                renderTile(static_cast<int>(i), params, range.x);
             }
         }
-        renderTile(cascaded ? 3 : 0, wholeScene);
+        renderTile(cascaded ? 3 : 0, wholeScene, cascaded ? camera->farClip : 0.f);
         commandBuffer->endPass();
     }
     lastDirectionalShadowProjection = cameraProjection;

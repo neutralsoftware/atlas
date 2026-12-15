@@ -86,7 +86,7 @@ VertexShader VertexShader::fromDefaultShader(AtlasVertexShader shader) {
     }
     case AtlasVertexShader::Depth: {
         vertexShader = VertexShader::fromSource(DEPTH_VERT);
-        vertexShader.desiredAttributes = {0, 10, 11};
+        vertexShader.desiredAttributes = {0, 2, 10, 11};
         vertexShader.capabilities = {ShaderCapability::Instances};
         vertexShader.fromDefaultShaderType = shader;
         VertexShader::vertexShaderCache[shader] = vertexShader;
@@ -363,6 +363,12 @@ FragmentShader FragmentShader::fromDefaultShader(AtlasFragmentShader shader) {
     }
     case AtlasFragmentShader::Skybox: {
         fragmentShader = FragmentShader::fromSource(SKYBOX_FRAG);
+        fragmentShader.fromDefaultShaderType = shader;
+        fragmentShaderCache[shader] = fragmentShader;
+        break;
+    }
+    case AtlasFragmentShader::MaskedDepth: {
+        fragmentShader = FragmentShader::fromSource(MASKED_DEPTH_FRAG);
         fragmentShader.fromDefaultShaderType = shader;
         fragmentShaderCache[shader] = fragmentShader;
         break;

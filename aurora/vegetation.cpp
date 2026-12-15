@@ -12,7 +12,8 @@ bool finite(glm::vec2 value) {
 }
 
 void validate(const Vegetation &layer) {
-    if (!finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
+    if (!std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
+        !finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
         !finite(layer.scaleRange) || layer.scaleRange.x <= 0.0f ||
         layer.scaleRange.y < layer.scaleRange.x || !finite(layer.elevationRange) ||
@@ -122,6 +123,8 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
                         break;
                     }
                 }
+                if (layer.densityMask)
+                    zoneDensity *= std::clamp(layer.densityMask(glm::vec2(local)), 0.0f, 1.0f);
                 if (randomUnit(seed + 2) >= zoneDensity / multiplier)
                     continue;
                 const auto surface = sampleSurface(data, glm::vec2(local));
@@ -173,14 +176,18 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
     auto &previous = vegetation.at(layer);
     if (layer < vegetationCache.layers.size()) {
         auto &runtime = vegetationCache.layers[layer];
-        if (previous.model.path != replacement.model.path) {
+        if (previous.model.path != replacement.model.path ||
+            previous.preserveLodComponents != replacement.preserveLodComponents) {
             runtime = {};
         } else {
             runtime.populated = false;
             const auto lod = distancesFor(replacement);
             for (const auto &mesh : runtime.meshes) {
                 mesh->instanceWind = replacement.wind;
+                mesh->varyFoliageColor = replacement.varyFoliageColor;
                 mesh->castsShadows = replacement.castsShadows;
+                mesh->instanceShadowDistance = replacement.shadowDistance;
+                mesh->instancePasses.clear();
                 mesh->setLodDistances(lod.x, lod.y, replacement.renderDistance);
             }
         }
@@ -237,14 +244,20 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
             auto meshes = std::move(asset.getObjects());
             for (const auto &mesh : meshes) {
                 mesh->instanceWind = layer.wind;
+                mesh->varyFoliageColor = layer.varyFoliageColor;
                 mesh->castsShadows = layer.castsShadows;
+                mesh->instanceShadowDistance = layer.shadowDistance;
                 mesh->instanceLodSpread = 0.25f;
+                mesh->preserveLodComponents = layer.preserveLodComponents;
                 mesh->initialize();
             }
             runtime.meshes = std::move(meshes);
         }
         for (size_t j = 0; j < runtime.meshes.size(); ++j) {
-            auto &target = runtime.meshes[j]->instances;
+            auto &mesh = *runtime.meshes[j];
+            mesh.terrainInstancesCurrent = false;
+            mesh.instanceFrame.reset();
+            auto &target = mesh.instances;
             if (j + 1 == runtime.meshes.size())
                 target = std::move(instances);
             else

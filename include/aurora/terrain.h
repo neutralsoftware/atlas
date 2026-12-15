@@ -170,6 +170,7 @@ class Biome {
     float heightBlend = 4.0f;
     float slopeBlend = 0.1f;
     float textureSize = 8.0f;
+    float textureVariation = 0.0f;
     Material material = [] {
         Material value;
         value.roughness = 0.85f;
@@ -256,6 +257,10 @@ struct Vegetation {
     std::vector<VegetationZone> zones;
     // Horizontal deflection per metre of stem in the deferred pass.
     glm::vec2 wind{0.0f};
+    std::function<float(glm::vec2)> densityMask;
+    float shadowDistance = 0.f;
+    bool preserveLodComponents = false;
+    bool varyFoliageColor = false;
 };
 
 class TerrainData {

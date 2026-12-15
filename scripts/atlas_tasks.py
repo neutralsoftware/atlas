@@ -12,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
-NATIVE_BUILD = BUILD / "native-tests"
+NATIVE_RELEASE = os.environ.get("ATLAS_TEST_RELEASE") == "1"
+NATIVE_BUILD = BUILD / ("forest-release" if NATIVE_RELEASE else "native-tests")
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 
@@ -129,6 +130,7 @@ def build_native_test(test="", backend="AUTO", bezel_native="OFF", ftet_wild=Non
         ftet_wild,
         directory=NATIVE_BUILD,
         options={
+            **({"CMAKE_BUILD_TYPE": "Release"} if NATIVE_RELEASE else {}),
             "ATLAS_BUILD_EDITOR": "OFF",
             "ATLAS_BUILD_RUNTIME": "OFF",
             "ATLAS_BUILD_TESTS": "ON",

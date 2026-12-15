@@ -150,6 +150,7 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
                                      layer->color.g * layer->material.albedo.g,
                                      layer->color.b * layer->material.albedo.b, 1.0f);
         const auto &material = layer->material;
+        pipeline->setUniform1f(name + ".variation", std::clamp(layer->textureVariation, 0.f, 1.f));
         pipeline->setUniform1f(name + ".hasPackedPBR", layer->pbrPackTexture.texture ? 1.0f : 0.0f);
         pipeline->setUniform4f(name + ".pbr", material.metallic, material.roughness,
                                material.ao, material.reflectivity);

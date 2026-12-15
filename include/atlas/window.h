@@ -168,6 +168,8 @@ struct WindowConfiguration {
 
     bool editorControls = false;
     bool showHostWindow = true;
+    bool validationLayers = true;
+    unsigned int captureFrameRate = 0;
 };
 
 /**
@@ -406,7 +408,7 @@ class Window {
     /**
      * @brief Index of the frame currently being rendered.
      */
-    int currentFrame;
+    int currentFrame = 0;
 
     /**
      * @brief Constructs a window with the specified configuration.
@@ -524,6 +526,17 @@ class Window {
                          uint32_t featureFlags = photon::AllPathTracingFeatures,
                          bool cinematicMode = false);
     void resetPathTracingAccumulation();
+    void resetCameraHistory() {
+#if defined(METAL) || defined(VULKAN)
+        if (ddgiSystem)
+            ddgiSystem->refreshLayout = true;
+#endif
+        shadowMapsDirty = true;
+        shadowUpdateCooldown = 0.f;
+        ssaoMapsDirty = true;
+        deferredUpscaler = opal::Reconstruction::None;
+        resetPathTracingAccumulation();
+    }
     bool setEditorPathTracingPreview(bool enabled);
     const std::string &getPathTracingError() const;
     void enableDLSSSuperResolution(bool enabled = true);
@@ -1005,6 +1018,7 @@ class Window {
 
     double lastTime = 0.0;
     float deltaTime = 0.0f;
+    unsigned int captureFrameRate = 0;
     float frameTime = 0.0f;
     float framesPerSecond = 0.0f;
     double frameFenceWaitMs = 0.0;
@@ -1029,6 +1043,7 @@ class Window {
     std::shared_ptr<opal::Texture> fallbackSkyboxTexture = nullptr;
 
     ShaderProgram depthProgram;
+    ShaderProgram maskedDepthProgram;
     ShaderProgram pointDepthProgram;
     ShaderProgram deferredProgram;
     ShaderProgram lightProgram;
