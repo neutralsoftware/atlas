@@ -1984,6 +1984,16 @@ void Window::pollEvents() {
 bool Window::stepFrame() {
     RenderingContextScope renderingContext(*this);
 
+    if (isOfflineRendering()) {
+        if (!currentScene || renderTargets.size() > 1)
+            throw std::runtime_error("Offline rendering requires one scene and at most one render target");
+        if (!usePathTracing || !pathTracer)
+            enablePathTracing();
+        if (!usePathTracing || !pathTracer)
+            throw std::runtime_error(getPathTracingError());
+        if (offlineLimit && offlineWritten >= offlineLimit)
+            return false;
+    }
     this->initializeRunLoop();
     if (this->shouldClose) {
         return false;
@@ -2282,6 +2292,8 @@ bool Window::stepFrame() {
             if (pathTracer == nullptr) {
                 continue;
             }
+            if (isOfflineRendering())
+                return renderOfflineFrame(*target);
             pathTracer->resizeOutput(target->getWidth(), target->getHeight());
 #ifdef VULKAN
             int displayWidth = 0, displayHeight = 0;
@@ -4546,6 +4558,84 @@ void Window::endRunLoop() {
     this->runLoopInitialized = false;
 }
 
+void Window::enableOfflineRendering(const std::string &folder, unsigned fps,
+                                    unsigned frameCount, unsigned samplesPerPixel) {
+    if (runLoopInitialized || folder.empty() || !fps || !samplesPerPixel ||
+        samplesPerPixel > 1048576)
+        throw std::invalid_argument("Offline rendering requires a folder, positive FPS and 1-1048576 samples before run()");
+#ifndef VULKAN
+    throw std::runtime_error("Offline Photon export requires Vulkan");
+#else
+    std::filesystem::create_directories(folder);
+    offlineFolder = folder;
+    offlineSamples = samplesPerPixel;
+    offlineLimit = frameCount;
+    offlineWritten = 0;
+    captureFrameRate = fps;
+    showHostWindow = false;
+#endif
+}
+
+bool Window::renderOfflineFrame(RenderTarget &target) {
+#ifdef VULKAN
+    auto &commands = activeCommandBuffer;
+    auto image = target.texture.texture;
+    if (!image || (image->format != opal::TextureFormat::Rgba16F &&
+                   image->format != opal::TextureFormat::Rgba32F))
+        throw std::runtime_error("Offline rendering needs an HDR scene target");
+    auto number = std::to_string(offlineWritten);
+    number.insert(0, 6 - std::min<size_t>(6, number.size()), '0');
+    const auto file = std::filesystem::path(offlineFolder) / ("frame_" + number + ".bmp");
+    if (std::filesystem::exists(file))
+        throw std::runtime_error("Output already exists: " + file.string());
+    const int w = image->width, h = image->height;
+    pathTracer->resizeOutput(w, h);
+    pathTracer->reconstructed.reset();
+    pathTracer->configure(offlineSamples, pathTracer->maxBounces,
+                          pathTracer->denoisingEnabled, 1, pathTracer->featureFlags, true);
+    pathTracer->resetAccumulation();
+    while (pathTracer->accumulatedSamples < int(offlineSamples)) {
+        const int before = pathTracer->accumulatedSamples;
+        if (!pathTracer->render(commands, image, target.brightTexture.texture))
+            throw std::runtime_error("Photon export failed: " + getPathTracingError());
+        commands->commit();
+        commands->waitForSubmittedWork();
+        if (pathTracer->accumulatedSamples <= before)
+            throw std::runtime_error("Photon accumulation restarted during an offline frame");
+        if (pathTracer->accumulatedSamples < int(offlineSamples))
+            commands->start();
+    }
+    const size_t count = size_t(w) * h;
+    std::vector<float> hdr(count * 4);
+    image->readData(hdr.data());
+    std::vector<unsigned char> rgb(count * 3);
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t c = 0; c < 3; ++c) {
+            const float x = std::clamp(hdr[i * 4 + c], 0.f, 65504.f);
+            const float linear = (x * (2.51f * x + .03f)) /
+                                 (x * (2.43f * x + .59f) + .14f);
+            const float srgb = linear <= .0031308f ? 12.92f * linear :
+                               1.055f * std::pow(linear, 1.f / 2.4f) - .055f;
+            rgb[i * 3 + c] = std::lround(255.f * std::min(1.f, srgb));
+        }
+    }
+    auto surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGB24, rgb.data(), w * 3);
+    const bool saved = surface && SDL_SaveBMP(surface, file.string().c_str());
+    SDL_DestroySurface(surface);
+    if (!saved)
+        throw std::runtime_error("Failed to save " + file.string() + ": " + SDL_GetError());
+    ++offlineWritten;
+    std::cout << "Photon frame " << offlineWritten;
+    if (offlineLimit)
+        std::cout << "/" << offlineLimit << " (" << 100.0 * offlineWritten / offlineLimit << "%)";
+    std::cout << " at " << captureFrameRate << " FPS, " << offlineSamples << " spp" << std::endl;
+    firstFrame = false;
+    return !shouldClose && (!offlineLimit || offlineWritten < offlineLimit);
+#else
+    return false;
+#endif
+}
+
 void Window::run() {
     if (!usePathTracing && !usesDeferred) {
         useDeferredRendering();
@@ -5129,6 +5219,8 @@ std::string Monitor::getName() const {
 }
 
 float Window::getTime() {
+    if (isOfflineRendering())
+        return static_cast<float>(offlineWritten) / captureFrameRate;
     return captureFrameRate ? static_cast<float>(currentFrame) / captureFrameRate : atlasGetTimeSeconds();
 }
 

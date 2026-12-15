@@ -520,6 +520,9 @@ class Window {
 
     void enableGlobalIllumination();
     void enablePathTracing();
+    void enableOfflineRendering(const std::string &folder, unsigned fps,
+                                unsigned frameCount = 0, unsigned samplesPerPixel = 64);
+    bool isOfflineRendering() const { return offlineSamples != 0; }
     void
     configurePathTracing(int samplesPerPixel, int bounceLimit, bool denoising,
                          int accumulationFrames,
@@ -1025,6 +1028,11 @@ class Window {
     double frameSubmitMs = 0.0;
     bool shouldClose = false;
     bool runLoopInitialized = false;
+    std::string offlineFolder;
+    unsigned offlineSamples = 0;
+    unsigned offlineLimit = 0;
+    unsigned offlineWritten = 0;
+    bool renderOfflineFrame(RenderTarget &target);
     SDL_WindowID runLoopWindowID = 0;
     std::shared_ptr<opal::RenderPass> runLoopRenderPass = nullptr;
     struct AtlasHudState;

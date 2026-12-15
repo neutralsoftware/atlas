@@ -1455,7 +1455,8 @@ bool photon::PathTracing::render(
     } else if (interactiveFramesRemaining > 0) {
         interactiveFramesRemaining--;
     }
-    const bool nextInteractive = cameraChanged || interactiveFramesRemaining > 0;
+    const bool nextInteractive = !Window::mainWindow->isOfflineRendering() &&
+                                 (cameraChanged || interactiveFramesRemaining > 0);
     if (interactive != nextInteractive) {
         interactive = nextInteractive;
         frameIndex = 0;
