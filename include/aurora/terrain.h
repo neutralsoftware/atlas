@@ -262,6 +262,7 @@ struct Vegetation {
     bool preserveLodComponents = false;
     bool varyFoliageColor = false;
     float widthVariation = 0.f;
+    float pathTracingDistance = 0.f;
 };
 
 class TerrainData {
