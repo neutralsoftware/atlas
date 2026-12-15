@@ -48,13 +48,19 @@ def download(name):
 with concurrent.futures.ThreadPoolExecutor(5) as pool:
     list(pool.map(download, [*models, "fir_tree_01", "tree_small_02"]))
 
-bark = {"grove": "jolcham_oak_bark_01", "alder": "bark_platanus"}
+bark = {"grove": "jolcham_oak_bark_01", "alder": "bark_platanus",
+        "young_alder": "chinese_hackberry_bark"}
 for name in ("grass_ground", "forest_leaves_03", "mossy_rock", "ganges_river_pebbles", *bark.values()):
     manifest = root / (name + ".json")
     fetch(manifest, "https://api.polyhaven.com/files/" + name)
     files = json.loads(manifest.read_bytes())
-    for key in (("Diffuse", "nor_gl") if name in bark.values() else ("Diffuse", "nor_gl", "Rough")):
-        entry = files[key]["2k" if key == "Rough" else "4k"]["jpg"]
+    keys = ["Diffuse", "nor_gl"]
+    if name == bark["young_alder"]:
+        keys.append("arm")
+    elif name not in bark.values():
+        keys.append("Rough")
+    for key in keys:
+        entry = files[key]["2k" if key in ("Rough", "arm") else "4k"]["jpg"]
         fetch(root / (name + "_" + key + ".jpg"), entry["url"], entry["md5"])
 
 
@@ -114,10 +120,8 @@ def save_mesh(name, parts, materials, images):
 
 
 def tree(name, seed, height, radius, fir, species=None):
-    folder = root / "poliigon" / "2985"
-    maps = [folder / filename for filename in ("color.jpg", "normal_gl.jpg")]
-    poplar = name == "young_alder" and all(path.is_file() for path in maps)
     species = species or name
+    bark_name = bark.get(name, bark.get(species))
     rng = Random(seed)
     positions, normals, coords, indices = [], [], [], []
     parts = []
@@ -143,8 +147,8 @@ def tree(name, seed, height, radius, fir, species=None):
                 k = len(positions)
                 positions.append((x+width*nx, y+width*ny, z+width*nz))
                 normals.append((nx, ny, nz))
-                if poplar:
-                    coords.append((i/sides, -v/1.6))
+                if name == "young_alder":
+                    coords.append((i/sides, -v*(1.9 if horizontal else .96)))
                 else:
                     coords.append((i/sides, -v*(1.9 if horizontal else .51 if species == "grove" else .75)))
                 if i and j:
@@ -225,11 +229,9 @@ def tree(name, seed, height, radius, fir, species=None):
                     indices.extend((k+v,) for v in (0, 1, 3, 0, 3, 2))
                     k += 2
     parts.append((positions, normals, coords, indices))
-    images = ["fir_tree_01_bark_diff.jpg" if fir else bark[species]+"_Diffuse.jpg",
+    images = ["fir_tree_01_bark_diff.jpg" if fir else bark_name+"_Diffuse.jpg",
               "spray.png" if fir else "leaves.png",
-              "fir_tree_01_bark_nor_gl.jpg" if fir else bark[species]+"_nor_gl.jpg"]
-    if poplar:
-        images[0], images[2] = [path.relative_to(root).as_posix() for path in maps]
+              "fir_tree_01_bark_nor_gl.jpg" if fir else bark_name+"_nor_gl.jpg"]
     materials = [dict(name=name+str(i), doubleSided=i == 1, pbrMetallicRoughness=dict(
         baseColorTexture=dict(index=i), metallicFactor=0, roughnessFactor=.84)) for i in range(2)]
     materials[0]["normalTexture"] = dict(index=2)
@@ -240,6 +242,12 @@ def tree(name, seed, height, radius, fir, species=None):
                         occlusionTexture=dict(index=4, strength=.72))
     materials[1]["pbrMetallicRoughness"].update(
         metallicRoughnessTexture=dict(index=4), roughnessFactor=1)
+    if name == "young_alder":
+        packed = len(images)
+        images.append(bark_name+"_arm.jpg")
+        materials[0]["occlusionTexture"] = dict(index=packed)
+        materials[0]["pbrMetallicRoughness"].update(
+            metallicRoughnessTexture=dict(index=packed), roughnessFactor=1)
     save_mesh(name, parts, materials, images)
 
 
