@@ -511,8 +511,12 @@ class MainScene : public Scene {
     void update(Window &window) override {
         if (offlineShot) {
             const auto &view = views[offlineShot - 1];
-            if (cut)
+            if (cut) {
                 select(view);
+                grade->params.contrast = 1.f;
+                if (offlineShot == 1 || offlineShot == 6)
+                    grade->params.exposure = 1.65f;
+            }
             track(view, offlineFrames == 1 ? 0.f : window.getTime() * 24.f / (offlineFrames - 1) - .5f);
             cut = false;
             return;

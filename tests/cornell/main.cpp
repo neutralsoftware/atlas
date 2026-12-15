@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <fstream>
+#include <filesystem>
 #include <vector>
 #include <string_view>
 #include <iostream>
@@ -97,6 +98,11 @@ class MainScene : public Scene {
 
     void update(Window &window) override {
         if (window.isOfflineRendering()) {
+            const float dt = smokeFrames ? 1.f / 24.f : 0.f;
+            if (std::abs(window.getTime() - smokeFrames / 24.f) > 1e-6f ||
+                std::abs(window.getDeltaTime() - dt) > 1e-6f)
+                throw std::runtime_error("Offline timeline advanced during sample accumulation");
+            smokePassed = ++smokeFrames == 3;
             camera.setPosition({window.getTime() * 4.f, 1.f, -4.f});
             return;
         }
@@ -325,17 +331,31 @@ class MainScene : public Scene {
 
 int main() {
     const bool smoke = std::getenv("ATLAS_RECONSTRUCTION_TEST") != nullptr;
+    const auto folder = std::getenv("ATLAS_OFFLINE_TEST");
     Window window({.title = "My Window",
                    .width = 1600,
                    .height = 1200,
                    .renderScale = smoke ? 0.5f : 1.0f,
-                   .mouseCaptured = !smoke,
+                   .mouseCaptured = !smoke && !folder,
                    .multisampling = false,
                    .ssaoScale = 0.4f});
     MainScene scene;
     window.setScene(&scene);
-    if (auto folder = std::getenv("ATLAS_OFFLINE_TEST"))
+    if (folder)
         window.enableOfflineRendering(folder, 24, 3, 12);
     window.run();
-    return smoke && !scene.smokePassed ? 1 : 0;
+    if (folder) {
+        std::string previous;
+        for (int i = 0; i < 3; ++i) {
+            const auto path = std::filesystem::path(folder) /
+                              ("frame_00000" + std::to_string(i) + ".bmp");
+            std::ifstream input(path, std::ios::binary);
+            std::string frame(std::istreambuf_iterator<char>{input}, {});
+            if (!frame.starts_with("BM") || frame.size() < 1600 * 1200 * 3 ||
+                frame == previous)
+                return 1;
+            previous = std::move(frame);
+        }
+    }
+    return (smoke || folder) && !scene.smokePassed ? 1 : 0;
 }
