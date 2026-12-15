@@ -336,6 +336,7 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
         instancePasses.resize(8);
     const bool preserveOrder = !useDeferredRendering || renderLateForward || isDecal();
     const bool terrainBatch = terrainInstancesCurrent.value_or(false) && !preserveOrder && !shadow;
+    const float reuseDistance = 0.39f + 0.15f * float(mixBits(std::bit_cast<uint32_t>(range)) & 255u) / 255.f;
     const float padding = terrainBatch ? 0.65f + range * 0.024f : 0.f;
     const auto frustum = [](const glm::mat4 &matrix) {
         const auto rows = glm::transpose(matrix);
@@ -353,7 +354,7 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
             return false;
         if (pass.clip == clip && pass.camera == camera)
             return true;
-        if (!terrainBatch || glm::distance(pass.camera, camera) > 0.55f)
+        if (!terrainBatch || glm::distance(pass.camera, camera) > reuseDistance)
             return false;
         const auto previous = frustum(pass.clip);
         for (size_t i = 0; i < planes.size(); ++i) {
@@ -361,6 +362,16 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
             const float oldSize = glm::length(glm::vec3(previous[i]));
             if (size < 1e-8f || oldSize < 1e-8f)
                 return false;
+            if (i == 5 && !instanceNodes.empty()) {
+                const auto &bounds = instanceNodes.front().bounds;
+                const auto containsBatch = [&](glm::vec4 plane) {
+                    const auto closest = glm::mix(bounds.maximum, bounds.minimum,
+                        glm::greaterThan(glm::vec3(plane), glm::vec3(0.f)));
+                    return glm::dot(plane, glm::vec4(closest, 1.f)) >= 0.f;
+                };
+                if (containsBatch(previous[i]) && containsBatch(planes[i]))
+                    continue;
+            }
             const auto delta = previous[i] / oldSize - planes[i] / size;
             if (std::abs(glm::dot(delta, glm::vec4(camera, 1.f))) +
                 glm::length(glm::vec3(delta)) * (range + 32.f) > padding)

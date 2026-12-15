@@ -715,6 +715,7 @@ class CoreObject : public GameObject {
     friend class Terrain;
     friend class photon::PathTracing;
     friend class photon::GlobalIllumination;
+    friend class DirectionalLight;
 
   public:
     /**
