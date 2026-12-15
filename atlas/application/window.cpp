@@ -4617,14 +4617,25 @@ bool Window::renderOfflineFrame(RenderTarget &target) {
     image->readData(hdr.data());
     std::vector<unsigned char> rgb(count * 3);
     for (size_t i = 0; i < count; ++i) {
-        for (size_t c = 0; c < 3; ++c) {
-            const float x = std::clamp(hdr[i * 4 + c], 0.f, 65504.f);
-            const float linear = (x * (2.51f * x + .03f)) /
-                                 (x * (2.43f * x + .59f) + .14f);
-            const float srgb = linear <= .0031308f ? 12.92f * linear :
-                               1.055f * std::pow(linear, 1.f / 2.4f) - .055f;
-            rgb[i * 3 + c] = std::lround(255.f * std::min(1.f, srgb));
-        }
+        glm::vec3 color(hdr[4*i], hdr[4*i+1], hdr[4*i+2]);
+        for (int c = 0; c < 3; ++c)
+            if (!std::isfinite(color[c]))
+                color[c] = 0.f;
+        const glm::mat3 inset(.842479f, .042328f, .042376f,
+                              .078434f, .878469f, .078434f,
+                              .079224f, .079166f, .879143f);
+        const glm::mat3 outset(1.196879f, -.052897f, -.052972f,
+                               -.098021f, 1.151903f, -.098043f,
+                               -.09903f, -.098961f, 1.151074f);
+        color = inset * glm::max(color, glm::vec3(0.f));
+        const auto x = glm::clamp((glm::log2(glm::max(color, glm::vec3(1e-10f))) +
+                                   12.47393f) / 16.5f, 0.f, 1.f);
+        const auto x2 = x * x;
+        const auto x4 = x2 * x2;
+        color = outset * (15.5f*x4*x2 - 40.14f*x4*x + 31.96f*x4 -
+                          6.868f*x2*x + .4298f*x2 + .1191f*x - .00232f);
+        for (int c = 0; c < 3; ++c)
+            rgb[i * 3 + c] = std::lround(255.f * std::clamp(color[c], 0.f, 1.f));
     }
     auto surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGB24, rgb.data(), w * 3);
     const bool saved = surface && SDL_SaveBMP(surface, file.string().c_str());
