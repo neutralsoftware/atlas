@@ -4,6 +4,7 @@
 #include "valley.h"
 #include "atlas/effect.h"
 #include <array>
+#include <future>
 #include <chrono>
 #include <filesystem>
 #include <cstdlib>
@@ -49,7 +50,7 @@ class MainScene : public Scene {
     }
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
-        ColorCorrection::create({.79f, 1.018f, 1.09f});
+        ColorCorrection::create({.58f, 1.025f, .78f});
     std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
     static constexpr auto assets = "private/woodland/";
 
@@ -75,10 +76,10 @@ class MainScene : public Scene {
 
     void select(const View &view) {
         camera.fov = view.fov;
-        grade->params.exposure = view.key == Key::Key3   ? 1.46f
+        grade->params.exposure = view.key == Key::Key3   ? 1.14f
                                  : view.key == Key::Key8 ? 1.18f
-                                 : view.key == Key::Key1 ? .97f
-                                                         : .79f;
+                                 : view.key == Key::Key1 ? .75f
+                                                         : .58f;
         const float y =
             std::max(0.f, valley::elevation(view.x, view.z)) + view.lift;
         camera.setPosition({view.x, y, view.z});
@@ -121,7 +122,7 @@ class MainScene : public Scene {
         float brookGap = std::abs(p.x - valley::brook(p.y) + 10.f);
         float light = glm::smoothstep(1.5f, 7.f, brookGap);
         return light * valley::canopy(p.x, p.y) * clearOfCamera(p) * gap *
-               std::clamp((opening - 7.8f) * .4f, 0.f, 1.f);
+               std::clamp((opening - 3.8f) * .4f, 0.f, 1.f);
     }
 
     static float grassland(glm::vec2 p) {
@@ -167,7 +168,7 @@ class MainScene : public Scene {
                      range > 200 || name == "grass.obj" || name == "rushes",
                  .varyFoliageColor = breeze > 0.f});
         };
-        scatter("grass.obj", 7.6f, 49, {.67f, 1.22f}, {-.12f, 152}, 99000,
+        scatter("grass.obj", 6.2f, 44, {.67f, 1.22f}, {-.12f, 152}, 99000,
                 {10, 24}, .22f, false, true, 0, grassland);
         for (std::string name : {"poppy", "flax", "daisy"})
             scatter(name + ".obj", name == "daisy" ? 1.38f : .18f, 56,
@@ -183,15 +184,15 @@ class MainScene : public Scene {
                 .009f, true, false, -.24f, woodland);
         scatter("shrub_02_single", .092f, 93, {.46f, 1.32f}, {.35f, 132}, 2600,
                 {15, 35}, .066f, true, false, -.08f, woodland);
-        scatter("fern_02_single", 1.48f, 40, {.84f, 2.4f}, {.04f, 112}, 11000,
+        scatter("fern_02_single", .91f, 35, {.61f, 1.72f}, {.04f, 112}, 11000,
                 {9, 21}, .15f, false, true, -.01f,
                 [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
-        scatter("shrub_sorrel_01_single", 4, 20, {1.3f, 3.8f}, {.1f, 91}, 8200,
+        scatter("shrub_sorrel_01_single", 3.2f, 20, {1.1f, 3.1f}, {.1f, 91}, 8200,
                 {6, 13}, .09f, false, true, 0,
                 [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
         scatter("grass_medium_01_single", 2, 24, {1, 2.45f}, {-.12f, 118}, 6200,
                 {7, 16}, .19f, false, true, 0, grassland);
-        scatter("grass_medium_01_single", 7, 31, {1.14f, 3.24f}, {-.04f, 2.4f},
+        scatter("grass_medium_01_single", 4.4f, 27, {.84f, 2.48f}, {-.04f, 2.4f},
                 36000, {8, 17}, .16f, false, false, -.04f, nullptr);
         scatter("rock_moss_set_01_single", .006f, 140, {.25f, 1.36f},
                 {-1.25f, 260}, 670, {17, 53}, 0, true, true, -.11f,
@@ -205,7 +206,7 @@ class MainScene : public Scene {
         scatter("rock_moss_set_01_single", .22f, 46, {.32f, 1.17f},
                 {-.77f, 1.58f}, 1050, {6, 18}, 0, false, true, -.11f,
                 clearOfCamera);
-        scatter("grass.obj", 7, 32, {1.02f, 1.4f}, {.07f, 3.8f}, 38000, {9, 19},
+        scatter("grass.obj", 4.2f, 28, {.74f, 1.23f}, {.07f, 3.8f}, 38000, {9, 19},
                 .14f, false, false, -.025f, nullptr);
         scatter("fern_02_single", 2.4f, 28, {.56f, 1.77f}, {.09f, 1.45f}, 3700,
                 {6, 14}, .11f, false, true, -.02f, nullptr);
@@ -215,8 +216,8 @@ class MainScene : public Scene {
                 {4, 10}, 0, true, true, -.028f, nullptr);
         if (std::filesystem::exists(std::filesystem::path(TEST_PATH) /
                                     "resources" / assets / "rushes.gltf"))
-            scatter("rushes", 1.48f, 36, {.76f, 1.34f}, {-.18f, .84f}, 4200,
-                    {9, 20}, .09f, true, false, 0, [](glm::vec2 p) {
+            scatter("rushes", 1.15f, 32, {.76f, 1.34f}, {-.18f, .84f}, 4200,
+                    {6, 14}, .07f, true, false, 0, [](glm::vec2 p) {
                         float clump = std::sin(.92f * p.x + 1.51f * p.y) +
                                       .71f * std::cos(2.26f * p.x - .73f * p.y);
                         return glm::smoothstep(-.46f, .32f, clump);
@@ -224,7 +225,7 @@ class MainScene : public Scene {
     }
 
     void tour() {
-        grade->params.exposure = .79f;
+        grade->params.exposure = .58f;
         camera.fov = 60.f;
         const auto [x, y, z, lift] = valley::flight(elapsed);
         camera.setPosition({x, y, z});
@@ -319,13 +320,25 @@ class MainScene : public Scene {
         const bool detailed =
             std::filesystem::exists(pack / "fir.gltf") &&
             std::filesystem::exists(pack / "ganges_river_pebbles_Rough.jpg");
+        std::vector<std::pair<float, float>> samples(1025 * 1025);
+        std::array<std::future<void>, 8> jobs;
+        for (int lane = 0; lane < int(jobs.size()); ++lane)
+            jobs[lane] = std::async(std::launch::async, [&, lane] {
+                for (int z = lane; z <= 1024; z += jobs.size())
+                    for (int x = 0; x <= 1024; ++x) {
+                        glm::vec2 p(2 * x - 1024, 2 * z - 1024);
+                        float y = valley::elevation(p.x, p.y);
+                        samples[z * 1025 + x] = {y, detailed && y < 150.f ? grassland(p) : 0.f};
+                    }
+            });
+        for (auto &job : jobs)
+            job.get();
         for (int z = 0; z <= 1024; ++z) {
             for (int x = 0; x <= 1024; ++x) {
-                float u = float(2 * x - 1024), v = float(2 * z - 1024);
-                float y = valley::elevation(u, v);
+                const auto [y, grass] = samples[z * 1025 + x];
                 data->setElevation(x, z, y);
                 if (detailed && y < 150.f) {
-                    float litter = (1.f - grassland({u, v})) *
+                    float litter = (1.f - grass) *
                                    std::clamp((150.f - y) / 45.f, 0.f, 1.f);
                     float bank = std::clamp(.65f - y, 0.f, 1.f);
                     float cover = std::max(litter, bank);
@@ -367,7 +380,7 @@ class MainScene : public Scene {
                 map("nor_gl", TextureType::Normal);
                 map("Rough", TextureType::Roughness);
             };
-            surface(0, "grass_ground", 4.7f, {.62f, 1.18f, .39f, 1.f});
+            surface(0, "grass_ground", 4.7f, {.83f, .89f, .65f, 1.f});
             surface(1, "mossy_rock", 8.6f, {.87f, .88f, .86f, 1.f});
             layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
             surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
@@ -403,7 +416,7 @@ class MainScene : public Scene {
         sky.fog.maxDistance = 880.f;
         sky.fog.color = {.52f, .65f, .82f, 1.f};
         sky.fog.heightFalloff = .008f;
-        sky.diffuseBounce = 3.2f;
+        sky.diffuseBounce = 1.85f;
         sky.sunShadowSoftness = 1.68f;
         sky.volumetricLighting = {.enabled = true,
                                   .density = .19f,
@@ -437,7 +450,7 @@ class MainScene : public Scene {
                 gi->probeUpdateStride = 4;
                 gi->maxRayDistance = 32.f;
                 gi->hysteresis = .89f;
-                gi->probeSpace->debugColor = {1.47f, 1.4f, 1.28f, 0.f};
+                gi->probeSpace->debugColor = {1.13f, 1.1f, 1.02f, 0.f};
                 std::cout << "DDGI enabled with raster canopy shadows"
                           << std::endl;
             }
@@ -522,8 +535,8 @@ class MainScene : public Scene {
             valley::canopy(eye.x, eye.z) *
             std::clamp((14.f - eye.y + valley::elevation(eye.x, eye.z)) * .1f,
                        0.f, 1.f);
-        sky.volumetricLighting.density = .092f + .23f * mist;
-        sky.volumetricLighting.weight = .008f + .023f * mist;
+        sky.volumetricLighting.density = .044f + .11f * mist;
+        sky.volumetricLighting.weight = .005f + .012f * mist;
         setEnvironment(sky);
         if (cut)
             window.resetCameraHistory();
@@ -547,7 +560,7 @@ int main() {
     settings.title = "Atlas | Twin Rivers";
     settings.width = 1920;
     settings.height = 1080;
-    settings.renderScale = .74f;
+    settings.renderScale = 1.f;
     if (const char *scale = std::getenv("ATLAS_FOREST_SCALE")) {
         float value = std::strtof(scale, nullptr);
         if (value >= .5f && value <= 1.f)

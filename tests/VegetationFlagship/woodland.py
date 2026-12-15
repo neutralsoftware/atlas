@@ -19,9 +19,11 @@ def fetch(path, url, digest=None):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["curl", "-fsSL", "--retry", "3", "-A", "Atlas-Twin-Rivers",
-                    url, "-o", str(path)], check=True)
-    if digest and hashlib.md5(path.read_bytes()).hexdigest() != digest:
+                    url, "-o", str(path.with_suffix(path.suffix + ".part"))], check=True)
+    temp = path.with_suffix(path.suffix + ".part")
+    if digest and hashlib.md5(temp.read_bytes()).hexdigest() != digest:
         raise ValueError(path)
+    temp.replace(path)
 
 
 def download(name):
@@ -29,7 +31,7 @@ def download(name):
     fetch(manifest, "https://api.polyhaven.com/files/" + name)
     files = json.loads(manifest.read_bytes())
     if name in models:
-        model = files["gltf"]["1k"]["gltf"]
+        model = files["gltf"]["2k"]["gltf"]
         fetch(root / (name + ".gltf"), model["url"], model["md5"])
         for path, entry in model["include"].items():
             if not (root / path).resolve().is_relative_to(root.resolve()):
@@ -38,7 +40,7 @@ def download(name):
     for key in {"fir_tree_01": ["bark_diff", "bark_nor_gl", "twig_diff", "twig_alpha"],
                 "tree_small_02": ["leaves_diff", "leaves_alpha"]}.get(
                     name, ["Alpha"] if "Alpha" in files else []):
-        entry = files[key]["1k"]["jpg"]
+        entry = files[key]["2k"]["jpg"]
         fetch(root / (name + "_" + key + ".jpg"), entry["url"], entry["md5"])
     print(name, flush=True)
 
@@ -52,7 +54,7 @@ for name in ("grass_ground", "forest_leaves_03", "mossy_rock", "ganges_river_peb
     fetch(manifest, "https://api.polyhaven.com/files/" + name)
     files = json.loads(manifest.read_bytes())
     for key in (("Diffuse", "nor_gl") if name in bark.values() else ("Diffuse", "nor_gl", "Rough")):
-        entry = files[key]["2k"]["jpg"]
+        entry = files[key]["2k" if key == "Rough" else "4k"]["jpg"]
         fetch(root / (name + "_" + key + ".jpg"), entry["url"], entry["md5"])
 
 
@@ -117,17 +119,27 @@ def tree(name, seed, height, radius, fir):
     parts = []
 
     def stem(rings, sides, angle=0):
+        horizontal = sides == 5
+        dx, dy, dz = (rings[-1][i]-rings[0][i] for i in range(3))
+        distance = sqrt(dx*dx+dy*dy+dz*dz)
+        pitch = dy/distance
+        run = sqrt(max(0, 1-pitch*pitch))
+        v = 0
         for j, (x, y, z, r) in enumerate(rings):
+            if j:
+                v += sqrt(sum((rings[j][i]-rings[j-1][i])**2 for i in range(3)))
             for i in range(sides+1):
                 a = i*tau/sides
-                nx = cos(a)*cos(angle) - sin(a)*sin(angle)
-                nz = cos(a)*sin(angle) + sin(a)*cos(angle)
-                ny = -cos(a) if sides == 5 else 0
-                length = sqrt(1+ny*ny)
+                radial = pitch*cos(a) if horizontal else cos(a)
+                nx = radial*cos(angle) - sin(a)*sin(angle)
+                nz = radial*sin(angle) + sin(a)*cos(angle)
+                ny = -run*cos(a) if horizontal else 0
+                flare = 0 if horizontal else max(0, 1-y/1.35)**2
+                width = r*(1 + flare*(.18+.16*cos(5*a+seed)) + .045*sin(3*a+y))
                 k = len(positions)
-                positions.append((x+r*nx, y+r*ny, z+r*nz))
-                normals.append((nx/length, ny/length, nz/length))
-                coords.append((i/sides, -y*.55))
+                positions.append((x+width*nx, y+width*ny, z+width*nz))
+                normals.append((nx, ny, nz))
+                coords.append((i/sides, -v*(1.9 if horizontal else .51 if name == "grove" else .75)))
                 if i and j:
                     p = k-sides-1
                     indices.extend((v,) for v in (p-1, k-1, k, p-1, k, p))
@@ -137,7 +149,12 @@ def tree(name, seed, height, radius, fir):
         return lean*t+.11*sin(t*7), height*t, .14*sin(t*9)
 
     stem([(*trunk(t), height*(.013 if name=="alder" else .019)*(1-t)**.75*s) for t, s in
-          [(-.07, 1.65), (0, 1.5), (.08, 1), (.27, 1), (.47, 1), (.66, 1), (.84, 1), (1, 1)]], 10)
+          [(-.07, 1.65), (0, 1.5), (.08, 1), (.27, 1), (.47, 1), (.66, 1), (.84, 1), (1, 1)]], 16)
+    for i in range(7):
+        angle = tau*i/7 + .25*sin(i*seed)
+        reach = height*(.058+.021*cos(i*seed))
+        stem([(cos(angle)*reach*t, height*y, sin(angle)*reach*t, height*r)
+              for t, y, r in [(0,.035,.012),(.38,.008,.009),(1,-.023,.003)]], 5, angle)
     branches = []
     count = 64 if fir else 32
     for i in range(count):
