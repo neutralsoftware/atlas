@@ -63,18 +63,17 @@ try:
             text = log.read_text(errors="replace")
             if not app.is_process_running() or "native crash" in text or "runtime frame failed" in text:
                 raise RuntimeError("Editor failed after its first frame\n" + text)
+            # Logged only after the editor waits for its first GPU frame.
             if "Atlas viewport first GPU frame completed" not in text:
                 raise RuntimeError("Project was marked ready before its first GPU frame completed\n" + text)
             runtime_text = log.with_name("editor-runtime.log").read_text(errors="replace")
-            if "[Viewport startup] Viewport frame submitted" not in runtime_text:
-                raise RuntimeError("Viewport did not submit its first frame\n" + runtime_text)
             expected_revision = os.environ.get("ATLAS_EXPECTED_BUILD_REVISION")
             if expected_revision and f"Atlas build revision: {expected_revision}" not in text:
                 raise RuntimeError("Installed editor does not match the package revision\n" + text)
             if (
-                "Using lighting-pass contact occlusion without SSAO render passes" not in runtime_text
-                or "Compiling and recording SSAO" in runtime_text
-                or "Clearing neutral SSAO compatibility buffers" in runtime_text
+                "Windows SSAO uses lighting-pass contact occlusion on " not in runtime_text
+                or "; separate SSAO render passes are bypassed" not in runtime_text
+                or "Setting up SSAO (kernel size:" in runtime_text
             ):
                 raise RuntimeError("Windows contact occlusion did not bypass SSAO render passes\n" + runtime_text)
             if any(name in runtime_text for name in ("entryPointParam_fragmentMain.gOptical", "entryPointParam_fragmentMain.gMedium")):
