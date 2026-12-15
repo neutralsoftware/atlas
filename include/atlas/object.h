@@ -1181,10 +1181,12 @@ class Model : public GameObject {
 
     Animator animator;
 
+    friend class Terrain;
     void loadModel(
         const Resource &resource,
         const std::function<void(float, const std::string &)> &progress,
-        bool loadAnimations, bool embeddedAnimationsOnly = false);
+        bool loadAnimations, bool embeddedAnimationsOnly = false,
+        std::unordered_map<std::string, Texture> *sharedTextures = nullptr);
     void preloadMaterialTextures(
         const aiScene *scene,
         std::unordered_map<std::string, Texture> &textureCache,

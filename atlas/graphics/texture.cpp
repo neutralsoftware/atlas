@@ -260,7 +260,7 @@ Texture Texture::fromResource(const Resource& resource, TextureType type,
     }
     else {
         const int requestedChannels =
-            (type == TextureType::Color) ? STBI_rgb_alpha : 0;
+            (type == TextureType::Color || type == TextureType::Normal) ? STBI_rgb_alpha : 0;
         unsigned char* data = stbi_load(resource.path.string().c_str(), &width,
                                         &height, &channelsInFile,
                                         requestedChannels);

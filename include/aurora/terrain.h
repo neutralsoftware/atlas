@@ -261,6 +261,7 @@ struct Vegetation {
     float shadowDistance = 0.f;
     bool preserveLodComponents = false;
     bool varyFoliageColor = false;
+    float widthVariation = 0.f;
 };
 
 class TerrainData {
@@ -589,6 +590,7 @@ class Terrain : public GameObject {
             bool populated = false;
         };
         std::vector<Layer> layers;
+        std::unordered_map<std::string, Texture> textures;
         std::vector<std::shared_ptr<CoreObject>> activeMeshes;
         glm::mat4 transform{0.0f};
         uint64_t revision = 0;
@@ -599,6 +601,7 @@ class Terrain : public GameObject {
             if (this != &other) {
                 layers.clear();
                 activeMeshes.clear();
+                textures.clear();
                 transform = glm::mat4(0.0f);
                 revision = 0;
             }
