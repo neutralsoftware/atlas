@@ -51,7 +51,7 @@ class MainScene : public Scene {
     }
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
-        ColorCorrection::create({.58f, 1.009f, .84f});
+        ColorCorrection::create({.58f, 1.019f, .88f});
     std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
     static constexpr auto assets = "private/woodland/";
 
@@ -62,7 +62,7 @@ class MainScene : public Scene {
     };
 
     static inline const std::array<View, 8> views{
-        {{Key::Key1, -48, -140, 1.59f, 6, -3.1f, -13, 65.f},
+        {{Key::Key1, -48, -140, 1.59f, 3, -3.7f, -13, 69.f},
          {Key::Key2, 55, -150, 1.76f, -23, 1.9f, 17, 58.f},
          {Key::Key3, valley::brook(456) + 2.45f, 456, 1.28f,
           valley::brook(463) - valley::brook(456) - 2.36f, -2.57f, 7, 42.f},
@@ -77,10 +77,10 @@ class MainScene : public Scene {
 
     void select(const View &view) {
         camera.fov = view.fov;
-        grade->params.exposure = view.key == Key::Key3   ? 1.14f
-                                 : view.key == Key::Key8 ? 1.18f
-                                 : view.key == Key::Key1 ? 1.02f
-                                                         : .58f;
+        grade->params.exposure = view.key == Key::Key3   ? .26f
+                                 : view.key == Key::Key8 ? .36f
+                                 : view.key == Key::Key1 ? .89f
+                                                         : .16f;
         const float y =
             std::max(0.f, valley::elevation(view.x, view.z)) + view.lift;
         camera.setPosition({view.x, y, view.z});
@@ -164,15 +164,15 @@ class MainScene : public Scene {
                  .lodDistances = lod,
                  .wind = {breeze, breeze * .38f},
                  .densityMask = mask,
-                 .shadowDistance = range > 200 ? 60.f : 21.f,
+                 .shadowDistance = range > 200 ? 54.f : range <= 17 ? 7.f : 19.f,
                  .preserveLodComponents =
                      range > 200 || name == "grass.obj" || name == "rushes",
                  .varyFoliageColor = breeze > 0.f,
                  .widthVariation = range > 200 ? .29f : .12f,
-                 .pathTracingDistance = range > 200 ? 62.f : range > 48 ? 16.f : 10.f});
+                 .pathTracingDistance = range > 200 ? 62.f : name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f});
         };
-        scatter("grass.obj", 6.2f, 44, {.67f, 1.22f}, {-.12f, 152}, 99000,
-                {10, 24}, .22f, false, true, 0, grassland);
+        scatter("grass.obj", 5.9f, 38, {.67f, 1.22f}, {-.12f, 152}, 99000,
+                {8, 18}, .13f, false, true, 0, grassland);
         for (std::string name : {"poppy", "flax", "daisy"})
             scatter(name + ".obj", name == "daisy" ? 1.38f : .18f, 56,
                     {.62f, 1.16f}, {.4f, 85}, 13000, {14, 32}, .19f, false,
@@ -187,12 +187,16 @@ class MainScene : public Scene {
                 .009f, true, false, -.24f, woodland);
         scatter("shrub_02_single", .092f, 93, {.46f, 1.32f}, {.35f, 132}, 2600,
                 {15, 35}, .066f, true, false, -.08f, woodland);
-        scatter("fern_02_single", .91f, 35, {.61f, 1.72f}, {.04f, 112}, 11000,
+        scatter("fern_02_single", 1.33f, 32, {.72f, 2.13f}, {.04f, 112}, 11000,
                 {9, 21}, .15f, false, true, -.01f,
                 [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
-        scatter("shrub_sorrel_01_single", 3.2f, 20, {1.1f, 3.1f}, {.1f, 91}, 8200,
-                {6, 13}, .09f, false, true, 0,
-                [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
+        scatter("shrub_sorrel_01_single", 8.6f, 15, {2.1f, 6.8f}, {.1f, 91}, 12000,
+                {4, 9}, .064f, true, true, -.006f,
+                [](glm::vec2 p) {
+                    const float patch = .52f + .36f * std::sin(1.71f * p.x + 1.38f * p.y)
+                                              + .32f * std::cos(2.84f * p.x - .81f * p.y);
+                    return valley::canopy(p.x, p.y) * glm::smoothstep(.1f, .74f, patch);
+                });
         scatter("grass_medium_01_single", 2, 24, {1, 2.45f}, {-.12f, 118}, 6200,
                 {7, 16}, .19f, false, true, 0, grassland);
         scatter("grass_medium_01_single", 4.4f, 27, {.84f, 2.48f}, {-.04f, 2.4f},
@@ -200,8 +204,8 @@ class MainScene : public Scene {
         scatter("rock_moss_set_01_single", .006f, 140, {.25f, 1.36f},
                 {-1.25f, 260}, 670, {17, 53}, 0, true, true, -.11f,
                 clearOfCamera);
-        scatter("rock_09_single", .54f, 19, {.7f, 3.5f}, {-2.f, 137}, 1000,
-                {3, 8}, 0, false, true, -.01f, nullptr);
+        scatter("rock_09_single", .42f, 12, {.7f, 3.5f}, {-2.f, 137}, 600,
+                {1.6f, 4}, 0, false, true, -.01f, nullptr);
         scatter("tree_stump_01_single", .006f, 48, {.55f, 1.19f}, {.36f, 150},
                 100, {8, 21}, 0, true, true, -.06f, woodland);
         scatter("dead_tree_trunk_02_single", .0028f, 56, {.68f, 1.21f},
@@ -213,10 +217,10 @@ class MainScene : public Scene {
                 .14f, false, false, -.025f, nullptr);
         scatter("fern_02_single", 2.4f, 28, {.56f, 1.77f}, {.09f, 1.45f}, 3700,
                 {6, 14}, .11f, false, true, -.02f, nullptr);
-        scatter("shrub_sorrel_01_single", 4.3f, 23, {1.8f, 3.8f}, {.05f, 1.64f},
+        scatter("shrub_sorrel_01_single", 4.3f, 23, {2.6f, 5.8f}, {.05f, 1.64f},
                 3700, {6, 12}, .09f, false, true, -.005f, nullptr);
-        scatter("rock_09_single", 3.1f, 17, {1.1f, 3.3f}, {-.42f, .34f}, 900,
-                {4, 10}, 0, true, true, -.028f, nullptr);
+        scatter("rock_09_single", 2.7f, 11, {1.1f, 3.3f}, {-.42f, .34f}, 600,
+                {2, 5}, 0, true, true, -.028f, nullptr);
         if (std::filesystem::exists(std::filesystem::path(TEST_PATH) /
                                     "resources" / assets / "rushes.gltf"))
             scatter("rushes", 1.15f, 32, {.76f, 1.34f}, {-.18f, .84f}, 4200,
@@ -228,7 +232,7 @@ class MainScene : public Scene {
     }
 
     void tour() {
-        grade->params.exposure = .58f;
+        grade->params.exposure = .16f;
         camera.fov = 60.f;
         const auto [x, y, z, lift] = valley::flight(elapsed);
         camera.setPosition({x, y, z});
@@ -383,11 +387,11 @@ class MainScene : public Scene {
                 map("nor_gl", TextureType::Normal);
                 map("Rough", TextureType::Roughness);
             };
-            surface(0, "grass_ground", 4.7f, {.83f, .89f, .65f, 1.f});
+            surface(0, "grass_ground", 4.7f, {.54f, .79f, .44f, 1.f});
             surface(1, "mossy_rock", 8.6f, {.87f, .88f, .86f, 1.f});
             layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
             surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
-            surface(3, "forest_leaves_03", 3.15f, {.84f, .88f, .72f, 1.f});
+            surface(3, "forest_leaves_03", 3.15f, {.73f, .72f, .54f, 1.f});
         } else {
             std::cerr << "Run python tests/VegetationFlagship/woodland.py for "
                          "the forest assets.\n";
@@ -476,7 +480,8 @@ class MainScene : public Scene {
                                       photon::Transmission);
         window.enableSSR();
         window.setSSRQuality(1);
-        window.enableDLSSSuperResolution();
+        if (!window.usePathTracing)
+            window.enableDLSSSuperResolution();
         screen =
             std::make_unique<RenderTarget>(window, RenderTargetType::Scene);
         screen->addEffect(grade);

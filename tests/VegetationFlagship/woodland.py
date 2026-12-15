@@ -167,12 +167,21 @@ def tree(name, seed, height, radius, fir):
                   (.032 if fir else .071)*(1-f)+.009) for f in (0, .52, 1)]
         stem(rings, 5, angle)
         branches.append((rings, angle, reach))
+        if not fir and i % 2 == 0:
+            base = rings[1]
+            fork = angle + (1 if i % 4 else -1)*.84
+            twig = [(base[0]+cos(fork)*reach*f, base[1]+rise*f*.82,
+                     base[2]+sin(fork)*reach*f, .033-.048*f) for f in (0, .28, .58)]
+            stem(twig, 5, fork)
+            branches.append((twig, fork, reach*.58))
     parts.append((positions, normals, coords, indices))
     positions, normals, coords, indices = [], [], [], []
     for rings, angle, reach in branches:
-        for i in range(7 if fir else 12):
+        for i in range(7 if fir else 9):
             f = rng.uniform(.32, 1.08)
-            x, y, z = [a+(b-a)*f for a, b in zip(rings[0][:3], rings[-1][:3])]
+            section = 0 if f < .52 else 1
+            u = f/.52 if section == 0 else (f-.52)/.48
+            x, y, z = [a+(b-a)*u for a, b in zip(rings[section][:3], rings[section+1][:3])]
             a = angle + rng.uniform(-1.5, 1.5)
             pitch = rng.uniform(-.44, .75) if fir else rng.uniform(-.65, 1.47)
             length = min(reach+.55, rng.uniform(.95, 1.75) if fir else rng.uniform(.91, 1.61))
@@ -181,7 +190,7 @@ def tree(name, seed, height, radius, fir):
             k = len(positions)
             for s, h in [(-1, 0), (1, 0), (1, 1), (-1, 1)]:
                 positions.append((x+cos(a)*length*cos(pitch)*h-sin(a)*width*s,
-                                  y+length*sin(pitch)*h,
+                                  y+length*(sin(pitch)*h + .13*s*(h-.45)),
                                   z+sin(a)*length*cos(pitch)*h+cos(a)*width*s))
                 outward = angle + .48*s
                 ny = .48 + .34*h
@@ -204,7 +213,7 @@ def rushes():
     rng = Random(737)
     parts = []
     materials = []
-    for color in ((.124, .217, .026), (.269, .361, .043)):
+    for color in ((.057, .113, .019), (.114, .188, .032)):
         materials.append(dict(doubleSided=True, pbrMetallicRoughness=dict(
             baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=.63)))
         positions, normals, coords, indices = [], [], [], []

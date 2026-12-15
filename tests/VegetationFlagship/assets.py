@@ -7,7 +7,7 @@ import struct
 
 root = Path(__file__).resolve().parents[1] / "resources/meadow"
 rng = Random(158)
-colors = dict(leaf="0.20 0.39 0.047", tip="0.44 0.59 0.096",
+colors = dict(leaf="0.068 0.148 0.024", tip="0.177 0.244 0.045",
               gold="1 0.56 0.03", poppy="0.92 0.053 0.016",
               flax="0.27 0.34 0.94", daisy="0.99 0.94 0.81")
 (root / "field.mtl").write_text("".join(
