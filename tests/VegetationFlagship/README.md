@@ -4,11 +4,10 @@ Run the following from the Atlas root in PowerShell. The asset step needs Python
 
 ```powershell
 python tests/VegetationFlagship/woodland.py
-$env:ATLAS_TEST_RELEASE = "1"
 just run VegetationFlagship
 ```
 
-The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, generated rushes and three generated trees live under the ignored `tests/resources/private/woodland` directory. The script reuses cached downloads. Without that pack the scene falls back to the original meadow assets. Regenerate the grass, wildflowers and brook audio with `python tests/VegetationFlagship/assets.py`.
+The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, generated rushes and three generated trees live under the ignored `tests/resources/private/woodland` directory. Run the script again to upgrade an older pack. It checks cached downloads and uses 4K terrain and hardwood bark color and normal maps, 2K ground roughness and 2K plant textures. Without that pack the scene falls back to the original meadow assets. Regenerate the grass, wildflowers and brook audio with `python tests/VegetationFlagship/assets.py`.
 
 | Key | View |
 | --- | --- |
@@ -25,11 +24,36 @@ The [Poly Haven](https://polyhaven.com/) meshes and textures, alpha masks, gener
 
 Number keys switch to free flight. The tour holds its final pose for recording.
 
-The default deferred view requests ray-traced DDGI on supported GPUs. It combines probe lighting with screen-space bounce, raster foliage shadows, volumetric shafts, reflections and camera motion blur. The ray-tracing mesh includes terrain. The canopy contributes through the raster and screen-space passes. Vulkan reuses irradiance and visibility history for overlapping probes as the camera moves.
+The default deferred view requests ray-traced DDGI on supported GPUs. It combines probe lighting with screen-space bounce, raster foliage shadows, volumetric shafts, reflections and camera motion blur. The ray-tracing mesh includes terrain. The nearest directional shadow cascade masks sunlight at DDGI ray hits, including canopy shadows. Screen-space bounce and leaf backlighting add nearby detail. Vulkan reuses irradiance and visibility history for overlapping probes as the camera moves.
 
 The clear-water pass uses a horizontal water level at zero metres, refracts the visible [riverbed](https://polyhaven.com/a/ganges_river_pebbles) and reflects the sky and visible scenery. Several moving layers of noise vary the ripple direction and spacing. The surface smooths out at the banks and in the distance. Sun glints respond to the shadow map. This is an above-water view. Reflection rays that leave the screen fall back to the sky.
 
-Output is 1920 × 1080 at 74% internal linear resolution with DLSS requested. Set `ATLAS_FOREST_SCALE` between 0.5 and 1 to change resolution. Set `ATLAS_TEST_RENDERER` to `raster` to disable DDGI or `path` to experiment with path tracing on compatible hardware. Path tracing uses separate static water meshes and omits camera blur. Foliage coverage can differ.
+The normal launcher selects Release for this scene. Set `ATLAS_TEST_RELEASE=0` for the development build. Output defaults to native 1920 × 1080. Lower scales request temporal upscaling. Set `ATLAS_FOREST_SCALE` between 0.5 and 1 to change resolution. Set `ATLAS_TEST_RENDERER` to `raster` to disable DDGI or `path` to experiment with path tracing on compatible hardware. Path tracing uses separate static water meshes and omits camera blur. Photon includes nearby vegetation within the configured `pathTracingDistance` of each layer. The tree range is 62 metres. Smaller plants and stones use shorter ranges. Wind is a raster effect.
+
+## Offline Photon animation
+
+On Vulkan, use a fresh folder and enable offline rendering before `run()`. The two-argument form runs until the scene calls `window.close()` and reports frame numbers. The optional third and fourth arguments set the total frame count and samples per pixel. With a frame count, Photon reports percentage progress and stops automatically.
+
+```cpp
+window.enableOfflineRendering("outputFolder", 24, 120, 64);
+window.run();
+```
+
+Photon advances scene time once per output frame starting at zero, accumulates full-resolution samples at the scene target size, then saves a tone-mapped BMP. The output excludes the HUD and fullscreen effects. Use one scene render target or let Atlas create it. The exporter stops if an output file already exists.
+
+To capture a five-second forest dolly, run these commands from the Atlas root in a fresh PowerShell session.
+
+```powershell
+$env:ATLAS_FOREST_OFFLINE = "$PWD/forest-frames"
+$env:ATLAS_FOREST_SHOT = "1"
+$env:ATLAS_FOREST_FRAMES = "120"
+$env:ATLAS_FOREST_SAMPLES = "64"
+just run VegetationFlagship
+ffmpeg -n -framerate 24 -i "$env:ATLAS_FOREST_OFFLINE/frame_%06d.bmp" -c:v libx264 -crf 15 -pix_fmt yuv420p forest.mp4
+Remove-Item Env:ATLAS_FOREST_OFFLINE, Env:ATLAS_FOREST_SHOT, Env:ATLAS_FOREST_FRAMES, Env:ATLAS_FOREST_SAMPLES
+```
+
+Omit the shot and frame variables to render the full 260-second tour at 24 FPS. The 6,240 frames use about 39 GB at 1080p. Shots 1 through 8 move the camera over the requested frame count.
 
 ## Capture
 

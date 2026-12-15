@@ -588,9 +588,10 @@ float3 gatherCaustics(SurfaceHit hit) {
     return result;
 }
 
-bool traceOcclusion(float3 origin, float3 direction, float maximumDistance) {
+float traceVisibility(float3 origin, float3 direction, float maximumDistance) {
+    float visibility = 1.0;
     if (maximumDistance <= 0.001) {
-        return false;
+        return visibility;
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -607,12 +608,33 @@ bool traceOcclusion(float3 origin, float3 direction, float maximumDistance) {
             uint primitive = blasPrimitiveOffsets[query.CandidateGeometryIndex()] +
                              query.CandidatePrimitiveIndex();
             Material material = materials[primitiveObjects[primitive]];
-            if (material.isVolume == 0 && material.isDecal == 0.0) {
-                query.CommitNonOpaqueTriangleHit();
+            if (material.isVolume != 0 || material.isDecal != 0.0)
+                continue;
+            float alpha = 1.0;
+            if ((sceneData.featureFlags & PHOTON_FEATURE_ALPHA_TRANSPARENCY) != 0) {
+                alpha = saturate(material.albedo.w);
+                if ((sceneData.featureFlags & PHOTON_FEATURE_MATERIAL_TEXTURES) != 0 &&
+                    (material.albedoTextureIndex >= 0 || material.opacityTextureIndex >= 0)) {
+                    float2 bary = query.CandidateTriangleBarycentrics();
+                    uint base = primitive * 3;
+                    float2 uv = vertices[indices[base]].uv * (1.0 - bary.x - bary.y) +
+                                vertices[indices[base + 1]].uv * bary.x +
+                                vertices[indices[base + 2]].uv * bary.y;
+                    uv = uv * material.textureScale + material.textureOffset;
+                    alpha *= sampleMaterialTexture(material.albedoTextureIndex, uv).w;
+                    if (material.opacityTextureIndex >= 0 &&
+                        material.opacityTextureIndex != material.albedoTextureIndex)
+                        alpha *= sampleMaterialTexture(material.opacityTextureIndex, uv).x;
+                }
             }
+            float transmit = (sceneData.featureFlags & PHOTON_FEATURE_TRANSMISSION) != 0
+                ? saturate(material.transmittance) : 0.0;
+            visibility *= 1.0 - alpha * (1.0 - transmit);
+            if (visibility < 0.001)
+                query.CommitNonOpaqueTriangleHit();
         }
     }
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : visibility;
 }
 
 bool traceVolumeBoundary(float3 origin, float3 direction, uint objectId,
@@ -713,11 +735,11 @@ float3 volumeShadowTransmittance(float3 origin, float3 direction,
 }
 
 float3 lightVisibility(float3 origin, float3 direction, float maximumDistance) {
-    if ((sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0 &&
-        traceOcclusion(origin, direction, maximumDistance)) {
+    float visible = (sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0
+        ? traceVisibility(origin, direction, maximumDistance) : 1.0;
+    if (visible == 0.0)
         return 0.0;
-    }
-    return volumeShadowTransmittance(origin, direction, maximumDistance);
+    return visible * volumeShadowTransmittance(origin, direction, maximumDistance);
 }
 
 SurfaceHit traceSurface(float3 origin, float3 direction, float minimumDistance = 0.001) {
@@ -1326,7 +1348,11 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
             bool entering = hit.frontFace;
             float eta = entering ? 1.0 / ior : ior;
             float3 refracted = refract(direction, hit.normal, eta);
-            if (dot(refracted, refracted) <= 1e-8) {
+            float ratio = (ior - 1.0) / (ior + 1.0);
+            float reflectance = ratio * ratio;
+            float fresnel = reflectance + (1.0 - reflectance) *
+                            pow5(1.0 - saturate(dot(-direction, hit.normal)));
+            if (dot(refracted, refracted) <= 1e-8 || randomValue(state) < fresnel) {
                 direction = reflect(direction, hit.normal);
             } else {
                 direction = safeNormal(refracted, direction);

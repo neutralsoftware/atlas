@@ -26,6 +26,8 @@ class MainScene : public Scene {
     size_t frames = 0;
     int sweepFrame = 0;
     int sweepLength = 0;
+    int offlineShot = 0;
+    int offlineFrames = 0;
     const bool reel = std::getenv("ATLAS_FOREST_REEL") != nullptr;
 
     void measure() {
@@ -314,7 +316,12 @@ class MainScene : public Scene {
 
   public:
     void initialize(Window &window) override {
-        if (reel)
+        if (window.isOfflineRendering()) {
+            if (auto shot = std::getenv("ATLAS_FOREST_SHOT"))
+                offlineShot = std::clamp(std::atoi(shot), 0, int(views.size()));
+            const auto frames = std::getenv("ATLAS_FOREST_FRAMES");
+            offlineFrames = frames ? std::max(1, std::atoi(frames)) : 6240;
+        } else if (reel)
             sweepLength = 228;
         else if (const char *length = std::getenv("ATLAS_FOREST_SWEEP"))
             sweepLength = std::clamp(std::atoi(length), 16, 10000);
@@ -502,6 +509,14 @@ class MainScene : public Scene {
     }
 
     void update(Window &window) override {
+        if (offlineShot) {
+            const auto &view = views[offlineShot - 1];
+            if (cut)
+                select(view);
+            track(view, offlineFrames == 1 ? 0.f : window.getTime() * 24.f / (offlineFrames - 1) - .5f);
+            cut = false;
+            return;
+        }
         if (sweepLength) {
             const int index = sweepFrame / sweepLength;
             if (index > int(views.size())) {
@@ -583,7 +598,8 @@ int main() {
     if (std::getenv("ATLAS_FOREST_REEL"))
         settings.captureFrameRate = 60;
     settings.mouseCaptured =
-        !settings.captureFrameRate && !std::getenv("ATLAS_FOREST_SWEEP");
+        !settings.captureFrameRate && !std::getenv("ATLAS_FOREST_SWEEP") &&
+        !std::getenv("ATLAS_FOREST_OFFLINE");
     Window window(settings);
     MainScene scene;
     if (auto folder = std::getenv("ATLAS_FOREST_OFFLINE")) {
