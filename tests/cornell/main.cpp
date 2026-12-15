@@ -96,6 +96,10 @@ class MainScene : public Scene {
     }
 
     void update(Window &window) override {
+        if (window.isOfflineRendering()) {
+            camera.setPosition({window.getTime() * 4.f, 1.f, -4.f});
+            return;
+        }
         if (std::getenv("ATLAS_RECONSTRUCTION_TEST")) {
             ++smokeFrames;
             if (smokeFrames == 5)
@@ -330,6 +334,8 @@ int main() {
                    .ssaoScale = 0.4f});
     MainScene scene;
     window.setScene(&scene);
+    if (auto folder = std::getenv("ATLAS_OFFLINE_TEST"))
+        window.enableOfflineRendering(folder, 24, 3, 12);
     window.run();
     return smoke && !scene.smokePassed ? 1 : 0;
 }
