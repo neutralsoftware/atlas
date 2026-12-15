@@ -50,7 +50,7 @@ class MainScene : public Scene {
     }
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
-        ColorCorrection::create({.58f, 1.025f, .78f});
+        ColorCorrection::create({.58f, 1.009f, .84f});
     std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
     static constexpr auto assets = "private/woodland/";
 
@@ -61,7 +61,7 @@ class MainScene : public Scene {
     };
 
     static inline const std::array<View, 8> views{
-        {{Key::Key1, -48, -140, 1.59f, 8, -2.7f, -13, 61.f},
+        {{Key::Key1, -48, -140, 1.59f, 6, -3.1f, -13, 65.f},
          {Key::Key2, 55, -150, 1.76f, -23, 1.9f, 17, 58.f},
          {Key::Key3, valley::brook(456) + 2.45f, 456, 1.28f,
           valley::brook(463) - valley::brook(456) - 2.36f, -2.57f, 7, 42.f},
@@ -78,7 +78,7 @@ class MainScene : public Scene {
         camera.fov = view.fov;
         grade->params.exposure = view.key == Key::Key3   ? 1.14f
                                  : view.key == Key::Key8 ? 1.18f
-                                 : view.key == Key::Key1 ? .75f
+                                 : view.key == Key::Key1 ? 1.02f
                                                          : .58f;
         const float y =
             std::max(0.f, valley::elevation(view.x, view.z)) + view.lift;
@@ -122,7 +122,7 @@ class MainScene : public Scene {
         float brookGap = std::abs(p.x - valley::brook(p.y) + 10.f);
         float light = glm::smoothstep(1.5f, 7.f, brookGap);
         return light * valley::canopy(p.x, p.y) * clearOfCamera(p) * gap *
-               std::clamp((opening - 3.8f) * .4f, 0.f, 1.f);
+               std::clamp((opening - 5.1f) * .4f, 0.f, 1.f);
     }
 
     static float grassland(glm::vec2 p) {
@@ -416,7 +416,7 @@ class MainScene : public Scene {
         sky.fog.maxDistance = 880.f;
         sky.fog.color = {.52f, .65f, .82f, 1.f};
         sky.fog.heightFalloff = .008f;
-        sky.diffuseBounce = 1.85f;
+        sky.diffuseBounce = 3.4f;
         sky.sunShadowSoftness = 1.68f;
         sky.volumetricLighting = {.enabled = true,
                                   .density = .19f,
@@ -446,11 +446,11 @@ class MainScene : public Scene {
 #if defined(METAL) || defined(VULKAN)
             if (auto gi = window.ddgiSystem) {
                 gi->traceDirectShadows = false;
-                gi->raysPerProbe = 64;
+                gi->raysPerProbe = 96;
                 gi->probeUpdateStride = 4;
                 gi->maxRayDistance = 32.f;
                 gi->hysteresis = .89f;
-                gi->probeSpace->debugColor = {1.13f, 1.1f, 1.02f, 0.f};
+                gi->probeSpace->debugColor = {1.65f, 1.55f, 1.37f, 0.f};
                 std::cout << "DDGI enabled with raster canopy shadows"
                           << std::endl;
             }

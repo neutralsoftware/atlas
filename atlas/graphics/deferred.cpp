@@ -484,6 +484,22 @@ void Window::deferredRendering(
         }
 
         if (ddgiRenderCountdown <= 0) {
+#ifdef VULKAN
+            ddgiSystem->sunShadowAtlas.reset();
+            auto *sun = currentScene->directionalLights.empty()
+                ? (currentScene->isAtmosphereGlobalLightEnabled()
+                       ? currentScene->atmosphere.getGlobalLight() : nullptr)
+                : currentScene->directionalLights.front();
+            if (sun && sun->doesCastShadows && sun->shadowRenderTarget &&
+                !ddgiSystem->traceDirectShadows) {
+                const auto &params = sun->shadowAtlasReady
+                    ? sun->shadowCascades.front().params : sun->lastShadowParams;
+                ddgiSystem->sunShadowAtlas = sun->shadowRenderTarget->texture.texture;
+                ddgiSystem->sunShadowClip = params.lightProjection * params.lightView;
+                ddgiSystem->sunShadowScale = sun->shadowAtlasReady ? .5f : 1.f;
+                ddgiSystem->sunShadowBias = params.bias;
+            }
+#endif
             ddgiSystem->render(commandBuffer);
             ddgiRenderCountdown = ddgiRenderInterval - 1;
         } else {

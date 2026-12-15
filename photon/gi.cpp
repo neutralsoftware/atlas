@@ -1108,6 +1108,9 @@ void photon::GlobalIllumination::render(
 
 #ifdef VULKAN
     giRaytracingPipeline->bindTexture("previousDistance", distanceMapPrev->texture, 62);
+    giRaytracingPipeline->bindTexture("sunDepth", sunShadowAtlas ? sunShadowAtlas : distanceMapPrev->texture, 58);
+    giRaytracingPipeline->setUniformMat4f("rt.sunClip", sunShadowClip);
+    giRaytracingPipeline->setUniform2f("rt.sunParams", sunShadowAtlas ? sunShadowScale : 0.f, sunShadowBias);
 #endif
 
     giRaytracingPipeline->setUniform3f(

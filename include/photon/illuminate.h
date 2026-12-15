@@ -398,6 +398,10 @@ class GlobalIllumination {
     uint64_t cachedLayoutSignature = 0;
     bool cameraRelativeProbes = false;
     bool traceDirectShadows = true;
+    std::shared_ptr<opal::Texture> sunShadowAtlas;
+    glm::mat4 sunShadowClip{1.f};
+    float sunShadowBias = 0.f;
+    float sunShadowScale = 1.f;
     bool refreshLayout = true;
     glm::vec3 probeScroll{0.f};
     /** @brief Indicates whether cachedLayoutSignature contains valid data. */
