@@ -203,6 +203,7 @@ struct FragmentInput {
 
 #include "utils/deferred_lighting.slang"
 #include "utils/ddgi.slang"
+#include "utils/foliage.slang"
 
 [[vk::binding(0, 1)]] ConstantBuffer<UBO> uniforms;
 [[vk::binding(1, 1)]] ConstantBuffer<Environment> environment;
@@ -414,6 +415,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float geomNormalLen = length(geomNormal);
     bool hasGeomNormal = all(isfinite(geomNormal)) &&
                          geomNormalLen > 9.99999975e-06;
+    if (leaf && dot(N, float3(uniforms.cameraPosition) - FragPos) < 0.0)
+        N = -N;
     float3 shadowNormal = N;
     float3 ddgiNormal = N;
     if (hasGeomNormal && !hasNormal) {
@@ -502,10 +505,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
                 albedo, metallic, roughness, transmission);
             if (leaf) {
                 float3 L = normalize(-DirectionalLights[i].direction);
-                float forward = pow(saturate(dot(-L, V)), 5.0);
-                float scatter = (0.18 + 0.54 * forward) * saturate(0.35 - dot(N, L));
-                direct += DirectionalLights[i].diffuse * DirectionalLights[i].intensity *
-                          albedo * INV_PI * scatter;
+                direct = .82 * direct + DirectionalLights[i].diffuse *
+                         DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L);
             }
             directionalResult += direct *
                 shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
@@ -592,6 +593,17 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float3 ddgiDiffuse = ddgiIrradiance * albedo * INV_PI *
                          (1.0f - metallic) * (1.0f - transmission) *
                          occlusion * ddgiGain * ddgiCoverage;
+    if (leaf && ddgiCoverage > 0.0 && viewDistance < 16.0) {
+        float backCoverage = 0.0;
+        float3 back = sampleDDGIIrradiance(
+            irradianceMap, ddgiDistanceMap, ps, FragPos, -ddgiNormal, backCoverage);
+        if (all(isfinite(back))) {
+            float weight = (1.0 - smoothstep(9.0, 16.0, viewDistance)) * backCoverage;
+            float3 transmitted = max(back, float3(0.0)) * leafTransmittance(albedo) *
+                                 INV_PI * occlusion * ddgiGain;
+            ddgiDiffuse += weight * (transmitted - .18 * ddgiDiffuse);
+        }
+    }
     ambient += ddgiDiffuse;
     if (indirectEnabled && uniforms.diffuseBounce > 0.0 && parameters.directionalLightCount > 0 &&
         viewDistance < 38.0) {

@@ -15,7 +15,7 @@ struct UBO
 struct VertexOutput
 {
     [[vk::location(0)]] float4 outColor : TEXCOORD0;
-    [[vk::location(9)]] float3 vegetationTint : TEXCOORD9;
+    [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
     [[vk::location(3)]] float3 FragPos : TEXCOORD3;
@@ -70,7 +70,7 @@ VertexOutput vertexMain(VertexInput input)
     }
     float4 worldPos = mul(position, finalModel);
     output.outColor = input.aColor;
-    output.vegetationTint = 1.0;
+    output.vegetationTint = float4(1.0, 1.0, 1.0, 0.0);
     if (uniforms.isInstanced != 0u && any(uniforms.windField.xy != 0.0))
     {
         float2 root = finalModel[3].xz;
@@ -81,7 +81,8 @@ VertexOutput vertexMain(VertexInput input)
             float age = frac(sin(dot(root, float2(13.13, 35.17))) * 4813.32);
             float warmth = saturate(.34 + .4 * patch + .42 * age);
             float base = lerp(.36, 1.0, smoothstep(0.0, .39, height));
-            output.vegetationTint = lerp(float3(.65, .79, .84), float3(1.16, 1.01, .62), warmth)
+            output.vegetationTint.w = 1.0;
+            output.vegetationTint.xyz = lerp(float3(.65, .79, .84), float3(1.16, 1.01, .62), warmth)
                                   * (base * (.86 + age * .22));
         }
         float time = uniforms.windField.z;
@@ -173,7 +174,7 @@ struct FragmentOutput
 
 struct FragmentInput
 {
-    [[vk::location(9)]] float3 vegetationTint : TEXCOORD9;
+    [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
     [[vk::location(3)]] float3 FragPos : TEXCOORD3;
@@ -546,9 +547,9 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         n = normalize(input.Normal);
     }
-    bool leaf = uniforms.alphaCutoff >= 0.0 && any(input.vegetationTint != 1.0);
+    bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
-    float3 a = clamp(albedoColor * input.vegetationTint, float3(0.0), float3(1.0));
+    float3 a = clamp(albedoColor * input.vegetationTint.xyz, float3(0.0), float3(1.0));
     if (!all(a == a))
     {
         a = float3(0.0);

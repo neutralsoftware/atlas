@@ -531,7 +531,7 @@ bool photon::PathTracing::buildAccelerationStructure(
         alignas(kPathTracerVectorAlignment) float subsurfaceColor[3];
         float _pad5;
         alignas(kPathTracerVectorAlignment) float subsurfaceRadius[3];
-        float _pad6;
+        float leafTransmission;
     };
 
     struct VertexData {
@@ -1041,7 +1041,11 @@ bool photon::PathTracing::buildAccelerationStructure(
             data.subsurfaceRadius[0] = object->material.subsurfaceRadius.r;
             data.subsurfaceRadius[1] = object->material.subsurfaceRadius.g;
             data.subsurfaceRadius[2] = object->material.subsurfaceRadius.b;
-            data._pad6 = 0.0f;
+            data.leafTransmission = object->terrainInstancesCurrent.has_value() &&
+                                            object->varyFoliageColor &&
+                                            object->material.alphaCutoff >= 0.0f
+                                        ? 1.0f
+                                        : 0.0f;
             materialData.push_back(data);
             sceneHasVolumes |= data.isVolume != 0;
 
