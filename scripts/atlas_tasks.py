@@ -85,7 +85,7 @@ def configure_target(
             key, value = line.split("=", 1)
             cached[key.split(":", 1)[0]] = value
     if (directory / "build.ninja").is_file() and all(
-            cached.get(key, "").upper() == value for key, value in requested.items()
+            cached.get(key, "").upper() == value.upper() for key, value in requested.items()
     ):
         return
     execute(
