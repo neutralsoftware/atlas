@@ -212,6 +212,12 @@ void collectPathTracingObject(Renderable *renderable,
             if (seen.insert(mesh.get()).second)
                 objects.push_back(mesh.get());
         }
+        if (terrain->rayTracingEnabled && std::ranges::any_of(terrain->getVegetation(),
+                [](const auto &layer) { return layer.pathTracingDistance > 0.f; })) {
+            for (const auto &mesh : terrain->prepareVegetation(Window::mainWindow->getCamera()->position))
+                if (seen.insert(mesh.get()).second)
+                    objects.push_back(mesh.get());
+        }
         return;
     }
     if (auto *object = dynamic_cast<CoreObject *>(renderable)) {
@@ -601,9 +607,17 @@ bool photon::PathTracing::buildAccelerationStructure(
     }
     std::vector<uint64_t> sceneObjectStateHashes;
     sceneObjectStateHashes.reserve(pathTracingObjects.size());
+    const auto cameraPosition = Window::mainWindow->getCamera()->position.toGlm();
+    const glm::vec2 anchor = glm::round(glm::vec2(cameraPosition.x, cameraPosition.z) / 4.f) * 4.f;
     for (auto *object : pathTracingObjects) {
-        sceneObjectStateHashes.push_back(
-            pathTracingObjectStateHash(object, object->model));
+        auto key = object->model;
+        uint64_t revision = 0;
+        if (object->terrainInstancesCurrent.has_value()) {
+            key[3] = glm::vec4(anchor, object->instancePathDistance, 1.f);
+            if (object->instancePathDistance > 0.f)
+                revision = object->getInstanceRevision();
+        }
+        sceneObjectStateHashes.push_back(pathTracingObjectStateHash(object, key) ^ revision);
     }
 
     bool needsRebuild = cachedSceneObjects != pathTracingObjects ||
@@ -617,6 +631,7 @@ bool photon::PathTracing::buildAccelerationStructure(
     if (needsRebuild) {
         cachedObjects.clear();
         cachedObjects.reserve(pathTracingObjects.size());
+        cachedInstanceTransforms.clear();
         for (auto *object : pathTracingObjects) {
             if (object == nullptr ||
                 (!object->canUseDeferredRendering() && !object->isDecal()) ||
@@ -629,7 +644,21 @@ bool photon::PathTracing::buildAccelerationStructure(
                 })) {
                 continue;
             }
-            cachedObjects.push_back(object);
+            if (object->terrainInstancesCurrent.has_value()) {
+                const float range = object->instancePathDistance;
+                if (range <= 0.f)
+                    continue;
+                for (const auto &instance : object->instances) {
+                    const glm::vec2 offset = glm::vec2(instance.position.x, instance.position.z) - anchor;
+                    if (glm::dot(offset, offset) > range * range)
+                        continue;
+                    cachedObjects.push_back(object);
+                    cachedInstanceTransforms.push_back(instance.getModelMatrix());
+                }
+            } else {
+                cachedObjects.push_back(object);
+                cachedInstanceTransforms.push_back(object->model);
+            }
         }
         cachedSceneObjects = pathTracingObjects;
         cachedSceneObjectStateHashes = std::move(sceneObjectStateHashes);
@@ -801,7 +830,7 @@ bool photon::PathTracing::buildAccelerationStructure(
             const float decalOffset = object->isDecal() ? object->getDecalOffset() : 0.0f;
             glm::mat3 decalNormalTransform(0.0f);
             if (decalOffset > 0.0f) {
-                const glm::mat3 linear(object->model);
+                const glm::mat3 linear(cachedInstanceTransforms[objectIndex]);
                 if (std::abs(glm::determinant(linear)) > 1e-8f)
                     decalNormalTransform = glm::transpose(glm::inverse(linear));
             }
@@ -828,7 +857,7 @@ bool photon::PathTracing::buildAccelerationStructure(
                     if (std::abs(determinant) > 1e-8f)
                         normal = glm::transpose(glm::inverse(linear)) * normal;
                 }
-                glm::vec3 worldPosition(object->model * localPosition);
+                glm::vec3 worldPosition(cachedInstanceTransforms[objectIndex] * localPosition);
                 if (decalOffset > 0.0f) {
                     const glm::vec3 decalNormal = decalNormalTransform * normal;
                     const float length = glm::length(decalNormal);
@@ -1175,9 +1204,8 @@ bool photon::PathTracing::buildAccelerationStructure(
 
     for (size_t objectIndex = 0; objectIndex < traceableObjects.size();
          ++objectIndex) {
-        auto *object = traceableObjects[objectIndex];
         InstanceData d{};
-        const glm::mat4 &m = object->model;
+        const glm::mat4 &m = cachedInstanceTransforms[objectIndex];
         memcpy(d.model, &m[0][0], sizeof(float) * 16);
         glm::mat3 linear = glm::mat3(m);
         glm::mat3 normalMatrix(1.0f);
@@ -1200,11 +1228,6 @@ bool photon::PathTracing::buildAccelerationStructure(
         instanceData[objectIndex] = d;
     }
 
-    cachedInstanceTransforms.clear();
-    cachedInstanceTransforms.reserve(traceableObjects.size());
-    for (auto *object : traceableObjects) {
-        cachedInstanceTransforms.push_back(object->model);
-    }
     instanceDataBuffer = opal::Buffer::create(
         opal::BufferUsage::ShaderRead,
         instanceData.size() * sizeof(InstanceData), instanceData.data());

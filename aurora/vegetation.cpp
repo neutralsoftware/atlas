@@ -12,7 +12,8 @@ bool finite(glm::vec2 value) {
 }
 
 void validate(const Vegetation &layer) {
-    if (!std::isfinite(layer.widthVariation) || layer.widthVariation < 0.f || layer.widthVariation >= 1.f ||
+    if (!std::isfinite(layer.pathTracingDistance) || layer.pathTracingDistance < 0.f ||
+        !std::isfinite(layer.widthVariation) || layer.widthVariation < 0.f || layer.widthVariation >= 1.f ||
         !std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
         !finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
@@ -191,6 +192,7 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
                 mesh->varyFoliageColor = replacement.varyFoliageColor;
                 mesh->castsShadows = replacement.castsShadows;
                 mesh->instanceShadowDistance = replacement.shadowDistance;
+                mesh->instancePathDistance = replacement.pathTracingDistance;
                 mesh->instancePasses.clear();
                 mesh->setLodDistances(lod.x, lod.y, replacement.renderDistance);
             }
@@ -254,6 +256,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
                 mesh->varyFoliageColor = layer.varyFoliageColor;
                 mesh->castsShadows = layer.castsShadows;
                 mesh->instanceShadowDistance = layer.shadowDistance;
+                mesh->instancePathDistance = layer.pathTracingDistance;
                 mesh->instanceLodSpread = 0.25f;
                 mesh->preserveLodComponents = layer.preserveLodComponents;
                 mesh->initialize();

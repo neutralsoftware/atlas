@@ -673,6 +673,7 @@ class CoreObject : public GameObject {
     bool varyFoliageColor = false;
     std::optional<bool> terrainInstancesCurrent;
     float instanceShadowDistance = 0.f;
+    float instancePathDistance = 0.f;
     std::array<LodGeometry, 2> lodGeometry{};
     bool lodGeometryReady = false;
     std::vector<Instance> savedInstances;

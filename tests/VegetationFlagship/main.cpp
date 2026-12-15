@@ -168,7 +168,8 @@ class MainScene : public Scene {
                  .preserveLodComponents =
                      range > 200 || name == "grass.obj" || name == "rushes",
                  .varyFoliageColor = breeze > 0.f,
-                 .widthVariation = range > 200 ? .29f : .12f});
+                 .widthVariation = range > 200 ? .29f : .12f,
+                 .pathTracingDistance = range > 200 ? 62.f : range > 48 ? 16.f : 10.f});
         };
         scatter("grass.obj", 6.2f, 44, {.67f, 1.22f}, {-.12f, 152}, 99000,
                 {10, 24}, .22f, false, true, 0, grassland);
@@ -582,7 +583,9 @@ int main() {
     MainScene scene;
     if (auto folder = std::getenv("ATLAS_FOREST_OFFLINE")) {
         const auto frames = std::getenv("ATLAS_FOREST_FRAMES");
-        window.enableOfflineRendering(folder, 24, frames ? std::max(1, std::atoi(frames)) : 6240);
+        const auto samples = std::getenv("ATLAS_FOREST_SAMPLES");
+        window.enableOfflineRendering(folder, 24, frames ? std::max(1, std::atoi(frames)) : 6240,
+                                      samples ? std::max(1, std::atoi(samples)) : 64);
     }
     window.setScene(&scene);
     window.run();
