@@ -15,6 +15,7 @@
 #include "atlas/physics.h"
 #include "atlas/scene.h"
 #include "atlas/texture.h"
+#include "atlas/effect.h"
 #include "atlas/tracer/data.h"
 #include "atlas/tracer/log.h"
 #include "atlas/units.h"
@@ -4616,11 +4617,26 @@ bool Window::renderOfflineFrame(RenderTarget &target) {
     std::vector<float> hdr(count * 4);
     image->readData(hdr.data());
     std::vector<unsigned char> rgb(count * 3);
+    std::vector<ColorCorrectionParameters> grades;
+    for (const auto &effect : target.effects) {
+        if (const auto *grade = dynamic_cast<const ColorCorrection *>(effect.get())) {
+            auto params = grade->params;
+            params.exposure = std::exp2(params.exposure);
+            grades.push_back(params);
+        }
+    }
     for (size_t i = 0; i < count; ++i) {
         glm::vec3 color(hdr[4*i], hdr[4*i+1], hdr[4*i+2]);
         for (int c = 0; c < 3; ++c)
             if (!std::isfinite(color[c]))
                 color[c] = 0.f;
+        for (const auto &grade : grades) {
+            color = (color * grade.exposure - .5f) * grade.contrast + .5f;
+            color += glm::vec3(grade.temperature, grade.tint, 0.f) * .05f;
+            const float luminance = glm::dot(color, glm::vec3(.2126f, .7152f, .0722f));
+            color = glm::max(glm::mix(glm::vec3(luminance), color, grade.saturation),
+                             glm::vec3(0.f));
+        }
         const glm::mat3 inset(.842479f, .042328f, .042376f,
                               .078434f, .878469f, .078434f,
                               .079224f, .079166f, .879143f);

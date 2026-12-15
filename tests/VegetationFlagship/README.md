@@ -39,7 +39,7 @@ window.enableOfflineRendering("outputFolder", 24, 120, 64);
 window.run();
 ```
 
-Photon advances scene time once per output frame starting at zero, accumulates full-resolution samples at the scene target size, then saves a tone-mapped BMP. The output excludes the HUD and fullscreen effects. Use one scene render target or let Atlas create it. The exporter stops if an output file already exists.
+Photon advances scene time once per output frame starting at zero, accumulates full-resolution samples at the scene target size, then saves a tone-mapped BMP. The output applies ColorCorrection exposure, contrast, temperature, tint and saturation. It excludes the HUD and other fullscreen effects. Use one scene render target or let Atlas create it. The exporter stops if an output file already exists.
 
 To capture a five-second forest dolly, run these commands from the Atlas root in a fresh PowerShell session.
 
