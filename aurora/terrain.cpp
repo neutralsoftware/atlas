@@ -99,6 +99,10 @@ void Terrain::resetChunks() {
     collision.clear();
     vegetationCache = {};
     rayTracingGeometry = {};
+#ifdef VULKAN
+    paintAtlas.reset();
+    atlasPaintRevision = 0;
+#endif
     drawnHeightRevision = std::numeric_limits<uint64_t>::max();
     chunks.clear();
     chunkIndexBuffers.clear();
@@ -540,6 +544,34 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
         }
     }
 
+    bool sharedPaint = false;
+#ifdef VULKAN
+    sharedPaint = data->getWidth() <= 2048 && data->getHeight() <= 2048 && !showBrush;
+    if (sharedPaint && !shadow && atlasPaintRevision != data->getPaintRevision()) {
+        const int width = data->getWidth(), height = data->getHeight();
+        std::vector<TerrainPaint> pixels;
+        uint64_t revision;
+        {
+            std::shared_lock lock(*data->streamingMutex);
+            revision = data->getPaintRevision();
+            if (!data->paintSamples.empty()) {
+                pixels.resize(size_t(width) * height);
+                for (const auto &[index, weights] : data->paintSamples)
+                    pixels[index] = weights;
+            }
+        }
+        paintAtlas.reset();
+        if (!pixels.empty()) {
+            paintAtlas = opal::Texture::create(opal::TextureType::Texture2D,
+                opal::TextureFormat::Rgba8, width, height,
+                opal::TextureDataFormat::Rgba, pixels.data(), 1);
+            paintAtlas->setParameters(opal::TextureWrapMode::ClampToEdge,
+                opal::TextureWrapMode::ClampToEdge, opal::TextureFilterMode::Linear,
+                opal::TextureFilterMode::Linear);
+        }
+        atlasPaintRevision = revision;
+    }
+#endif
     std::vector<Chunk *> chunksToPaint;
     for (auto &[chunk, distance, level, morph, draw] : visible) {
         auto &requested = chunk->lods[level];
@@ -559,7 +591,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
                     draw = &*previous;
             }
         }
-        if (draw && !shadow && chunksToPaint.size() < 16) {
+        if (draw && !shadow && !sharedPaint && chunksToPaint.size() < 16) {
             const auto &region = chunk->region;
             if (chunk->paintRevision != data->getPaintRevision(
                     region.x / TerrainData::chunkCells, region.z / TerrainData::chunkCells))
@@ -593,7 +625,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
             indexCount += draw->indexCount;
         }
 #ifdef VULKAN
-        if (shadow || !chunk->paintTexture) {
+        if (shadow || sharedPaint || !chunk->paintTexture) {
             auto *page = draw->page.get();
             const auto [it, inserted] = pageIndices.try_emplace(page, pageDraws.size());
             if (inserted)
@@ -629,9 +661,11 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
     }
 #ifdef VULKAN
     if (!shadow && !pageDraws.empty()) {
-        pipeline->setUniform1f("terrain.hasPaint", 0.0f);
-        pipeline->setUniform4f("terrain.paintUV", 0.0f, 0.0f, 0.5f, 0.5f);
-        pipeline->bindTexture("terrainPaint", emptyPaintTexture, 4, id);
+        const bool painted = sharedPaint && paintAtlas;
+        const float u = 1.f / data->getWidth(), v = 1.f / data->getHeight();
+        pipeline->setUniform1f("terrain.hasPaint", painted ? 1.f : 0.f);
+        pipeline->setUniform4f("terrain.paintUV", 1.f - u, 1.f - v, .5f * u, .5f * v);
+        pipeline->bindTexture("terrainPaint", painted ? paintAtlas : emptyPaintTexture, 4, id);
     }
     for (auto &batch : pageDraws) {
         auto ranges = std::span(batch.ranges).first(batch.rangeCount);
