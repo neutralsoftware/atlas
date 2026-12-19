@@ -114,7 +114,7 @@ def test_directory(test=""):
 
 
 def native_build(test_dir, debug=False):
-    default = "1" if test_dir.name.lower() == "vegetationflagship" and not debug else "0"
+    default = "1" if test_dir.name.lower() in {"vegetationflagship", "vegetation_hero"} and not debug else "0"
     release = os.environ.get("ATLAS_TEST_RELEASE", default) == "1"
     return BUILD / ("forest-release" if release else "native-tests")
 

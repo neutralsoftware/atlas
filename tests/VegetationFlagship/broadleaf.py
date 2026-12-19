@@ -179,22 +179,27 @@ def save(name, parts, materials, images):
     print(name, [len(p[3]) for p in parts], flush=True)
 
 
-for i, image in enumerate(doc["images"]):
-    view = doc["bufferViews"][image["bufferView"]]
-    start = view.get("byteOffset", 0)
-    (root / f"broadleaf_{i}.png").write_bytes(blob[start:start + view["byteLength"]])
-    if i == 3:
-        tidy(root / f"broadleaf_{i}.png")
-(root / "broadleaf_credit.json").write_text(json.dumps(doc["asset"]["extras"], indent=2))
+def main():
+    for i, image in enumerate(doc["images"]):
+        view = doc["bufferViews"][image["bufferView"]]
+        start = view.get("byteOffset", 0)
+        (root / f"broadleaf_{i}.png").write_bytes(blob[start:start + view["byteLength"]])
+        if i == 3:
+            tidy(root / f"broadleaf_{i}.png")
+    (root / "broadleaf_credit.json").write_text(json.dumps(doc["asset"]["extras"], indent=2))
 
-materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), baseColorFactor=[.74, .6, .47, 1], metallicFactor=0,
-                                                       roughnessFactor=.9),
-                  normalTexture=dict(index=2, scale=.8)),
-             dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.45,
-                  pbrMetallicRoughness=dict(baseColorTexture=dict(index=1), metallicFactor=0,
-                                            roughnessFactor=.62),
-                  normalTexture=dict(index=3, scale=.55))]
-images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
-for name, trunk, crown, target, keep in (("broadleaf_a", range(0, 5), range(5, 14), 30000, .3),
-                                         ("broadleaf_b", range(14, 17), range(17, 23), 22000, .32)):
-    save(name, [bark(trunk, target), leaves(crown, keep, min(.66 / np.sqrt(keep), 1.25))], materials, images)
+    materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), baseColorFactor=[.74, .6, .47, 1], metallicFactor=0,
+                                                           roughnessFactor=.9),
+                      normalTexture=dict(index=2, scale=.8)),
+                 dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.45,
+                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=1), metallicFactor=0,
+                                                roughnessFactor=.62),
+                      normalTexture=dict(index=3, scale=.55))]
+    images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
+    for name, trunk, crown, target, keep in (("broadleaf_a", range(0, 5), range(5, 14), 30000, .3),
+                                             ("broadleaf_b", range(14, 17), range(17, 23), 22000, .32)):
+        save(name, [bark(trunk, target), leaves(crown, keep, min(.66 / np.sqrt(keep), 1.25))], materials, images)
+
+
+if __name__ == "__main__":
+    main()
