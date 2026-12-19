@@ -5595,7 +5595,7 @@ void Window::renderLightsToShadowMaps(
     }
 
     const auto worldFromCameraClip = cascaded
-        ? glm::inverse(cameraProjection * camera->calculateViewMatrix()) : glm::mat4(1.0f);
+        ? glm::inverse(stableProjection * camera->calculateViewMatrix()) : glm::mat4(1.0f);
     std::array<glm::vec3, 4> cameraNearCorners{}, cameraFarCorners{};
     if (cascaded) {
         for (int corner = 0; corner < 4; ++corner) {
