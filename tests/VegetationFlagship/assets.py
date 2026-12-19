@@ -7,7 +7,7 @@ import struct
 
 root = Path(__file__).resolve().parents[1] / "resources/meadow"
 rng = Random(158)
-colors = dict(leaf="0.20 0.39 0.047", tip="0.44 0.59 0.096",
+colors = dict(leaf="0.068 0.148 0.024", tip="0.177 0.244 0.045",
               gold="1 0.56 0.03", poppy="0.92 0.053 0.016",
               flax="0.27 0.34 0.94", daisy="0.99 0.94 0.81")
 (root / "field.mtl").write_text("".join(
@@ -35,7 +35,12 @@ def write_mesh(species, faces):
             length = sum(x*x for x in n)**.5
             for sign, order in [(1, (-3,-2,-1)), (-1, (-1,-2,-3))]:
                 normal += 1
-                lines.append("vn %.6f %.6f %.6f" % tuple(sign*x/length for x in n))
+                direction = [sign*x/length for x in n]
+                if species == "grass":
+                    direction[1] = .58 + abs(direction[1])
+                    size = sum(x*x for x in direction)**.5
+                    direction = [x/size for x in direction]
+                lines.append("vn %.6f %.6f %.6f" % tuple(direction))
                 lines.append("f " + " ".join(f"{i}//{normal}" for i in order))
     (root / f"{species}.obj").write_text("\n".join(lines)+"\n")
 
@@ -46,9 +51,19 @@ for species in ("grass", "poppy", "flax", "daisy"):
         for i in range(19):
             a = i * 2.4
             r = rng.uniform(.03, .29)
-            h = rng.uniform(.21, .53)
-            face("tip" if i % 4 == 0 else "leaf", point(a-.09, r, -.035),
-                 point(a+.09, r, -.035), point(a+.31, r+.12, h))
+            h = rng.uniform(.16, .48)
+            width = .009 + .004*cos(i*8)
+            bend = .13 + .08*sin(i*7)
+            def edge(t, side):
+                radius = r + bend*t*t
+                angle = a + .17*t + side*width*(1-.45*t)/radius
+                return point(angle, radius, -.042 + h*t)
+            left, right = edge(0,-1), edge(0,1)
+            mid, outer = edge(.64,-1), edge(.64,1)
+            color = "tip" if i % 5 == 0 else "leaf"
+            face(color, left, right, mid)
+            face(color, mid, right, outer)
+            face(color, mid, outer, edge(1,0))
     else:
         for i in range(4):
             a = i*tau/4

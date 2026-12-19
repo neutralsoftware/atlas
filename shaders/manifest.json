@@ -127,6 +127,12 @@
       "symbol": "DEPTH_VERT"
     },
     {
+      "source": "shadows/depth.slang",
+      "stage": "fragment",
+      "entry": "fragmentMain",
+      "symbol": "MASKED_DEPTH_FRAG"
+    },
+    {
       "source": "shadows/empty.slang",
       "stage": "fragment",
       "entry": "fragmentMain",

@@ -164,11 +164,14 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
             }
         }
     }
-    if (parameters.depthIsLinear != 1 && parameters.EffectCount == 0)
+    bool antialias = parameters.depthIsLinear != 1;
+    for (int effect = 0; effect < parameters.EffectCount; ++effect)
+        antialias = antialias && (Effects[effect] == 5 || Effects[effect] == 6);
+    if (antialias)
     {
         color = applyFXAA(Texture, input.TexCoord);
     }
-    float4 param_5 = color;
+    float4 param_5 = composeSSR(color, input.TexCoord);
     float4 _2637 = applyColorEffects(param_5, gl_FragCoord);
     color = _2637;
     if (parameters.hasDepthTexture == 1)

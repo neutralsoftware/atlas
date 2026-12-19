@@ -29,6 +29,12 @@ struct SSRParameters
     int volumesEnabled;
     int environmentEnabled;
     int ssaoEnabled;
+    int waterEnabled;
+    float waterLevel;
+    float waterTime;
+    float waterShadowScale;
+    float waterShadowBias;
+    row_major float4x4 waterShadowMatrix;
 };
 
 struct FragmentOutput
@@ -112,6 +118,7 @@ float3 sampleScreenTransmission(float2 uv, float3 normal, float3 viewDir,
 [[vk::binding(3, 2)]] Sampler2D gMaterial;
 [[vk::binding(4, 2)]] Sampler2D sceneColor;
 [[vk::binding(5, 2)]] Sampler2D ssao;
+[[vk::binding(6, 2)]] Sampler2D waterShadow;
 [[vk::binding(7, 2)]] Sampler2D gOptical;
 [[vk::binding(8, 2)]] Sampler2D gMedium;
 [[vk::binding(0, 3)]] SamplerCube skybox;
@@ -355,6 +362,190 @@ float3 environmentReflection(float3 position, float3 direction, float3 normal, f
     return radiance * lerp(1.0, 0.15, roughness);
 }
 
+float2 streamGradient(int2 cell)
+{
+    uint h = asuint(cell.x) * 0x9e3779b9u + asuint(cell.y) * 0x85ebca6bu;
+    h = (h ^ (h >> 16)) * 0x7feb352du;
+    h = (h ^ (h >> 15)) * 0x846ca68bu;
+    h ^= h >> 16;
+    float2 g = float2(h & 65535u, h >> 16) / 32768.0 - 1.0;
+    return g * rsqrt(max(dot(g, g), 0.001));
+}
+
+float3 streamCorner(int2 cell, float2 delta)
+{
+    float2 g = streamGradient(cell);
+    float v = dot(g, delta);
+    float w = max(0.5 - dot(delta, delta), 0.0);
+    float w3 = w * w * w;
+    return w3 * float3(w * v, w * g - 8.0 * v * delta);
+}
+
+float3 streamNoise(float2 p)
+{
+    int2 cell = int2(floor(p + (p.x + p.y) * 0.3660254));
+    float2 a = p - float2(cell) + float(cell.x + cell.y) * 0.211324865;
+    int2 step = a.x > a.y ? int2(1, 0) : int2(0, 1);
+    return 70.0 * (streamCorner(cell, a) +
+                   streamCorner(cell + step, a - float2(step) + 0.211324865) +
+                   streamCorner(cell + 1, a - 0.57735027));
+}
+
+float2 riverSlope(float2 p, float t, float distance, float depth)
+{
+    float3 eddy = streamNoise(p * 0.52 + float2(0.0, -0.09 * t));
+    float2 drift = float2(eddy.z, -eddy.y) * 0.053;
+    float2 flow = p + drift - float2(-0.16, 0.37) * t;
+    float3 current = streamNoise(flow * .61 + drift);
+    float3 swell = streamNoise(flow * float2(1.16, 1.34) + current.x * .21);
+    float2 q = float2(dot(p, float2(.8, -.6)), dot(p, float2(.6, .8)));
+    float3 chop = streamNoise(q * float2(2.16, 3.02) + drift * 1.35 -
+                               float2(-.87, 1.26) * t + swell.x * .16);
+    float2 crossSlope = float2(.8 * chop.y + .6 * chop.z, -.6 * chop.y + .8 * chop.z);
+    float2 detail = streamNoise(p * 6.7 + float2(.41, -2.42) * t + chop.x * .24).yz;
+    float2 slope = current.yz * .012 + swell.yz * float2(.036, .046)
+                 + crossSlope * .022 * (1.0 - smoothstep(5.0, 24.0, distance))
+                 + detail * .006 * (1.0 - smoothstep(2.0, 10.0, distance));
+    float roughness = (.86 + .47 * eddy.x) * smoothstep(.0, .22, depth);
+    return slope * roughness * (1.0 - .78 * smoothstep(13.0, 68.0, distance));
+}
+
+float4 riverReflection(float3 origin, float3 direction)
+{
+    float4 start = mul(mul(float4(origin, 1.0), uniforms.view), uniforms.projection);
+    float4 slope = mul(mul(float4(direction, 0.0), uniforms.view), uniforms.projection);
+    float previous = 0.0;
+    float t = .09;
+    for (int i = 0; i < 22; ++i)
+    {
+        float4 clip = start + t * slope;
+        if (clip.w <= 0.0)
+            break;
+        float2 uv = projectScreen(clip);
+        if (any(uv <= 0.0) || any(uv >= 1.0))
+            break;
+        float4 hit = gPosition.SampleLevel(uv, 0);
+        if (hit.w < 1.0 && hit.y > origin.y &&
+            mul(float4(hit.xyz, 1.0), uniforms.view).z > -clip.w)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                float mid = (previous + t) * 0.5;
+                float4 test = start + mid * slope;
+                float2 st = projectScreen(test);
+                float4 candidate = gPosition.SampleLevel(st, 0);
+                if (candidate.w < 1.0 && candidate.y > origin.y &&
+                    mul(float4(candidate.xyz, 1.0), uniforms.view).z > -test.w)
+                {
+                    uv = st;
+                    hit = candidate;
+                    t = mid;
+                }
+                else
+                    previous = mid;
+            }
+            float2 border = min(uv, 1.0 - uv);
+            float fade = smoothstep(.0, .045, min(border.x, border.y));
+            float miss = length(hit.xyz - origin - direction * t);
+            float confidence = 1.0 - smoothstep(.2 + .12 * t, 1.0 + .6 * t, miss);
+            float2 footprint = float2(.0016, .0028) * (1.0 + saturate(t * .1));
+            float3 color = sceneColor.SampleLevel(uv, 0).rgb * 0.4;
+            color += (sceneColor.SampleLevel(uv + footprint, 0).rgb +
+                      sceneColor.SampleLevel(uv - footprint, 0).rgb +
+                      sceneColor.SampleLevel(uv + float2(footprint.x, -footprint.y), 0).rgb +
+                      sceneColor.SampleLevel(uv + float2(-footprint.x, footprint.y), 0).rgb) * .15;
+            return float4(color, fade * confidence);
+        }
+        previous = t;
+        t = t * 1.32 + .065;
+    }
+    return 0.0;
+}
+
+float streamSun(float3 surface)
+{
+    if (sSRParameters.waterShadowScale <= 0.0)
+        return 1.0;
+    float4 clip = mul(float4(surface, 1.0), sSRParameters.waterShadowMatrix);
+    float3 shadow = clip.xyz / clip.w;
+    float2 uv = shadow.xy * float2(.5, -.5) + .5;
+    float border = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    if (border <= 0.0 || shadow.z <= 0.0 || shadow.z >= 1.0)
+        return 1.0;
+    uint w, h;
+    waterShadow.GetDimensions(w, h);
+    float2 texel = 1.0 / float2(w, h);
+    float2 pixel = uv * sSRParameters.waterShadowScale / texel - .5;
+    float2 f = frac(pixel);
+    float light = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        float2 corner = float2(i & 1, i >> 1);
+        float2 tap = (floor(pixel) + corner + .5) * texel;
+        float2 weight = lerp(1.0 - f, f, corner);
+        tap = clamp(tap, .5 * texel, sSRParameters.waterShadowScale - .5 * texel);
+        light += weight.x * weight.y * float(shadow.z - sSRParameters.waterShadowBias <= waterShadow.SampleLevel(tap, 0).x);
+    }
+    return lerp(1.0, light, smoothstep(.0, .08, border));
+}
+
+float4 clearWater(float2 uv, float3 bed)
+{
+    float level = sSRParameters.waterLevel;
+    float depth = level - bed.y;
+    float3 eye = uniforms.cameraPosition;
+    float3 surface = lerp(bed, eye, depth / (eye.y - bed.y));
+    float3 view = normalize(eye - surface);
+    float path = length(eye - surface);
+    float2 slope = riverSlope(surface.xz, sSRParameters.waterTime, path, depth);
+    float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+    float3 ray = refract(-view, n, 1.0 / 1.333);
+    float thickness = depth / max(-ray.y, 0.1);
+    float4 clip = mul(mul(float4(surface + ray * thickness, 1.0), uniforms.view), uniforms.projection);
+    float2 offset = projectScreen(clip) - uv;
+    float2 sampleUV = uv + offset * rsqrt(1.0 + 95.0 * dot(offset, offset));
+    float4 hit = gPosition.SampleLevel(saturate(sampleUV), 0);
+    float shore = all(isfinite(hit)) && hit.w < 1.0 ? smoothstep(.0, .2, level - hit.y) : 0.0;
+    float2 edge = min(sampleUV, 1.0 - sampleUV);
+    sampleUV = lerp(uv, sampleUV, shore * smoothstep(.0, .035, min(edge.x, edge.y)));
+    float3 bottom = sceneColor.SampleLevel(sampleUV, 0).rgb;
+    float sun = streamSun(surface);
+    float3 through = bottom * exp(-float3(.42, .24, .45) * thickness);
+    float3 caustic = streamNoise((bed.xz + slope * .15) * 2.4 - float2(.18, .57) * sSRParameters.waterTime);
+    through *= .84 + sun * .8 * exp(-.49 * dot(caustic.yz, caustic.yz));
+    float3 reflected = reflect(-view, n);
+    float3 sky = environmentReflection(surface, reflected, n, 0.035);
+    float4 reflection = sSRParameters.reflectionsEnabled != 0 && reflected.y > .0
+        ? riverReflection(surface, reflected) : float4(0.0);
+    if (sSRParameters.environmentEnabled != 0 && globalClouds.enabled != 0 &&
+        atmosphericSky.enabled != 0 && reflected.y > .025)
+    {
+        float midHeight = globalClouds.layer.x + .46 * globalClouds.layer.y;
+        float lengthToCloud = (midHeight - surface.y) / reflected.y;
+        float opacity = 1.0 - exp(-2.2 * viewCloudDensity(surface, reflected, lengthToCloud, globalClouds, .12));
+        float scatter = .12 + .065 * cloudPhase(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz), .58);
+        float3 cloud = atmosphericSky.sunColorSize.xyz * atmosphericSky.sunDirectionIntensity.w * scatter;
+        sky = lerp(sky, cloud, opacity);
+    }
+    float skyWeight = smoothstep(.06, .48, reflected.y);
+    float skyGain = atmosphericSky.enabled != 0 ? lerp(.16, 6.5, skyWeight) : 1.0;
+    float3 light = lerp(sky * skyGain, reflection.rgb, reflection.a * .955);
+    light *= .82 + sun * .18;
+    if (atmosphericSky.enabled != 0)
+    {
+        float specular = saturate(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz));
+        light += atmosphericSky.sunColorSize.xyz * atmosphericSky.sunDirectionIntensity.w *
+                 (pow(specular, 710.0) * 38.0 + pow(specular, 26.0) * 2.45 + pow(specular, 10.0) * .68) * sun;
+    }
+    float cosine = saturate(dot(view, n));
+    float transmittedCosine = sqrt(1.0 - (1.0 - cosine * cosine) / (1.333 * 1.333));
+    float rs = (cosine - 1.333 * transmittedCosine) / (cosine + 1.333 * transmittedCosine);
+    float rp = (1.333 * cosine - transmittedCosine) / (1.333 * cosine + transmittedCosine);
+    float fresnel = .5 * (rs * rs + rp * rp);
+    float coverage = smoothstep(0.0, 0.055, depth);
+    return float4(lerp(through, light, fresnel) * coverage, coverage);
+}
+
 [shader("fragment")]
 FragmentOutput fragmentMain(FragmentInput input)
 {
@@ -365,6 +556,12 @@ FragmentOutput fragmentMain(FragmentInput input)
     float normalSq = dot(normal, normal);
     if (position.w >= 1.0 || !all(isfinite(position)) || !isfinite(normalSq) || normalSq <= 0.000001)
         return output;
+    if (sSRParameters.waterEnabled != 0 && uniforms.orthographic == 0 &&
+        uniforms.cameraPosition.y > sSRParameters.waterLevel && position.y < sSRParameters.waterLevel)
+    {
+        output.FragColor = clearWater(uv, position.xyz);
+        return output;
+    }
     normal *= rsqrt(normalSq);
     float4 material = gMaterial.SampleLevel(uv, 0);
     float metallic = saturate(material.x);

@@ -1,9 +1,9 @@
 newmtl leaf
-Kd 0.20 0.39 0.047
+Kd 0.068 0.148 0.024
 Ns 8
 
 newmtl tip
-Kd 0.44 0.59 0.096
+Kd 0.177 0.244 0.045
 Ns 8
 
 newmtl gold
