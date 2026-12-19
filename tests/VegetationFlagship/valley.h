@@ -60,8 +60,10 @@ inline float elevation(float x, float z) {
     const float d = std::min(east, west);
     const float shoreline = .21f * std::sin(.64f * z + .86f * x) +
                             .16f * std::cos(1.37f * z - .48f * x);
+    const float erosion = .46f * (noise(x * .33f, z * .33f) - .5f) +
+                          .22f * (noise(x * .73f, z * .73f) - .5f);
     const float bank = std::clamp(east < west ? (d - 4.f + shoreline) / 8.f
-                                               : (d - .24f + shoreline) / 3.91f,
+                                               : (d - .24f + shoreline + erosion) / 3.91f,
                                   0.f, 1.f);
     const float ridge = std::max(d - 55.f, 0.f);
     const float bed = .29f * std::sin(x * 1.4f + z * .7f) + .18f * std::cos(z * 1.7f);

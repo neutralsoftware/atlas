@@ -71,7 +71,7 @@ Omit the shot and frame variables to render the full 260-second tour at 24 FPS. 
 
 ## Capture
 
-Run `python tests/VegetationFlagship/capture.py` from the root to write a 15-second 1080p60 H.264 reel with the brook audio. Supply a new MP4 path as the first argument to change the destination. This needs the Vulkan SDK screenshot layer, FFmpeg with libx264 and about 6 GB of temporary space. The script runs the Release showcase with `ATLAS_FOREST_REEL=1`, advances the camera and animations in fixed 1/60-second steps, drops the settling frames after each cut and cuts from the brook to the forest floor, clear pool, backlit canopy and river flight. Capture speed is independent of playback speed.
+Run `python tests/VegetationFlagship/capture.py` from the root to write a 15-second 1080p60 H.264 reel with the brook audio at `tests/resources/private/TwinRivers_v3.mp4`. Supply a new MP4 path as the first argument to change the destination. This needs the Vulkan SDK screenshot layer, FFmpeg with libx264 and about 6 GB of temporary space. The script runs the Release showcase with `ATLAS_FOREST_REEL=1`, advances the camera and animations in fixed 1/60-second steps, drops the settling frames after each cut and cuts from the brook to the forest floor, clear pool, backlit canopy and river flight. Capture speed is independent of playback speed.
 
 ## Verification
 
