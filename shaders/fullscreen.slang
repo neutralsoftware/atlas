@@ -56,6 +56,7 @@ struct Environment
     float fogHeightFalloff;
     float fogMaxDistance;
     int orthographic;
+    float3 look;
 };
 
 static const float2 _165[9] = { float2(-0.00333333341, 0.00333333341), float2(0.0, 0.00333333341), float2(0.00333333341), float2(-0.00333333341, 0.0), float2(0.0), float2(0.00333333341, 0.0), float2(-0.00333333341), float2(0.0, -0.00333333341), float2(0.00333333341, -0.00333333341) };
@@ -228,7 +229,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     float4 param_16 = hdrColor;
     hdrColor = mapToLUT(param_16);
     float3 param_17 = hdrColor.xyz;
-    float3 _2744 = acesToneMapping(param_17);
+    float3 _2744 = acesToneMapping(param_17, environment.look);
     hdrColor.x = _2744.x;
     hdrColor.y = _2744.y;
     hdrColor.z = _2744.z;
