@@ -584,7 +584,7 @@ float4 mapToLUT(float4  color)
     return float4(finalRGB, color.w);
 }
 
-float3 acesToneMapping(float3  color)
+float3 acesToneMapping(float3  color, float3 look)
 {
     color = max(color, float3(0.0));
     float sceneLuminance = dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -613,6 +613,12 @@ float3 acesToneMapping(float3  color)
     color = 15.5 * color4 * color2 - 40.14 * color4 * color +
             31.96 * color4 - 6.868 * color2 * color +
             0.4298 * color2 + 0.1191 * color - 0.00232;
+    if (look.x > 0.0 && (look.x != 1.0 || look.y != 1.0 || look.z != 0.0))
+    {
+        color = pow(max(color + look.z * (1.0 - color), float3(0.0)), float3(look.x));
+        float lookLuma = dot(color, float3(0.2126, 0.7152, 0.0722));
+        color = max(lookLuma + look.y * (color - lookLuma), float3(0.0));
+    }
     color = float3(
         1.1968790051 * color.x - 0.0980208811 * color.y -
             0.0990297441 * color.z,
@@ -621,4 +627,9 @@ float3 acesToneMapping(float3  color)
         -0.0529716355 * color.x - 0.0980434501 * color.y +
             1.1510736726 * color.z);
     return pow(clamp(color, float3(0.0), float3(1.0)), float3(2.2));
+}
+
+float3 acesToneMapping(float3 color)
+{
+    return acesToneMapping(color, float3(1.0, 1.0, 0.0));
 }
