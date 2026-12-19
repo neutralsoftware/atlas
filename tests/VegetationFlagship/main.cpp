@@ -54,7 +54,6 @@ class MainScene : public Scene {
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
         ColorCorrection::create({.5f, 1.f, 1.05f});
-    std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
     static constexpr auto assets = "private/woodland/";
 
     struct View {
@@ -205,18 +204,18 @@ class MainScene : public Scene {
             return;
         const auto realistic = std::filesystem::exists(
             std::filesystem::path(TEST_PATH) / "resources" / assets / "broadleaf_b.gltf");
-        const float handoff = realistic ? 46.f : 0.f;
-        scatter("grove", .02f, 380, {.78f, 1.38f}, {1.1f, 118}, 200000,
+        const float handoff = realistic ? 72.f : 0.f;
+        scatter("grove", .02f, 520, {.78f, 1.38f}, {1.1f, 320}, 200000,
                 realistic ? glm::vec2(70, 150) : glm::vec2(32, 94), .011f, true, false, -.14f,
                 woodland, 7001, handoff);
         scatter("alder", .015f, 290, {.62f, 1.3f}, {.35f, 73}, 200000,
                 realistic ? glm::vec2(64, 130) : glm::vec2(27, 74), .016f, true, false, -.1f,
                 woodland, 7002, handoff);
         if (realistic) {
-            scatter("broadleaf_a", .02f, handoff, {1.34f, 2.36f}, {1.1f, 118}, 200000,
-                    {18, 34}, .008f, true, false, -.14f, woodland, 7001, 0.f, true);
+            scatter("broadleaf_a", .02f, handoff, {1.34f, 2.36f}, {1.1f, 320}, 200000,
+                    {22, 44}, .008f, true, false, -.14f, woodland, 7001, 0.f, true);
             scatter("broadleaf_b", .015f, handoff, {.73f, 1.53f}, {.35f, 73}, 200000,
-                    {16, 32}, .011f, true, false, -.1f, woodland, 7002, 0.f, true);
+                    {20, 40}, .011f, true, false, -.1f, woodland, 7002, 0.f, true);
         }
         scatter("fir", .013f, 420, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
                 .009f, true, false, -.24f, woodland);
@@ -432,6 +431,15 @@ class MainScene : public Scene {
             for (int x = 0; x <= 1024; ++x) {
                 const auto [y, grass] = samples[z * 1025 + x];
                 data->setElevation(x, z, y);
+                const float px = 2.f * x - 1024.f;
+                const float pz = 2.f * z - 1024.f;
+                const float reach = std::min(std::abs(px - valley::channel(pz)),
+                                             std::abs(px - valley::brook(pz)));
+                if (detailed && reach > 105.f) {
+                    data->setPaint(x, z, {0, static_cast<uint8_t>(255.f * std::clamp(
+                                              (reach - 105.f) / 115.f, 0.f, 1.f)), 0, 0});
+                    continue;
+                }
                 if (detailed && y < 150.f) {
                     float litter = (1.f - grass) *
                                    std::clamp((150.f - y) / 45.f, 0.f, 1.f);
@@ -476,7 +484,7 @@ class MainScene : public Scene {
                 map("Rough", TextureType::Roughness);
             };
             surface(0, "grass_ground", 4.7f, {.5f, .8f, .38f, 1.f});
-            surface(1, "aerial_grass_rock", 19.f, {.66f, .86f, .52f, 1.f});
+            surface(1, "forest_canopy", 150.f, {1.f, 1.f, 1.f, 1.f});
             layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
             surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
             surface(3, "forest_leaves_03", 3.15f, {.73f, .72f, .54f, 1.f});
@@ -487,7 +495,7 @@ class MainScene : public Scene {
                 layers[0].attachTexture(texture);
             layers[0].color = {.58f, .91f, .38f, 1.f};
         }
-        layers[1].minSlope = .32f;
+        layers[1].minSlope = detailed ? .58f : .32f;
         if (!detailed) {
             layers[2].minHeight = 325.f;
             layers[2].heightBlend = 80.f;
@@ -508,12 +516,12 @@ class MainScene : public Scene {
         sky.globalClouds.density = 1.25f;
         sky.lightBloom.maxSamples = 0;
         sky.globalClouds.shadowStrength = .46f;
-        sky.fog.intensity = .00021f;
+        sky.fog.intensity = .00012f;
         sky.fog.maxDistance = 880.f;
         sky.fog.color = {.55f, .7f, .93f, 1.f};
         sky.fog.heightFalloff = .008f;
         sky.diffuseBounce = 3.4f;
-        sky.look = {1.22f, 1.2f, 0.f};
+        sky.look = {1.16f, 1.04f, 0.f, .55f};
         sky.sunShadowSoftness = 1.68f;
         sky.volumetricLighting = {.enabled = true,
                                   .density = .19f,
@@ -575,8 +583,6 @@ class MainScene : public Scene {
         screen =
             std::make_unique<RenderTarget>(window, RenderTargetType::Scene);
         screen->addEffect(grade);
-        if (!window.usePathTracing)
-            screen->addEffect(shutter);
         screen->display(window);
         screen->show();
         window.addRenderTarget(screen.get());
@@ -645,8 +651,8 @@ class MainScene : public Scene {
             valley::canopy(eye.x, eye.z) *
             std::clamp((14.f - eye.y + valley::elevation(eye.x, eye.z)) * .1f,
                        0.f, 1.f);
-        sky.volumetricLighting.density = .03f + .085f * mist;
-        sky.volumetricLighting.weight = .005f + .012f * mist;
+        sky.volumetricLighting.density = .018f + .05f * mist;
+        sky.volumetricLighting.weight = .003f + .007f * mist;
         setEnvironment(sky);
         if (cut)
             window.resetCameraHistory();
@@ -660,10 +666,6 @@ class MainScene : public Scene {
             else
                 measure();
         }
-        shutter->params.separation =
-            cut ? 0.f
-                : std::clamp(.004f / std::max(window.getDeltaTime(), .001f),
-                             .06f, .32f);
         cut = false;
     }
 };

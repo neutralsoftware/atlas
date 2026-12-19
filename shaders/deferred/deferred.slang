@@ -177,6 +177,7 @@ struct FragmentOutput
 
 struct FragmentInput
 {
+    [[vk::location(0)]] float4 outColor : TEXCOORD0;
     [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
@@ -564,6 +565,8 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         n = normalize(input.Normal);
     }
     bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
+    if (leaf)
+        aoValue *= saturate(input.outColor.r);
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
     float3 a = clamp(albedoColor * input.vegetationTint.xyz, float3(0.0), float3(1.0));
     if (!all(a == a))

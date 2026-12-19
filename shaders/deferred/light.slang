@@ -509,6 +509,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
                 float3 L = normalize(-DirectionalLights[i].direction);
                 direct = .82 * direct + DirectionalLights[i].diffuse *
                          DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L);
+                direct *= lerp(1.0, ao * ao, smoothstep(18.0, 55.0, viewDistance));
             }
             directionalResult += direct *
                 shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
