@@ -53,7 +53,7 @@ class MainScene : public Scene {
     }
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
-        ColorCorrection::create({.58f, 1.019f, .88f});
+        ColorCorrection::create({.5f, 1.f, 1.05f});
     std::shared_ptr<MotionBlur> shutter = MotionBlur::create({5, .24f});
     static constexpr auto assets = "private/woodland/";
 
@@ -134,6 +134,23 @@ class MainScene : public Scene {
                          glm::smoothstep(4.f, 12.f, edge);
     }
 
+    static float meadow(glm::vec2 p) {
+        const float clump = .62f + .3f * std::sin(.37f * p.x + .29f * p.y) +
+                            .22f * std::cos(.83f * p.y - .51f * p.x);
+        return grassland(p) * std::clamp(clump, 0.f, 1.f) * clearOfCamera(p);
+    }
+
+    static float edge(glm::vec2 p) {
+        const float c = valley::canopy(p.x, p.y);
+        return 4.f * c * (1.f - c) * clearOfCamera(p);
+    }
+
+    static float forestFloor(glm::vec2 p) {
+        const float patch = .5f + .4f * std::sin(.9f * p.x - .6f * p.y) +
+                            .3f * std::cos(1.3f * p.y + .4f * p.x);
+        return valley::canopy(p.x, p.y) * std::clamp(patch, 0.f, 1.f);
+    }
+
     static float flowers(glm::vec2 p) {
         float patch = .46f + .34f * std::sin(p.x * .68f + p.y * .41f) +
                       .29f * std::cos(p.y * .82f - p.x * .27f);
@@ -145,7 +162,9 @@ class MainScene : public Scene {
         auto scatter = [&](std::string name, float density, float range,
                            glm::vec2 scale, glm::vec2 heights, size_t limit,
                            glm::vec2 lod, float breeze, bool shadows,
-                           bool slope, float sink, float (*mask)(glm::vec2)) {
+                           bool slope, float sink, float (*mask)(glm::vec2),
+                           unsigned pairing = 0, float handoff = 0.f, bool hero = false) {
+            const bool tree = range > 200 || hero;
             const auto path = name.ends_with(".obj") ? "meadow/" + name
                                                      : assets + name + ".gltf";
             terrain.addVegetation(
@@ -159,43 +178,55 @@ class MainScene : public Scene {
                                  : slope       ? 49.f
                                                : 38.f,
                  .heightOffset = sink,
-                 .seed = seed++,
+                 .seed = pairing ? pairing : seed++,
                  .maxInstances = limit,
                  .alignToSlope = slope,
                  .castsShadows = shadows,
                  .lodDistances = lod,
                  .wind = {breeze, breeze * .38f},
                  .densityMask = mask,
-                 .shadowDistance = range > 200 ? 54.f : range <= 17 ? 7.f : 19.f,
+                 .shadowDistance = hero ? 64.f : range > 200 ? 54.f : range <= 17 ? 7.f : 19.f,
                  .preserveLodComponents =
-                     range > 200 || name == "young_alder" ||
+                     range > 200 || hero || name == "young_alder" ||
                      name == "grass.obj" || name == "rushes",
                  .varyFoliageColor = breeze > 0.f,
-                 .widthVariation = range > 200 ? .29f : .12f,
-                 .pathTracingDistance = range > 200 ? 62.f : name == "young_alder" ? 30.f :
-                                        name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f});
+                 .widthVariation = tree ? .29f : .12f,
+                 .pathTracingDistance = handoff > 0.f ? .5f : tree ? 62.f : name == "young_alder" ? 30.f :
+                                        name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f,
+                 .handoffDistance = handoff});
         };
         scatter("grass.obj", 5.9f, 38, {.67f, 1.22f}, {-.12f, 152}, 99000,
-                {8, 18}, .13f, false, true, 0, grassland);
+                {10, 22}, .13f, false, true, 0, grassland);
         for (std::string name : {"poppy", "flax", "daisy"})
             scatter(name + ".obj", name == "daisy" ? 1.38f : .18f, 56,
                     {.62f, 1.16f}, {.4f, 85}, 13000, {14, 32}, .19f, false,
                     true, 0, flowers);
         if (!detailed)
             return;
-        scatter("grove", .019f, 380, {.78f, 1.38f}, {1.1f, 118}, 18000,
-                {32, 94}, .011f, true, false, -.14f, woodland);
-        scatter("alder", .014f, 290, {.62f, 1.3f}, {.35f, 73}, 9000, {27, 74},
-                .016f, true, false, -.1f, woodland);
-        scatter("fir", .013f, 570, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
+        const auto realistic = std::filesystem::exists(
+            std::filesystem::path(TEST_PATH) / "resources" / assets / "broadleaf_b.gltf");
+        const float handoff = realistic ? 46.f : 0.f;
+        scatter("grove", .02f, 380, {.78f, 1.38f}, {1.1f, 118}, 200000,
+                realistic ? glm::vec2(70, 150) : glm::vec2(32, 94), .011f, true, false, -.14f,
+                woodland, 7001, handoff);
+        scatter("alder", .015f, 290, {.62f, 1.3f}, {.35f, 73}, 200000,
+                realistic ? glm::vec2(64, 130) : glm::vec2(27, 74), .016f, true, false, -.1f,
+                woodland, 7002, handoff);
+        if (realistic) {
+            scatter("broadleaf_a", .02f, handoff, {1.34f, 2.36f}, {1.1f, 118}, 200000,
+                    {18, 34}, .008f, true, false, -.14f, woodland, 7001, 0.f, true);
+            scatter("broadleaf_b", .015f, handoff, {.73f, 1.53f}, {.35f, 73}, 200000,
+                    {16, 32}, .011f, true, false, -.1f, woodland, 7002, 0.f, true);
+        }
+        scatter("fir", .013f, 420, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
                 .009f, true, false, -.24f, woodland);
         scatter("shrub_02_single", .127f, 93, {.46f, 1.32f}, {.35f, 132}, 3500,
                 {15, 35}, .066f, true, false, -.08f, woodland);
-        scatter("fern_02_single", 1.76f, 32, {.72f, 2.13f}, {.04f, 112}, 11000,
-                {9, 21}, .15f, false, true, -.01f,
+        scatter("fern_02_single", 1.4f, 32, {.72f, 2.13f}, {.04f, 112}, 16000,
+                {9, 20}, .15f, false, true, -.01f,
                 [](glm::vec2 p) { return valley::canopy(p.x, p.y); });
-        scatter("shrub_sorrel_01_single", 12.4f, 15, {2.1f, 6.8f}, {.1f, 91}, 16000,
-                {4, 9}, .064f, true, true, -.006f,
+        scatter("shrub_sorrel_01_single", 9.f, 16, {2.1f, 6.8f}, {.1f, 91}, 30000,
+                {5, 10}, .064f, true, true, -.006f,
                 [](glm::vec2 p) {
                     const float patch = .52f + .36f * std::sin(1.71f * p.x + 1.38f * p.y)
                                               + .32f * std::cos(2.84f * p.x - .81f * p.y);
@@ -208,8 +239,8 @@ class MainScene : public Scene {
         scatter("rock_moss_set_01_single", .006f, 140, {.25f, 1.36f},
                 {-1.25f, 260}, 670, {17, 53}, 0, true, true, -.11f,
                 clearOfCamera);
-        scatter("rock_09_single", .42f, 12, {.7f, 3.5f}, {-2.f, 137}, 600,
-                {1.6f, 4}, 0, false, true, -.01f, nullptr);
+        scatter("rock_09_single", .3f, 15, {.7f, 3.5f}, {-2.f, 137}, 2400,
+                {3, 7}, 0, false, true, -.01f, nullptr);
         scatter("tree_stump_01_single", .006f, 48, {.55f, 1.19f}, {.36f, 150},
                 100, {8, 21}, 0, true, true, -.06f, woodland);
         scatter("dead_tree_trunk_02_single", .0028f, 56, {.68f, 1.21f},
@@ -223,8 +254,8 @@ class MainScene : public Scene {
                 {6, 14}, .11f, false, true, -.02f, nullptr);
         scatter("shrub_sorrel_01_single", 4.3f, 23, {2.6f, 5.8f}, {.05f, 1.64f},
                 3700, {6, 12}, .09f, false, true, -.005f, nullptr);
-        scatter("rock_09_single", 2.7f, 11, {1.1f, 3.3f}, {-.42f, .34f}, 600,
-                {2, 5}, 0, true, true, -.028f, nullptr);
+        scatter("rock_09_single", .9f, 14, {1.1f, 3.3f}, {-.42f, .34f}, 2400,
+                {3, 7}, 0, true, true, -.028f, nullptr);
         if (std::filesystem::exists(std::filesystem::path(TEST_PATH) /
                                     "resources" / assets / "rushes.gltf"))
             scatter("rushes", 1.15f, 32, {.76f, 1.34f}, {-.18f, .84f}, 4200,
@@ -236,14 +267,46 @@ class MainScene : public Scene {
         const auto pack = std::filesystem::path(TEST_PATH) / "resources" / assets;
         if (std::filesystem::exists(pack / "spreading_oak.gltf"))
             scatter("spreading_oak", .004f, 235, {.72f, 1.18f}, {1, 117}, 2400,
-                    {26, 64}, .01f, true, false, -.15f, woodland);
+                    realistic ? glm::vec2(70, 150) : glm::vec2(26, 64), .01f, true, false, -.15f,
+                    woodland, 0, handoff);
         if (std::filesystem::exists(pack / "young_alder.gltf"))
-            scatter("young_alder", .032f, 79, {.45f, 1.15f}, {.5f, 98}, 1250,
+            scatter(realistic ? "broadleaf_b" : "young_alder", realistic ? .014f : .032f, 79,
+                    realistic ? glm::vec2(.42f, .78f) : glm::vec2(.45f, 1.15f), {.5f, 98}, 1250,
                     {15, 34}, .029f, true, false, -.08f, [](glm::vec2 p) {
                         float patch = std::sin(.46f * p.x + .21f * p.y) +
                                       .78f * std::cos(.36f * p.y - .17f * p.x);
                         return woodland(p) * glm::smoothstep(-.52f, .67f, patch);
                     });
+        const auto lush = [&](std::string name, int count, float density, float range,
+                              glm::vec2 size, glm::vec2 heights, glm::vec2 lod, float breeze,
+                              bool shadows, float sink, float (*mask)(glm::vec2)) {
+            for (int i = 0; i < count; ++i)
+                if (std::filesystem::exists(pack / (name + "_" + std::to_string(i) + ".gltf")))
+                    scatter(name + "_" + std::to_string(i), density, range, size, heights,
+                            60000, lod, breeze, shadows, true, sink, mask);
+        };
+        lush("grass_medium_02", 3, .26f, 26, {.9f, 1.55f}, {.05f, 140}, {9, 19}, .17f, false,
+             -.02f, meadow);
+        lush("celandine_01", 3, .05f, 30, {.75f, 1.2f}, {.3f, 90}, {10, 21}, .12f, false, -.01f,
+             flowers);
+        lush("dandelion_01", 3, .03f, 30, {.8f, 1.25f}, {.3f, 90}, {9, 18}, .1f, false, -.01f,
+             flowers);
+        lush("weed_plant_02", 3, .05f, 38, {.7f, 1.3f}, {.2f, 110}, {12, 25}, .1f, true, -.02f,
+             edge);
+        lush("periwinkle_plant", 3, .16f, 26, {.9f, 1.6f}, {.2f, 120}, {8, 16}, .05f, false,
+             -.01f, forestFloor);
+        lush("nettle_plant", 3, .04f, 36, {.8f, 1.3f}, {.3f, 110}, {10, 22}, .08f, true, -.02f,
+             edge);
+        lush("shrub_03", 4, .045f, 70, {.9f, 1.7f}, {.3f, 120}, {20, 44}, .05f, true, -.04f,
+             edge);
+        lush("shrub_04", 1, .01f, 70, {.8f, 1.4f}, {.3f, 120}, {16, 36}, .04f, true, -.04f,
+             woodland);
+        lush("boulder_01", 1, .0007f, 260, {.35f, .9f}, {-1.f, 220}, {45, 120}, 0, true, -.35f,
+             clearOfCamera);
+        lush("rock_07", 1, .004f, 120, {.5f, 1.6f}, {-1.f, 200}, {24, 60}, 0, true, -.1f,
+             clearOfCamera);
+        lush("tree_stump_02", 1, .0025f, 64, {.7f, 1.1f}, {.3f, 140}, {16, 36}, 0, true, -.05f,
+             woodland);
         for (std::string name : {"english_oak", "leaning_oak", "bare_oak"})
             if (std::filesystem::exists(pack / (name + ".gltf")))
                 scatter(name, name == "bare_oak" ? .0006f : .0026f, 205,
@@ -412,8 +475,8 @@ class MainScene : public Scene {
                 map("nor_gl", TextureType::Normal);
                 map("Rough", TextureType::Roughness);
             };
-            surface(0, "grass_ground", 4.7f, {.54f, .79f, .44f, 1.f});
-            surface(1, "mossy_rock", 8.6f, {.87f, .88f, .86f, 1.f});
+            surface(0, "grass_ground", 4.7f, {.5f, .8f, .38f, 1.f});
+            surface(1, "aerial_grass_rock", 19.f, {.66f, .86f, .52f, 1.f});
             layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
             surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
             surface(3, "forest_leaves_03", 3.15f, {.73f, .72f, .54f, 1.f});
@@ -441,14 +504,16 @@ class MainScene : public Scene {
         window.setCamera(&camera);
         auto sky = getEnvironment();
         sky.globalClouds.enabled = true;
-        sky.globalClouds.coverage = .41f;
+        sky.globalClouds.coverage = .53f;
+        sky.globalClouds.density = 1.25f;
         sky.lightBloom.maxSamples = 0;
-        sky.globalClouds.shadowStrength = .32f;
-        sky.fog.intensity = .00056f;
+        sky.globalClouds.shadowStrength = .46f;
+        sky.fog.intensity = .00021f;
         sky.fog.maxDistance = 880.f;
-        sky.fog.color = {.52f, .65f, .82f, 1.f};
+        sky.fog.color = {.55f, .7f, .93f, 1.f};
         sky.fog.heightFalloff = .008f;
         sky.diffuseBounce = 3.4f;
+        sky.look = {1.22f, 1.2f, 0.f};
         sky.sunShadowSoftness = 1.68f;
         sky.volumetricLighting = {.enabled = true,
                                   .density = .19f,
@@ -461,9 +526,9 @@ class MainScene : public Scene {
         setAmbientIntensity(.73f);
         atmosphere.enable();
         atmosphere.cycle = false;
-        atmosphere.sky.solarIrradiance = 8.25f;
-        atmosphere.sky.mieScattering = {.0022f, .0022f, .0022f};
-        atmosphere.sky.rayleighScattering = {.0054f, .0148f, .039f};
+        atmosphere.sky.solarIrradiance = 9.1f;
+        atmosphere.sky.mieScattering = {.0012f, .0012f, .0012f};
+        atmosphere.sky.rayleighScattering = {.0046f, .0139f, .0418f};
         atmosphere.sunColor = {1.f, .905f, .745f, 1.f};
         atmosphere.sunSize = 1.85f;
         atmosphere.setTime(14.1f);
@@ -580,7 +645,7 @@ class MainScene : public Scene {
             valley::canopy(eye.x, eye.z) *
             std::clamp((14.f - eye.y + valley::elevation(eye.x, eye.z)) * .1f,
                        0.f, 1.f);
-        sky.volumetricLighting.density = .044f + .11f * mist;
+        sky.volumetricLighting.density = .03f + .085f * mist;
         sky.volumetricLighting.weight = .005f + .012f * mist;
         setEnvironment(sky);
         if (cut)

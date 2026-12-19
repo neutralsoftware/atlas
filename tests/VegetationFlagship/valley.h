@@ -18,6 +18,42 @@ inline float canopy(float x, float z) {
     return t * t * (3.f - 2.f * t);
 }
 
+inline float lattice(int x, int z) {
+    unsigned h = static_cast<unsigned>(x) * 374761393u + static_cast<unsigned>(z) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<float>((h ^ (h >> 16)) & 0xffffu) / 65535.f;
+}
+
+inline float noise(float x, float z) {
+    const float fx = std::floor(x);
+    const float fz = std::floor(z);
+    const int ix = static_cast<int>(fx);
+    const int iz = static_cast<int>(fz);
+    float u = x - fx;
+    float v = z - fz;
+    u = u * u * u * (u * (u * 6.f - 15.f) + 10.f);
+    v = v * v * v * (v * (v * 6.f - 15.f) + 10.f);
+    const float a = lattice(ix, iz);
+    const float b = lattice(ix + 1, iz);
+    const float c = lattice(ix, iz + 1);
+    const float d = lattice(ix + 1, iz + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+inline float hills(float x, float z) {
+    const float wx = x + 90.f * noise(x * .0031f + 11.3f, z * .0031f);
+    const float wz = z + 90.f * noise(x * .0031f, z * .0031f + 7.9f);
+    float sum = 0.f;
+    float amplitude = .5f;
+    float frequency = .0042f;
+    for (int octave = 0; octave < 6; ++octave) {
+        sum += amplitude * noise(wx * frequency, wz * frequency);
+        frequency *= 2.03f;
+        amplitude *= .47f;
+    }
+    return sum;
+}
+
 inline float elevation(float x, float z) {
     const float east = std::abs(x - channel(z));
     const float west = std::abs(x - brook(z));
@@ -35,13 +71,9 @@ inline float elevation(float x, float z) {
                        .32f * std::cos(z * .17f) +
                        .11f * std::min(d, 85.f) *
                            (1.f + std::sin(x * .043f) * std::cos(z * .037f)) +
-                       ridge * (.32f + .12f * std::sin(z * .011f + x * .012f) +
-                                .056f * std::cos(z * .031f - x * .019f)) +
-                       std::min(ridge, 300.f) *
-                           (.034f * std::sin(.077f * x + .014f * z) *
-                                std::cos(z * .051f) +
-                            .012f * std::cos(.14f * z - .092f * x) +
-                            .006f * std::sin(.24f * x + .19f * z)));
+                       std::min(ridge, 260.f) * .27f +
+                       std::clamp(ridge / 170.f, 0.f, 1.f) * std::clamp(ridge / 170.f, 0.f, 1.f) *
+                           (230.f * hills(x, z) - 40.f));
 }
 
 struct Flight {
