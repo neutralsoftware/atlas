@@ -143,7 +143,7 @@ def leaves(meshes, keep, growth):
     vertex_owner[faces.ravel()] = np.repeat(inverse, 3)
     center = centroid[vertex_owner[used]]
     grown = center + (positions[used] - center) * growth
-    return grown, normals[used], coords[used], remap[chosen]
+    return grown, normals[used], coords[used], remap[chosen], vertex_owner[used]
 
 
 def save(name, parts, materials, images):
@@ -162,11 +162,11 @@ def save(name, parts, materials, images):
                               type=kind, min=flat.min(axis=0).tolist(), max=flat.max(axis=0).tolist()))
         return len(accessors) - 1
 
-    for material, (positions, normals, coords, faces) in enumerate(parts):
+    for material, (positions, normals, coords, faces, *groups) in enumerate(parts):
         attributes = dict(POSITION=store(positions, "VEC3", 5126), NORMAL=store(normals, "VEC3", 5126),
                           TEXCOORD_0=store(coords, "VEC2", 5126))
         if materials[material].get("alphaMode") == "MASK":
-            attributes["COLOR_0"] = store(np.array(crown_occlusion(positions.tolist())), "VEC4", 5126)
+            attributes["COLOR_0"] = store(np.array(crown_occlusion(positions.tolist(), groups[0].tolist() if groups else None)), "VEC4", 5126)
         indices = store(faces.reshape(-1, 1).astype(np.uint32), "SCALAR", 5125)
         primitives.append(dict(attributes=attributes, material=material, indices=indices))
     result = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0)],

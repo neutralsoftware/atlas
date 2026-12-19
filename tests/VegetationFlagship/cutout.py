@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 
 
@@ -16,7 +17,7 @@ def tidy(path):
                     "-alpha", "background", "-strip", "PNG32:" + path], check=True)
 
 
-def crown_occlusion(positions):
+def crown_occlusion(positions, groups=None):
     axes = [sorted(p[i] for p in positions) for i in range(3)]
     low = [axis[int(.05 * (len(axis) - 1))] for axis in axes]
     high = [axis[int(.95 * (len(axis) - 1))] for axis in axes]
@@ -28,6 +29,12 @@ def crown_occlusion(positions):
         radius = sum(((p[i] - center[i]) / reach[i]) ** 2 for i in range(3)) ** .5
         openness = min(max((radius - .1) / .9, 0), 1)
         height = min(max((p[1] - low[1]) / span, 0), 1)
-        shade = (.2 + .8 * openness ** 1.4) * (.72 + .28 * height)
-        shades.append((shade, shade, shade, 1.0))
+        shade = (.14 + .86 * openness ** 1.6) * (.7 + .3 * height)
+        key = groups[len(shades)] if groups is not None else (
+            int(p[0] // .45) * 73856093 ^ int(p[1] // .45) * 19349663 ^ int(p[2] // .45) * 83492791)
+        digest = int(hashlib.md5(str(int(key)).encode()).hexdigest()[:8], 16) / 0xffffffff
+        second = int(hashlib.md5(str(int(key) + 7919).encode()).hexdigest()[:8], 16) / 0xffffffff
+        brightness = .6 + .4 * digest ** .7
+        warmth = 1.0 if second < .72 else .45 + .55 * (second - .72) / .28
+        shades.append((shade, brightness, warmth, 1.0))
     return shades
