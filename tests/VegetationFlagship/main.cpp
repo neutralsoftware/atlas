@@ -53,7 +53,7 @@ class MainScene : public Scene {
     }
     std::unique_ptr<RenderTarget> screen;
     std::shared_ptr<ColorCorrection> grade =
-        ColorCorrection::create({.5f, 1.f, 1.05f});
+        ColorCorrection::create({.5f, 1.06f, 1.05f});
     static constexpr auto assets = "private/woodland/";
 
     struct View {
@@ -184,7 +184,7 @@ class MainScene : public Scene {
                  .lodDistances = lod,
                  .wind = {breeze, breeze * .38f},
                  .densityMask = mask,
-                 .shadowDistance = hero ? 64.f : range > 200 ? 54.f : range <= 17 ? 7.f : 19.f,
+                 .shadowDistance = hero ? 80.f : range > 200 ? 96.f : range <= 17 ? 7.f : 19.f,
                  .preserveLodComponents =
                      range > 200 || hero || name == "young_alder" ||
                      name == "grass.obj" || name == "rushes",
@@ -520,7 +520,7 @@ class MainScene : public Scene {
         sky.fog.maxDistance = 880.f;
         sky.fog.color = {.55f, .7f, .93f, 1.f};
         sky.fog.heightFalloff = .008f;
-        sky.diffuseBounce = 3.4f;
+        sky.diffuseBounce = 1.8f;
         sky.look = {1.16f, 1.04f, 0.f, .55f};
         sky.sunShadowSoftness = 1.68f;
         sky.volumetricLighting = {.enabled = true,
@@ -531,7 +531,7 @@ class MainScene : public Scene {
                                   .maxDistance = 25.f};
         setEnvironment(sky);
         setAmbientColor({1.f, .92f, .72f, 1.f});
-        setAmbientIntensity(.73f);
+        setAmbientIntensity(.52f);
         atmosphere.enable();
         atmosphere.cycle = false;
         atmosphere.sky.solarIrradiance = 9.1f;
