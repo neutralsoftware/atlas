@@ -436,7 +436,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float metallic = clamp(matData.x, 0.0, 1.0);
     float roughness = clamp(matData.y, 0.0, 1.0);
     if (leaf)
-        roughness = max(roughness, 0.6);
+        roughness = max(roughness, 0.42);
     float ao = clamp(matData.z, 0.0, 1.0);
     float reflectivity = clamp(matData.w, 0.0, 1.0);
     bool transmissionEnabled =
@@ -639,7 +639,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
         float3 kS = environmentReflectionFresnel(dot(N, V), F0, roughness, metallic,
                                                    reflectivity, transmission);
         if (leaf)
-            kS *= 0.3;
+            kS *= 0.55;
         float3 kD = (float3(1.0) - kS) * (1.0 - metallic) *
                     (1.0 - transmission);
         float roughnessAttenuation = lerp(1.0, 0.150000006,
