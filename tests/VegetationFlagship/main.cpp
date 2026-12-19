@@ -194,7 +194,7 @@ class MainScene : public Scene {
                                         name == "rock_09_single" ? 6.f : range > 48 ? 16.f : 10.f,
                  .handoffDistance = handoff});
         };
-        scatter("grass.obj", 5.9f, 38, {.67f, 1.22f}, {-.12f, 152}, 99000,
+        scatter("grass.obj", 8.4f, 40, {.67f, 1.22f}, {-.12f, 152}, 99000,
                 {10, 22}, .13f, false, true, 0, grassland);
         for (std::string name : {"poppy", "flax", "daisy"})
             scatter(name + ".obj", name == "daisy" ? 1.38f : .18f, 56,
@@ -284,7 +284,7 @@ class MainScene : public Scene {
                     scatter(name + "_" + std::to_string(i), density, range, size, heights,
                             60000, lod, breeze, shadows, true, sink, mask);
         };
-        lush("grass_medium_02", 3, .26f, 26, {.9f, 1.55f}, {.05f, 140}, {9, 19}, .17f, false,
+        lush("grass_medium_02", 3, .42f, 30, {.9f, 1.55f}, {.05f, 140}, {9, 19}, .17f, false,
              -.02f, meadow);
         lush("celandine_01", 3, .05f, 30, {.75f, 1.2f}, {.3f, 90}, {10, 21}, .12f, false, -.01f,
              flowers);
@@ -483,7 +483,7 @@ class MainScene : public Scene {
                 map("nor_gl", TextureType::Normal);
                 map("Rough", TextureType::Roughness);
             };
-            surface(0, "grass_ground", 4.7f, {.5f, .8f, .38f, 1.f});
+            surface(0, "grass_ground", 4.7f, {.4f, .72f, .29f, 1.f});
             surface(1, "forest_canopy", 150.f, {1.f, 1.f, 1.f, 1.f});
             layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
             surface(2, "ganges_river_pebbles", 2.1f, {.39f, .345f, .22f, 1.f});
