@@ -549,8 +549,7 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
             bias += instanceLodSpread * static_cast<float>(hash >> 8) / 16777216.0f;
         }
         const float distance = std::sqrt(glm::dot(offset, offset)) * bias;
-        const float lodDistance = shadow ? distance * 2.6f + 6.0f : distance;
-        float arrival = 1.0f;
+                float arrival = 1.0f;
         if (instanceHandoffDistance > 0.0f) {
             const float end = instanceHandoffDistance;
             const float start = end - std::max(end * 0.22f, 2.5f);
@@ -568,9 +567,9 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
         if (arrival < 1.0f) {
             size_t near = 0;
             for (size_t i = 0; i < lodGeometry.size(); ++i)
-                if (lodGeometry[i].state && (shadow ? lodDistance : distance) >= lodDistances[i] && allowLod)
+                if (lodGeometry[i].state && distance >= lodDistances[i] && allowLod)
                     near = i + 1;
-            selected[near].emplace_back(index, shadow ? encode(1.0f - arrival, false) : encode(arrival, true));
+            selected[near].emplace_back(index, encode(arrival, true));
             return;
         }
         if (!allowLod) {
@@ -579,9 +578,9 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
         }
         size_t level = 0;
         for (size_t i = 0; i < lodGeometry.size(); ++i)
-            if (lodGeometry[i].state && lodDistance >= lodDistances[i])
+            if (lodGeometry[i].state && distance >= lodDistances[i])
                 level = i + 1;
-        if (!shadow) {
+        {
             for (size_t i = 0; i < lodGeometry.size(); ++i) {
                 if (!lodGeometry[i].state)
                     continue;

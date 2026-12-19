@@ -5661,7 +5661,8 @@ void Window::renderLightsToShadowMaps(
                     minDepth > 2.f * mesh->instanceShadowDistance)
                     continue;
                 auto active = pipeline;
-                if (mesh && mesh->material.alphaCutoff >= 0.f && mesh->useTexture) {
+                if (mesh && mesh->useTexture &&
+                    (mesh->material.alphaCutoff >= 0.f || mesh->terrainInstancesCurrent.has_value())) {
                     auto color = std::ranges::find(mesh->textures, TextureType::Color, &Texture::type);
                     if (color != mesh->textures.end() && color->texture) {
                         if (!maskedDepthProgram.shader)
@@ -5674,7 +5675,7 @@ void Window::renderLightsToShadowMaps(
                         active->bindTexture("shadowColor", color->texture, 0, mesh->getId());
                         active->setUniform2f("mask.scale", m.textureScale[0], m.textureScale[1]);
                         active->setUniform2f("mask.offset", m.textureOffset[0], m.textureOffset[1]);
-                        active->setUniform1f("mask.cutoff", m.alphaCutoff);
+                        active->setUniform1f("mask.cutoff", std::max(m.alphaCutoff, 0.f));
                         active->setUniform1f("mask.opacity", m.albedo.a);
                     }
                 }
