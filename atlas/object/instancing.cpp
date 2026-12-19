@@ -176,7 +176,7 @@ void CoreObject::prepareLodGeometry() {
     };
     const bool cards = material.alphaCutoff >= 0.0f;
     const std::array<size_t, 2> targets = cards
-        ? std::array<size_t, 2>{indexCount * 9 / 20, indexCount * 4 / 25}
+        ? std::array<size_t, 2>{indexCount * 11 / 20, indexCount * 6 / 25}
         : std::array<size_t, 2>{indexCount / 2, indexCount / 5};
     if (cards || preserveLodComponents) {
         const auto components = foliageComponents(vertices.size(), indices);
@@ -218,7 +218,7 @@ void CoreObject::prepareLodGeometry() {
                 continue;
             }
             const float growth = static_cast<float>(
-                std::clamp(std::sqrt(totalArea / keptArea) * 0.8, 1.0, 1.6));
+                std::clamp(std::sqrt(totalArea / keptArea) * 0.8, 1.0, 1.45));
             auto expanded = vertices;
             std::vector<bool> moved(vertices.size(), false);
             for (size_t c = 0; c < kept; ++c) {
@@ -552,14 +552,14 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
                 float arrival = 1.0f;
         if (instanceHandoffDistance > 0.0f) {
             const float end = instanceHandoffDistance;
-            const float start = end - std::max(end * 0.22f, 2.5f);
+            const float start = end - std::max(end * 0.2f, 4.0f);
             if (distance <= start)
                 return;
             arrival = glm::smoothstep(start, end, distance);
         }
         float fade = 0.0f;
         if (range > 0.0f) {
-            const float band = std::max(range * 0.22f, 2.5f);
+            const float band = std::max(range * 0.2f, 4.0f);
             if (distance >= range)
                 return;
             fade = glm::smoothstep(range - band, range, distance);
@@ -585,7 +585,7 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
                 if (!lodGeometry[i].state)
                     continue;
                 const float boundary = lodDistances[i];
-                const float width = std::max(boundary * 0.14f, 2.0f);
+                const float width = std::max(boundary * 0.26f, 3.0f);
                 const float t = (distance - boundary + width) / (2.0f * width);
                 if (t <= 0.0f || t >= 1.0f)
                     continue;
