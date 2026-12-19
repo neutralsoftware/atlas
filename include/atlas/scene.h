@@ -18,6 +18,7 @@
 #include "hydra/atmosphere.h"
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -128,6 +129,9 @@ class Environment {
      * @brief Rim lighting intensity and tint.
      */
     RimLight rimLight;
+    float diffuseBounce = 0.f;
+    float sunShadowSoftness = 0.f;
+    std::optional<float> waterLevel;
     /**
      * @brief Optional 3D lookup texture for color grading.
      */

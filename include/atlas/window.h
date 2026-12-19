@@ -168,6 +168,8 @@ struct WindowConfiguration {
 
     bool editorControls = false;
     bool showHostWindow = true;
+    bool validationLayers = true;
+    unsigned int captureFrameRate = 0;
 };
 
 /**
@@ -406,7 +408,7 @@ class Window {
     /**
      * @brief Index of the frame currently being rendered.
      */
-    int currentFrame;
+    int currentFrame = 0;
 
     /**
      * @brief Constructs a window with the specified configuration.
@@ -518,12 +520,26 @@ class Window {
 
     void enableGlobalIllumination();
     void enablePathTracing();
+    void enableOfflineRendering(const std::string &folder, unsigned fps,
+                                unsigned frameCount = 0, unsigned samplesPerPixel = 64);
+    bool isOfflineRendering() const { return offlineSamples != 0; }
     void
     configurePathTracing(int samplesPerPixel, int bounceLimit, bool denoising,
                          int accumulationFrames,
                          uint32_t featureFlags = photon::AllPathTracingFeatures,
                          bool cinematicMode = false);
     void resetPathTracingAccumulation();
+    void resetCameraHistory() {
+#if defined(METAL) || defined(VULKAN)
+        if (ddgiSystem)
+            ddgiSystem->refreshLayout = true;
+#endif
+        shadowMapsDirty = true;
+        shadowUpdateCooldown = 0.f;
+        ssaoMapsDirty = true;
+        deferredUpscaler = opal::Reconstruction::None;
+        resetPathTracingAccumulation();
+    }
     bool setEditorPathTracingPreview(bool enabled);
     const std::string &getPathTracingError() const;
     void enableDLSSSuperResolution(bool enabled = true);
@@ -907,6 +923,7 @@ class Window {
         std::shared_ptr<opal::Texture> depth, motion, output;
         glm::mat4 previous{1.f};
         glm::vec2 jitter{0.f}, projectionOffset{0.f};
+        float jitterStrength = 0.f;
         unsigned frame = 0;
         opal::SuperResolution scaler;
     } reconstruction;
@@ -1005,12 +1022,18 @@ class Window {
 
     double lastTime = 0.0;
     float deltaTime = 0.0f;
+    unsigned int captureFrameRate = 0;
     float frameTime = 0.0f;
     float framesPerSecond = 0.0f;
     double frameFenceWaitMs = 0.0;
     double frameSubmitMs = 0.0;
     bool shouldClose = false;
     bool runLoopInitialized = false;
+    std::string offlineFolder;
+    unsigned offlineSamples = 0;
+    unsigned offlineLimit = 0;
+    unsigned offlineWritten = 0;
+    bool renderOfflineFrame(RenderTarget &target);
     SDL_WindowID runLoopWindowID = 0;
     std::shared_ptr<opal::RenderPass> runLoopRenderPass = nullptr;
     struct AtlasHudState;
@@ -1029,6 +1052,7 @@ class Window {
     std::shared_ptr<opal::Texture> fallbackSkyboxTexture = nullptr;
 
     ShaderProgram depthProgram;
+    ShaderProgram maskedDepthProgram;
     ShaderProgram pointDepthProgram;
     ShaderProgram deferredProgram;
     ShaderProgram lightProgram;

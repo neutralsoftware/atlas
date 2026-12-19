@@ -170,6 +170,7 @@ class Biome {
     float heightBlend = 4.0f;
     float slopeBlend = 0.1f;
     float textureSize = 8.0f;
+    float textureVariation = 0.0f;
     Material material = [] {
         Material value;
         value.roughness = 0.85f;
@@ -256,6 +257,12 @@ struct Vegetation {
     std::vector<VegetationZone> zones;
     // Horizontal deflection per metre of stem in the deferred pass.
     glm::vec2 wind{0.0f};
+    std::function<float(glm::vec2)> densityMask;
+    float shadowDistance = 0.f;
+    bool preserveLodComponents = false;
+    bool varyFoliageColor = false;
+    float widthVariation = 0.f;
+    float pathTracingDistance = 0.f;
 };
 
 class TerrainData {
@@ -584,6 +591,7 @@ class Terrain : public GameObject {
             bool populated = false;
         };
         std::vector<Layer> layers;
+        std::unordered_map<std::string, Texture> textures;
         std::vector<std::shared_ptr<CoreObject>> activeMeshes;
         glm::mat4 transform{0.0f};
         uint64_t revision = 0;
@@ -594,6 +602,7 @@ class Terrain : public GameObject {
             if (this != &other) {
                 layers.clear();
                 activeMeshes.clear();
+                textures.clear();
                 transform = glm::mat4(0.0f);
                 revision = 0;
             }
@@ -720,6 +729,10 @@ class Terrain : public GameObject {
     std::shared_ptr<opal::Pipeline> terrainPipeline;
     std::shared_ptr<opal::Texture> whiteTexture;
     std::shared_ptr<opal::Texture> emptyPaintTexture;
+#ifdef VULKAN
+    std::shared_ptr<opal::Texture> paintAtlas;
+    uint64_t atlasPaintRevision = 0;
+#endif
     void updateChunkPaint(std::span<Chunk *const> chunksToPaint);
     void bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeline,
                               bool deferred);

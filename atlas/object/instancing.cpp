@@ -109,7 +109,7 @@ std::vector<std::vector<Index>> foliageComponents(size_t vertexCount,
         result.push_back(std::move(component));
     std::ranges::sort(result, {}, [](const auto &component) { return mixBits(component.front()); });
     const auto largest = std::ranges::max_element(result, {}, &std::vector<Index>::size);
-    if (largest != result.end() && largest->size() >= count / 8)
+    if (largest != result.end())
         std::ranges::rotate(result, largest);
     return result;
 }
@@ -142,6 +142,8 @@ void CoreObject::invalidateMeshDraws() {
     lodGeometryReady = false;
     localMeshBounds.reset();
     meshBoundsReady = false;
+    if (terrainInstancesCurrent.has_value())
+        terrainInstancesCurrent = false;
     savedInstances.clear();
     instanceBounds.clear();
     instanceOrder.clear();
@@ -166,7 +168,7 @@ void CoreObject::prepareLodGeometry() {
         lodGeometry[level] = {createMeshDrawingState(buffer), static_cast<uint32_t>(candidate.size())};
     };
     const std::array<size_t, 2> targets{indexCount / 2, indexCount / 5};
-    if (material.alphaCutoff >= 0.0f) {
+    if (material.alphaCutoff >= 0.0f || preserveLodComponents) {
         const auto components = foliageComponents(vertices.size(), indices);
         size_t previous = indexCount;
         for (size_t level = 0; level < targets.size(); ++level) {
@@ -217,6 +219,8 @@ size_t CoreObject::selectLod(float distanceSquared) const {
 }
 
 uint64_t CoreObject::getInstanceRevision() {
+    if (terrainInstancesCurrent.value_or(false) && instances.size() == savedInstances.size())
+        return instanceRevision;
     if (instances.empty() && savedInstances.empty())
         return instanceRevision;
     auto *window = Window::mainWindow;
@@ -225,6 +229,8 @@ uint64_t CoreObject::getInstanceRevision() {
     if (frame && frame == instanceFrame && instances.size() == savedInstances.size())
         return instanceRevision;
     instanceFrame = frame;
+    if (terrainInstancesCurrent.has_value())
+        terrainInstancesCurrent = true;
     if (instances == savedInstances)
         return instanceRevision;
 
@@ -322,26 +328,65 @@ uint64_t CoreObject::getInstanceRevision() {
 }
 
 const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
-    const glm::mat4 &clip, const glm::vec3 &camera, bool allowLod) {
+    const glm::mat4 &clip, const glm::vec3 &camera, bool allowLod, bool shadow) {
+    const bool limitedShadow = shadow && instanceShadowDistance > 0.f;
+    const float range = limitedShadow ? std::min(instanceShadowDistance, lodDistances[2]) : lodDistances[2];
     getInstanceRevision();
     if (instancePasses.empty())
         instancePasses.resize(8);
     const bool preserveOrder = !useDeferredRendering || renderLateForward || isDecal();
+    const bool terrainBatch = terrainInstancesCurrent.value_or(false) && !preserveOrder && !shadow;
+    const float reuseDistance = 0.39f + 0.15f * float(mixBits(std::bit_cast<uint32_t>(range)) & 255u) / 255.f;
+    const float padding = terrainBatch ? 0.65f + range * 0.024f : 0.f;
+    const auto frustum = [](const glm::mat4 &matrix) {
+        const auto rows = glm::transpose(matrix);
+        glm::vec4 nearPlane = rows[3] + rows[2];
+#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
+        nearPlane = rows[2];
+#endif
+        return std::array{rows[3] + rows[0], rows[3] - rows[0],
+            rows[3] + rows[1], rows[3] - rows[1], nearPlane, rows[3] - rows[2]};
+    };
+    const auto planes = frustum(clip);
     const auto cached = std::ranges::find_if(instancePasses, [&](const auto &pass) {
-        return pass.lastUsed > 0 && pass.clip == clip && pass.camera == camera &&
-               pass.lod == allowLod && pass.preserveOrder == preserveOrder;
+        if (!pass.lastUsed || pass.shadow != limitedShadow || pass.lod != allowLod ||
+            pass.preserveOrder != preserveOrder || pass.cameraPass != terrainBatch)
+            return false;
+        if (pass.clip == clip && pass.camera == camera)
+            return true;
+        if (!terrainBatch || glm::distance(pass.camera, camera) > reuseDistance)
+            return false;
+        const auto previous = frustum(pass.clip);
+        for (size_t i = 0; i < planes.size(); ++i) {
+            const float size = glm::length(glm::vec3(planes[i]));
+            const float oldSize = glm::length(glm::vec3(previous[i]));
+            if (size < 1e-8f || oldSize < 1e-8f)
+                return false;
+            if (i == 5 && !instanceNodes.empty()) {
+                const auto &bounds = instanceNodes.front().bounds;
+                const auto containsBatch = [&](glm::vec4 plane) {
+                    const auto closest = glm::mix(bounds.maximum, bounds.minimum,
+                        glm::greaterThan(glm::vec3(plane), glm::vec3(0.f)));
+                    return glm::dot(plane, glm::vec4(closest, 1.f)) >= 0.f;
+                };
+                if (containsBatch(previous[i]) && containsBatch(planes[i]))
+                    continue;
+            }
+            const auto delta = previous[i] / oldSize - planes[i] / size;
+            if (std::abs(glm::dot(delta, glm::vec4(camera, 1.f))) +
+                glm::length(glm::vec3(delta)) * (range + 32.f) > padding)
+                return false;
+        }
+        return true;
     });
     if (cached != instancePasses.end()) {
         cached->lastUsed = ++instancePassTick;
         return *cached;
     }
-    const auto rows = glm::transpose(clip);
-    glm::vec4 nearPlane = rows[3] + rows[2];
-#ifdef GLM_FORCE_DEPTH_ZERO_TO_ONE
-    nearPlane = rows[2];
-#endif
-    const std::array planes{rows[3] + rows[0], rows[3] - rows[0],
-        rows[3] + rows[1], rows[3] - rows[1], nearPlane, rows[3] - rows[2]};
+    std::array<float, planes.size()> margin{};
+    if (terrainBatch)
+        for (size_t i = 0; i < planes.size(); ++i)
+            margin[i] = padding * glm::length(glm::vec3(planes[i]));
     std::array<glm::vec3, planes.size()> absoluteNormals;
     std::ranges::transform(planes, absoluteNormals.begin(),
         [](const glm::vec4 &plane) { return glm::abs(glm::vec3(plane)); });
@@ -352,17 +397,17 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
         for (size_t i = 0; i < planes.size(); ++i) {
             const auto distance = glm::dot(glm::vec3(planes[i]), center) + planes[i].w;
             const auto radius = glm::dot(absoluteNormals[i], extent);
-            if (distance + radius < -0.0001f)
+            if (distance + radius < -0.0001f - margin[i])
                 return false;
             inside &= distance - radius >= 0.0f;
         }
         return true;
     };
     const auto withinRange = [&](const RenderBounds &bounds) {
-        if (lodDistances[2] == 0.0f)
+        if (range == 0.0f)
             return true;
         const auto offset = camera - glm::clamp(camera, bounds.minimum, bounds.maximum);
-        return glm::dot(offset, offset) <= lodDistances[2] * lodDistances[2];
+        return glm::dot(offset, offset) <= range * range;
     };
     std::array<std::vector<uint32_t>, 3> selected;
     const auto append = [&](uint32_t index) {
@@ -374,12 +419,14 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
             const auto hashX = mixBits(std::bit_cast<uint32_t>(static_cast<float>(position.x)));
             const auto hash = mixBits(hashX ^ std::bit_cast<uint32_t>(static_cast<float>(position.z)));
             bias += instanceLodSpread * static_cast<float>(hash >> 8) / 16777216.0f;
-            if (lodDistances[2] > 0.0f) {
+            if (range > 0.0f) {
                 const auto closest = camera - glm::clamp(camera, bounds.minimum, bounds.maximum);
-                if (glm::dot(closest, closest) * bias * bias > lodDistances[2] * lodDistances[2])
+                if (glm::dot(closest, closest) * bias * bias > range * range)
                     return;
             }
         }
+        if (limitedShadow)
+            bias *= 1.65f;
         const auto level = allowLod ? selectLod(glm::dot(offset, offset) * bias * bias) : 0;
         selected[level].push_back(index);
     };
@@ -420,6 +467,8 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
     pass.clip = clip;
     pass.camera = camera;
     pass.lod = allowLod;
+    pass.shadow = limitedShadow;
+    pass.cameraPass = terrainBatch;
     pass.preserveOrder = preserveOrder;
     pass.lastUsed = 0;
     for (size_t level = 0; level < selected.size(); ++level) {

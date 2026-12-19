@@ -16,7 +16,7 @@ struct TerrainVertexInput
     [[vk::location(4)]] float3 morphNormal : TEXCOORD4;
     [[vk::location(3)]] float3 morphTarget : TEXCOORD3;
 #if defined(ATLAS_BACKEND_VULKAN)
-    uint vertexIndex : SV_VertexID;
+    uint vertexIndex : SV_VulkanVertexID;
 #endif
 };
 
@@ -128,6 +128,7 @@ TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 
     float coverage = dot(paint, float4(1.0));
     float4 weights = automatic * saturate(1.0 - coverage) + paint / max(1.0, coverage);
     float3 triplanar = pow(abs(normal), float3(4.0));
+    triplanar = max(triplanar - 0.003, 0.0);
     triplanar /= dot(triplanar, float3(1.0));
 
     float3 positionDx = ddx(input.localPosition);

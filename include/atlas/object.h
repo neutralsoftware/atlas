@@ -71,6 +71,7 @@ struct Material {
      */
     float reflectivity = 0.0f;
     float alphaCutoff = -1.0f;
+    bool doubleSided = false;
     /**
      * @brief Color emitted by the surface when emissive lighting is enabled.
      */
@@ -89,6 +90,8 @@ struct Material {
     bool useNormalMap = true;
     TextureCoordinate textureScale = {1.0f, 1.0f};
     TextureCoordinate textureOffset = {0.0f, 0.0f};
+    glm::vec2 detailNormalOffset{0.0f};
+    float detailNormalScale = 0.0f;
     /**
      * @brief Fraction of transmitted light for translucent materials.
      */
@@ -658,12 +661,19 @@ class CoreObject : public GameObject {
         glm::vec3 camera;
         bool lod = false;
         bool preserveOrder = false;
+        bool shadow = false;
+        bool cameraPass = false;
         uint64_t lastUsed = 0;
         std::array<InstanceBatch, 3> batches;
     };
     std::array<float, 3> lodDistances{};
     glm::vec2 instanceWind{0.0f};
     float instanceLodSpread = 0.0f;
+    bool preserveLodComponents = false;
+    bool varyFoliageColor = false;
+    std::optional<bool> terrainInstancesCurrent;
+    float instanceShadowDistance = 0.f;
+    float instancePathDistance = 0.f;
     std::array<LodGeometry, 2> lodGeometry{};
     bool lodGeometryReady = false;
     std::vector<Instance> savedInstances;
@@ -680,7 +690,7 @@ class CoreObject : public GameObject {
     void prepareLodGeometry();
     size_t selectLod(float distanceSquared) const;
     const InstancePass &prepareInstanceDraws(const glm::mat4 &clip,
-        const glm::vec3 &camera, bool allowLod);
+        const glm::vec3 &camera, bool allowLod, bool shadow = false);
     void drawInstanceBatches(const std::shared_ptr<opal::CommandBuffer> &commands,
         const InstancePass &pass) const;
     std::shared_ptr<opal::DrawingState> createMeshDrawingState(
@@ -705,6 +715,7 @@ class CoreObject : public GameObject {
     friend class Terrain;
     friend class photon::PathTracing;
     friend class photon::GlobalIllumination;
+    friend class DirectionalLight;
 
   public:
     /**
@@ -1034,6 +1045,8 @@ class Model : public GameObject {
             obj->material.normalMapStrength = material.normalMapStrength;
             obj->material.textureScale = material.textureScale;
             obj->material.textureOffset = material.textureOffset;
+            obj->material.detailNormalScale = material.detailNormalScale;
+            obj->material.detailNormalOffset = material.detailNormalOffset;
             obj->useDeferredRendering = useDeferredRendering;
             obj->render(dt, commandBuffer, updatePipeline);
         }
@@ -1061,6 +1074,8 @@ class Model : public GameObject {
             obj->material.normalMapStrength = material.normalMapStrength;
             obj->material.textureScale = material.textureScale;
             obj->material.textureOffset = material.textureOffset;
+            obj->material.detailNormalScale = material.detailNormalScale;
+            obj->material.detailNormalOffset = material.detailNormalOffset;
             obj->useDeferredRendering = useDeferredRendering;
             if (lodDistances)
                 obj->setLodDistances((*lodDistances)[0], (*lodDistances)[1],
@@ -1168,10 +1183,12 @@ class Model : public GameObject {
 
     Animator animator;
 
+    friend class Terrain;
     void loadModel(
         const Resource &resource,
         const std::function<void(float, const std::string &)> &progress,
-        bool loadAnimations, bool embeddedAnimationsOnly = false);
+        bool loadAnimations, bool embeddedAnimationsOnly = false,
+        std::unordered_map<std::string, Texture> *sharedTextures = nullptr);
     void preloadMaterialTextures(
         const aiScene *scene,
         std::unordered_map<std::string, Texture> &textureCache,

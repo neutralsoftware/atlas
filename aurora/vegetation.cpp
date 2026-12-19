@@ -12,7 +12,10 @@ bool finite(glm::vec2 value) {
 }
 
 void validate(const Vegetation &layer) {
-    if (!finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
+    if (!std::isfinite(layer.pathTracingDistance) || layer.pathTracingDistance < 0.f ||
+        !std::isfinite(layer.widthVariation) || layer.widthVariation < 0.f || layer.widthVariation >= 1.f ||
+        !std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
+        !finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
         !finite(layer.scaleRange) || layer.scaleRange.x <= 0.0f ||
         layer.scaleRange.y < layer.scaleRange.x || !finite(layer.elevationRange) ||
@@ -122,6 +125,8 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
                         break;
                     }
                 }
+                if (layer.densityMask)
+                    zoneDensity *= std::clamp(layer.densityMask(glm::vec2(local)), 0.0f, 1.0f);
                 if (randomUnit(seed + 2) >= zoneDensity / multiplier)
                     continue;
                 const auto surface = sampleSurface(data, glm::vec2(local));
@@ -136,7 +141,10 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
                 const float yaw = layer.randomYaw ? randomUnit(seed + 4) * 360.0f : 0.0f;
                 auto &instance = placements.emplace_back();
                 instance.position = {position.x, position.y + layer.heightOffset, position.z};
-                instance.scale = {size, size, size};
+                const auto width = [&](unsigned salt) {
+                    return size * (1.f + layer.widthVariation * (2.f * randomUnit(seed + salt) - 1.f));
+                };
+                instance.scale = {width(5), size, width(6)};
                 instance.rotation.yaw = yaw;
                 if (layer.alignToSlope) {
                     const auto alignment = glm::normalize(glm::quat(1.0f + normal.y, glm::cross(up, normal)));
@@ -173,14 +181,19 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
     auto &previous = vegetation.at(layer);
     if (layer < vegetationCache.layers.size()) {
         auto &runtime = vegetationCache.layers[layer];
-        if (previous.model.path != replacement.model.path) {
+        if (previous.model.path != replacement.model.path ||
+            previous.preserveLodComponents != replacement.preserveLodComponents) {
             runtime = {};
         } else {
             runtime.populated = false;
             const auto lod = distancesFor(replacement);
             for (const auto &mesh : runtime.meshes) {
                 mesh->instanceWind = replacement.wind;
+                mesh->varyFoliageColor = replacement.varyFoliageColor;
                 mesh->castsShadows = replacement.castsShadows;
+                mesh->instanceShadowDistance = replacement.shadowDistance;
+                mesh->instancePathDistance = replacement.pathTracingDistance;
+                mesh->instancePasses.clear();
                 mesh->setLodDistances(lod.x, lod.y, replacement.renderDistance);
             }
         }
@@ -224,27 +237,37 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
         const auto radius = worldToLocal * layer.renderDistance + interval * 0.5f;
         if (!finite(radius) || glm::any(glm::lessThanEqual(interval, glm::vec2(0.0f))))
             return {};
-        const auto anchor = (glm::floor(glm::vec2(eye.x, eye.z) / interval) + 0.5f) * interval;
-        if (runtime.populated && runtime.anchor == anchor)
+        const glm::vec2 focus(eye.x, eye.z);
+        if (runtime.populated && glm::all(glm::lessThanEqual(
+                glm::abs(runtime.anchor - focus), interval * 0.5f)))
             continue;
+        const auto step = interval * 0.85f;
+        const auto anchor = glm::round(focus / step) * step;
 
         auto instances = scatter(*data, layer, model, inverse, anchor, radius);
         if (runtime.meshes.empty() && !instances.empty()) {
             Model asset;
-            asset.fromResource(layer.model);
+            asset.loadModel(layer.model, {}, false, false, &cache.textures);
             const auto lod = distancesFor(layer);
             asset.setLodDistances(lod.x, lod.y, layer.renderDistance);
             auto meshes = std::move(asset.getObjects());
             for (const auto &mesh : meshes) {
                 mesh->instanceWind = layer.wind;
+                mesh->varyFoliageColor = layer.varyFoliageColor;
                 mesh->castsShadows = layer.castsShadows;
+                mesh->instanceShadowDistance = layer.shadowDistance;
+                mesh->instancePathDistance = layer.pathTracingDistance;
                 mesh->instanceLodSpread = 0.25f;
+                mesh->preserveLodComponents = layer.preserveLodComponents;
                 mesh->initialize();
             }
             runtime.meshes = std::move(meshes);
         }
         for (size_t j = 0; j < runtime.meshes.size(); ++j) {
-            auto &target = runtime.meshes[j]->instances;
+            auto &mesh = *runtime.meshes[j];
+            mesh.terrainInstancesCurrent = false;
+            mesh.instanceFrame.reset();
+            auto &target = mesh.instances;
             if (j + 1 == runtime.meshes.size())
                 target = std::move(instances);
             else

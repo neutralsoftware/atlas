@@ -18,6 +18,7 @@ struct RaytracingSettings {
     uint probeUpdateOffset;
     uint probeUpdateStride;
     uint probeUpdateCount;
+    float3 probeScroll;
 };
 
 [[vk::binding(0, 1)]] StructuredBuffer<float4> probeRadiance;
@@ -116,7 +117,20 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
                                        distanceWeightSum
                                  : float2(rt.maxRayDistance,
                                           rt.maxRayDistance * rt.maxRayDistance);
-    float4 previous = prevTexture.Load(int3(pixel, 0));
+    uint2 historyPixel = pixel;
+    bool validHistory = true;
+    if (any(rt.probeScroll != 0.0)) {
+        uint3 counts = max(uint3(ps.probeCount), uint3(1));
+        int3 coord = int3(probeIndex % counts.x, (probeIndex / counts.x) % counts.y,
+                          probeIndex / (counts.x * counts.y)) + int3(rt.probeScroll);
+        validHistory = all(coord >= 0) && all(coord < int3(counts));
+        if (validHistory) {
+            uint index = coord.x + counts.x * (coord.y + counts.y * coord.z);
+            historyPixel = uint2(index % probesPerRow, index / probesPerRow) * tileResolution
+                         + uint2(localX, localY);
+        }
+    }
+    float4 previous = validHistory ? prevTexture.Load(int3(historyPixel, 0)) : float4(0.0);
     float history = rt.frameIndex < stride || previous.w <= 0.0
                         ? 0.0 : min(clamp(rt.hysteresis, 0.0, 0.995),
                                     float(rt.frameIndex / stride) / float(rt.frameIndex / stride + 1u));
@@ -125,7 +139,7 @@ void computeMain(uint3 dispatchThreadID : SV_DispatchThreadID) {
         history = min(history, 0.35);
     validity = lerp(validity, saturate(previous.w), history);
     float3 previousIrradiance = previous.xyz;
-    float2 previousMoments = prevDistance.Load(int3(pixel, 0)).xy;
+    float2 previousMoments = prevDistance.Load(int3(historyPixel, 0)).xy;
     if (!all(isfinite(previousIrradiance)))
         previousIrradiance = irradiance;
     if (!all(isfinite(previousMoments)))

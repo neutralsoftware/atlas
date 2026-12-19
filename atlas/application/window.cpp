@@ -15,6 +15,7 @@
 #include "atlas/physics.h"
 #include "atlas/scene.h"
 #include "atlas/texture.h"
+#include "atlas/effect.h"
 #include "atlas/tracer/data.h"
 #include "atlas/tracer/log.h"
 #include "atlas/units.h"
@@ -1534,7 +1535,7 @@ Window::Window(const WindowConfiguration &config)
     this->showHostWindow = config.showHostWindow && !this->renderToExternalView;
 
 #ifdef VULKAN
-    auto context = opal::Context::create({.useOpenGL = false});
+    auto context = opal::Context::create({.useOpenGL = false, .createValidationLayers = config.validationLayers});
     atlas_log("Using Vulkan backend");
 #elif defined(METAL)
     auto context = opal::Context::create({.useOpenGL = false,
@@ -1630,6 +1631,7 @@ Window::Window(const WindowConfiguration &config)
         SDL_SetWindowAspectRatio(window, aspectRatio, aspectRatio);
     }
 
+    this->captureFrameRate = config.captureFrameRate;
     this->renderScale = std::clamp(config.renderScale, 0.25f, 1.0f);
     this->ssaoRenderScale = std::clamp(config.ssaoScale, 0.25f, 1.0f);
     this->useMultisampling = config.multisampling;
@@ -1983,6 +1985,16 @@ void Window::pollEvents() {
 bool Window::stepFrame() {
     RenderingContextScope renderingContext(*this);
 
+    if (isOfflineRendering()) {
+        if (!currentScene || renderTargets.size() > 1)
+            throw std::runtime_error("Offline rendering requires one scene and at most one render target");
+        if (!usePathTracing || !pathTracer)
+            enablePathTracing();
+        if (!usePathTracing || !pathTracer)
+            throw std::runtime_error(getPathTracingError());
+        if (offlineLimit && offlineWritten >= offlineLimit)
+            return false;
+    }
     this->initializeRunLoop();
     if (this->shouldClose) {
         return false;
@@ -2026,7 +2038,7 @@ bool Window::stepFrame() {
         this->frameTime = 0.0f;
     } else {
         this->frameTime = rawDelta;
-        this->deltaTime = std::min(rawDelta, MAX_DELTA_TIME);
+        this->deltaTime = captureFrameRate ? 1.f / captureFrameRate : std::min(rawDelta, MAX_DELTA_TIME);
     }
 
     if (this->frameTime > 0.0f) {
@@ -2241,11 +2253,18 @@ bool Window::stepFrame() {
         !camera->useOrthographic && getRenderScale() < 1.f && opal::SuperResolution::available();
     if (upscaleDeferred && deferredUpscaler != opal::Reconstruction::None) {
         auto &r = reconstruction;
-        r.frame = r.frame % 128 + 1;
+        const auto current = calculateProjectionMatrix() * camera->calculateViewMatrix();
+        const float strength = current == r.previous ? 0.f : 0.65f;
+        r.jitterStrength = std::clamp(strength, r.jitterStrength - .08f, r.jitterStrength + .08f);
+        const auto phases = unsigned(std::round(8.f / (getRenderScale() * getRenderScale())));
+        r.frame = r.frame % std::max(1u, phases) + 1;
         r.jitter = {opal::SuperResolution::jitter(r.frame, 2), opal::SuperResolution::jitter(r.frame, 3)};
+        r.jitter *= r.jitterStrength;
         r.projectionOffset = {2.f * r.jitter.x / screenTarget->getWidth(),
                               -2.f * r.jitter.y / screenTarget->getHeight()};
     } else {
+        reconstruction.frame = 0;
+        reconstruction.jitterStrength = 0.f;
         reconstruction.jitter = glm::vec2(0.f);
         reconstruction.projectionOffset = glm::vec2(0.f);
     }
@@ -2281,6 +2300,8 @@ bool Window::stepFrame() {
             if (pathTracer == nullptr) {
                 continue;
             }
+            if (isOfflineRendering())
+                return renderOfflineFrame(*target);
             pathTracer->resizeOutput(target->getWidth(), target->getHeight());
 #ifdef VULKAN
             int displayWidth = 0, displayHeight = 0;
@@ -4545,6 +4566,110 @@ void Window::endRunLoop() {
     this->runLoopInitialized = false;
 }
 
+void Window::enableOfflineRendering(const std::string &folder, unsigned fps,
+                                    unsigned frameCount, unsigned samplesPerPixel) {
+    if (runLoopInitialized || folder.empty() || !fps || !samplesPerPixel ||
+        samplesPerPixel > 1048576)
+        throw std::invalid_argument("Offline rendering requires a folder, positive FPS and 1-1048576 samples before run()");
+#ifndef VULKAN
+    throw std::runtime_error("Offline Photon export requires Vulkan");
+#else
+    std::filesystem::create_directories(folder);
+    offlineFolder = folder;
+    offlineSamples = samplesPerPixel;
+    offlineLimit = frameCount;
+    offlineWritten = 0;
+    captureFrameRate = fps;
+    showHostWindow = false;
+#endif
+}
+
+bool Window::renderOfflineFrame(RenderTarget &target) {
+#ifdef VULKAN
+    auto &commands = activeCommandBuffer;
+    auto image = target.texture.texture;
+    if (!image || (image->format != opal::TextureFormat::Rgba16F &&
+                   image->format != opal::TextureFormat::Rgba32F))
+        throw std::runtime_error("Offline rendering needs an HDR scene target");
+    auto number = std::to_string(offlineWritten);
+    number.insert(0, 6 - std::min<size_t>(6, number.size()), '0');
+    const auto file = std::filesystem::path(offlineFolder) / ("frame_" + number + ".bmp");
+    if (std::filesystem::exists(file))
+        throw std::runtime_error("Output already exists: " + file.string());
+    const int w = image->width, h = image->height;
+    pathTracer->resizeOutput(w, h);
+    pathTracer->reconstructed.reset();
+    pathTracer->configure(offlineSamples, pathTracer->maxBounces,
+                          pathTracer->denoisingEnabled, 1, pathTracer->featureFlags, true);
+    pathTracer->resetAccumulation();
+    while (pathTracer->accumulatedSamples < int(offlineSamples)) {
+        const int before = pathTracer->accumulatedSamples;
+        if (!pathTracer->render(commands, image, target.brightTexture.texture))
+            throw std::runtime_error("Photon export failed: " + getPathTracingError());
+        commands->commit();
+        commands->waitForSubmittedWork();
+        if (pathTracer->accumulatedSamples <= before)
+            throw std::runtime_error("Photon accumulation restarted during an offline frame");
+        if (pathTracer->accumulatedSamples < int(offlineSamples))
+            commands->start();
+    }
+    const size_t count = size_t(w) * h;
+    std::vector<float> hdr(count * 4);
+    image->readData(hdr.data());
+    std::vector<unsigned char> rgb(count * 3);
+    std::vector<ColorCorrectionParameters> grades;
+    for (const auto &effect : target.effects) {
+        if (const auto *grade = dynamic_cast<const ColorCorrection *>(effect.get())) {
+            auto params = grade->params;
+            params.exposure = std::exp2(params.exposure);
+            grades.push_back(params);
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        glm::vec3 color(hdr[4*i], hdr[4*i+1], hdr[4*i+2]);
+        for (int c = 0; c < 3; ++c)
+            if (!std::isfinite(color[c]))
+                color[c] = 0.f;
+        for (const auto &grade : grades) {
+            color = (color * grade.exposure - .5f) * grade.contrast + .5f;
+            color += glm::vec3(grade.temperature, grade.tint, 0.f) * .05f;
+            const float luminance = glm::dot(color, glm::vec3(.2126f, .7152f, .0722f));
+            color = glm::max(glm::mix(glm::vec3(luminance), color, grade.saturation),
+                             glm::vec3(0.f));
+        }
+        const glm::mat3 inset(.842479f, .042328f, .042376f,
+                              .078434f, .878469f, .078434f,
+                              .079224f, .079166f, .879143f);
+        const glm::mat3 outset(1.196879f, -.052897f, -.052972f,
+                               -.098021f, 1.151903f, -.098043f,
+                               -.09903f, -.098961f, 1.151074f);
+        color = inset * glm::max(color, glm::vec3(0.f));
+        const auto x = glm::clamp((glm::log2(glm::max(color, glm::vec3(1e-10f))) +
+                                   12.47393f) / 16.5f, 0.f, 1.f);
+        const auto x2 = x * x;
+        const auto x4 = x2 * x2;
+        color = outset * (15.5f*x4*x2 - 40.14f*x4*x + 31.96f*x4 -
+                          6.868f*x2*x + .4298f*x2 + .1191f*x - .00232f);
+        for (int c = 0; c < 3; ++c)
+            rgb[i * 3 + c] = std::lround(255.f * std::clamp(color[c], 0.f, 1.f));
+    }
+    auto surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGB24, rgb.data(), w * 3);
+    const bool saved = surface && SDL_SaveBMP(surface, file.string().c_str());
+    SDL_DestroySurface(surface);
+    if (!saved)
+        throw std::runtime_error("Failed to save " + file.string() + ": " + SDL_GetError());
+    ++offlineWritten;
+    std::cout << "Photon frame " << offlineWritten;
+    if (offlineLimit)
+        std::cout << "/" << offlineLimit << " (" << 100.0 * offlineWritten / offlineLimit << "%)";
+    std::cout << " at " << captureFrameRate << " FPS, " << offlineSamples << " spp" << std::endl;
+    firstFrame = false;
+    return !shouldClose && (!offlineLimit || offlineWritten < offlineLimit);
+#else
+    return false;
+#endif
+}
+
 void Window::run() {
     if (!usePathTracing && !usesDeferred) {
         useDeferredRendering();
@@ -5014,6 +5139,7 @@ void Window::setWindowed(const WindowConfiguration &config) {
     SDL_Window *window = this->windowRef;
     int windowWidth = config.width;
     int windowHeight = config.height;
+    this->captureFrameRate = config.captureFrameRate;
     this->renderScale = std::clamp(config.renderScale, 0.25f, 1.0f);
     this->ssaoRenderScale = std::clamp(config.ssaoScale, 0.25f, 1.0f);
     this->useMultisampling = config.multisampling;
@@ -5126,7 +5252,11 @@ std::string Monitor::getName() const {
     return name != nullptr ? std::string(name) : std::string();
 }
 
-float Window::getTime() { return atlasGetTimeSeconds(); }
+float Window::getTime() {
+    if (isOfflineRendering())
+        return static_cast<float>(offlineWritten) / captureFrameRate;
+    return captureFrameRate ? static_cast<float>(currentFrame) / captureFrameRate : atlasGetTimeSeconds();
+}
 
 bool Window::isKeyActive(Key key) {
     int keyCount = 0;
@@ -5423,7 +5553,13 @@ void Window::renderLightsToShadowMaps(
         this->lastShadowCasterSignature != shadowCasterSignature;
 
     const bool cascaded = camera && hasShadows(directionalLights);
-    const auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+    auto cameraProjection = cascaded ? calculateProjectionMatrix() : glm::mat4(0.0f);
+#ifdef VULKAN
+    if (cascaded && !camera->useOrthographic) {
+        cameraProjection[2][0] -= reconstruction.projectionOffset.x;
+        cameraProjection[2][1] -= reconstruction.projectionOffset.y;
+    }
+#endif
     const auto cameraDirection = camera
         ? Normal3d::fromGlm(glm::normalize(camera->target.toGlm() - camera->position.toGlm()))
         : Normal3d{};
@@ -5493,26 +5629,53 @@ void Window::renderLightsToShadowMaps(
         target->bind();
         commandBuffer->clearDepth(1.0f);
 
-        const auto renderTile = [&](int tile, const ShadowParams &params) {
+        const auto renderTile = [&](int tile, const ShadowParams &params, float minDepth) {
             const int x = (tile % 2) * tileSize;
             const int y = (tile / 2) * tileSize;
-            auto pipeline = opal::Pipeline::create();
-            pipeline->setCullMode(opal::CullMode::None);
-            pipeline->setFrontFace(frontFace);
-            pipeline->enableDepthTest(true);
-            pipeline->enableDepthWrite(true);
-            pipeline->setDepthCompareOp(opal::CompareOp::Less);
-            pipeline->enablePolygonOffset(true);
-            pipeline->setPolygonOffset(1.0f, 1.0f);
-            pipeline = depthProgram.requestPipeline(pipeline);
-            pipeline->setViewport(x, y, tileSize, tileSize);
+            const auto createDepthPipeline = [&](ShaderProgram &program) {
+                auto p = opal::Pipeline::create();
+                p->setCullMode(opal::CullMode::None);
+                p->setFrontFace(frontFace);
+                p->enableDepthTest(true);
+                p->enableDepthWrite(true);
+                p->setDepthCompareOp(opal::CompareOp::Less);
+                p->enablePolygonOffset(true);
+                p->setPolygonOffset(1.0f, 1.0f);
+                p = program.requestPipeline(p);
+                p->setViewport(x, y, tileSize, tileSize);
+                return p;
+            };
+            auto pipeline = createDepthPipeline(depthProgram);
+            std::shared_ptr<opal::Pipeline> masked;
             for (auto *obj : shadowCasters) {
                 if (auto *terrain = dynamic_cast<Terrain *>(obj)) {
                     terrain->renderShadow(commandBuffer, params.lightView, params.lightProjection,
                                           x, y, tileSize, tileSize);
                     continue;
                 }
-                obj->setPipeline(pipeline);
+                auto *mesh = dynamic_cast<CoreObject *>(obj);
+                if (mesh && mesh->instanceShadowDistance > 0.f &&
+                    minDepth > 2.f * mesh->instanceShadowDistance)
+                    continue;
+                auto active = pipeline;
+                if (mesh && mesh->material.alphaCutoff >= 0.f && mesh->useTexture) {
+                    auto color = std::ranges::find(mesh->textures, TextureType::Color, &Texture::type);
+                    if (color != mesh->textures.end() && color->texture) {
+                        if (!maskedDepthProgram.shader)
+                            maskedDepthProgram = ShaderProgram::fromDefaultShaders(
+                                AtlasVertexShader::Depth, AtlasFragmentShader::MaskedDepth);
+                        if (!masked)
+                            masked = createDepthPipeline(maskedDepthProgram);
+                        active = masked;
+                        const auto &m = mesh->material;
+                        active->bindTexture("shadowColor", color->texture, 0, mesh->getId());
+                        active->setUniform2f("mask.scale", m.textureScale[0], m.textureScale[1]);
+                        active->setUniform2f("mask.offset", m.textureOffset[0], m.textureOffset[1]);
+                        active->setUniform1f("mask.cutoff", m.alphaCutoff);
+                        active->setUniform1f("mask.opacity", m.albedo.a);
+                    }
+                }
+                obj->setPipeline(active);
                 obj->setViewMatrix(params.lightView);
                 obj->setProjectionMatrix(params.lightProjection);
                 renderCaster(obj);
@@ -5553,10 +5716,10 @@ void Window::renderLightsToShadowMaps(
                 const auto range = glm::vec4(start, splits[i], fadeOut, end) * depthSpan +
                                    glm::vec4(camera->nearClip);
                 light->shadowCascades[i] = {params, range};
-                renderTile(static_cast<int>(i), params);
+                renderTile(static_cast<int>(i), params, range.x);
             }
         }
-        renderTile(cascaded ? 3 : 0, wholeScene);
+        renderTile(cascaded ? 3 : 0, wholeScene, cascaded ? camera->farClip : 0.f);
         commandBuffer->endPass();
     }
     lastDirectionalShadowProjection = cameraProjection;

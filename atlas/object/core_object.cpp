@@ -674,7 +674,7 @@ void CoreObject::renderUsingProgram(
     const InstancePass *instancePass = nullptr;
     size_t lod = 0;
     if (instanced) {
-        instancePass = &prepareInstanceDraws(projection * view, eye, true);
+        instancePass = &prepareInstanceDraws(projection * view, eye, true, shadowPass);
         if (std::ranges::all_of(instancePass->batches, [](const auto &batch) { return !batch.state; }))
             return;
     } else if (lodDistances[0] > 0.0f) {
@@ -759,9 +759,11 @@ void CoreObject::renderUsingProgram(
     }
 
     this->pipeline->setUniform1i("isInstanced", instanced);
-    if (instanced)
+    if (instanced) {
         this->pipeline->setUniform3f("windField", instanceWind.x, instanceWind.y,
                                     window ? window->getTime() : 0.0f);
+        this->pipeline->setUniform1i("varyFoliageColor", varyFoliageColor);
+    }
     bindSkin(*this->pipeline);
     this->pipeline->setUniformMat4f("model", model);
     this->pipeline->setUniformMat4f("view", view);
@@ -823,6 +825,9 @@ void CoreObject::renderUsingProgram(
                                      material.textureScale[1]);
         this->pipeline->setUniform2f("textureOffset", material.textureOffset[0],
                                      material.textureOffset[1]);
+        if (useDeferredRendering)
+            this->pipeline->setUniform3f("detailNormal", material.detailNormalOffset.x,
+                                         material.detailNormalOffset.y, material.detailNormalScale);
         if (Window::mainWindow != nullptr &&
             Window::mainWindow->getCamera() != nullptr) {
             this->pipeline->setUniform3f(

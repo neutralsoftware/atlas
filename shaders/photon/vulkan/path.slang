@@ -1,5 +1,6 @@
 #include "utils/atmosphericSky.slang"
 #include "photon/global_volume.slang"
+#include "utils/foliage.slang"
 
 static const uint PHOTON_FEATURE_DIRECT_LIGHTING = 1u << 0;
 static const uint PHOTON_FEATURE_SHADOWS = 1u << 1;
@@ -74,7 +75,7 @@ struct Material {
     float3 subsurfaceColor;
     float _pad5;
     float3 subsurfaceRadius;
-    float _pad6;
+    float leafTransmission;
 };
 
 struct VertexData {
@@ -401,13 +402,21 @@ float dispersionIor(float baseIor, float abbeNumber, uint channel) {
     return max(baseIor + offset * max(baseIor - 1.0, 0.0) / abbeNumber, 1.0001);
 }
 
+bool isTranslucentLeaf(SurfaceHit hit) {
+    return hit.material.leafTransmission > .5 &&
+           (sceneData.featureFlags & PHOTON_FEATURE_SUBSURFACE) != 0;
+}
+
 float3 evaluateBRDF(SurfaceHit hit, float3 view, float3 light, float3 radiance,
                     float intensity) {
-    if (dot(hit.geometricNormal, light) <= 0.0) {
-        return 0.0;
-    }
     float3 normal = hit.normal;
     float3 albedo = saturate(hit.material.albedo.xyz);
+    bool leaf = isTranslucentLeaf(hit);
+    float3 through = leaf ? leafBacklight(albedo, normal, view, light) * radiance * intensity
+                          : float3(0.0);
+    if (dot(hit.geometricNormal, light) <= 0.0) {
+        return through;
+    }
     float roughness = clamp(hit.material.roughness, 0.045, 1.0);
     float metallic = saturate(hit.material.metallic);
     float transmission = saturate(hit.material.transmittance);
@@ -455,7 +464,7 @@ float3 evaluateBRDF(SurfaceHit hit, float3 view, float3 light, float3 radiance,
         result += (1.0 - fresnel) * albedo * radiance * intensity *
                   transmission * backLight * forward;
     }
-    return result;
+    return leaf ? .82 * result + through : result;
 }
 
 float4 sampleMaterialTexture(int index, float2 uv) {
@@ -588,9 +597,10 @@ float3 gatherCaustics(SurfaceHit hit) {
     return result;
 }
 
-bool traceOcclusion(float3 origin, float3 direction, float maximumDistance) {
+float traceVisibility(float3 origin, float3 direction, float maximumDistance) {
+    float visibility = 1.0;
     if (maximumDistance <= 0.001) {
-        return false;
+        return visibility;
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -607,12 +617,33 @@ bool traceOcclusion(float3 origin, float3 direction, float maximumDistance) {
             uint primitive = blasPrimitiveOffsets[query.CandidateGeometryIndex()] +
                              query.CandidatePrimitiveIndex();
             Material material = materials[primitiveObjects[primitive]];
-            if (material.isVolume == 0 && material.isDecal == 0.0) {
-                query.CommitNonOpaqueTriangleHit();
+            if (material.isVolume != 0 || material.isDecal != 0.0)
+                continue;
+            float alpha = 1.0;
+            if ((sceneData.featureFlags & PHOTON_FEATURE_ALPHA_TRANSPARENCY) != 0) {
+                alpha = saturate(material.albedo.w);
+                if ((sceneData.featureFlags & PHOTON_FEATURE_MATERIAL_TEXTURES) != 0 &&
+                    (material.albedoTextureIndex >= 0 || material.opacityTextureIndex >= 0)) {
+                    float2 bary = query.CandidateTriangleBarycentrics();
+                    uint base = primitive * 3;
+                    float2 uv = vertices[indices[base]].uv * (1.0 - bary.x - bary.y) +
+                                vertices[indices[base + 1]].uv * bary.x +
+                                vertices[indices[base + 2]].uv * bary.y;
+                    uv = uv * material.textureScale + material.textureOffset;
+                    alpha *= sampleMaterialTexture(material.albedoTextureIndex, uv).w;
+                    if (material.opacityTextureIndex >= 0 &&
+                        material.opacityTextureIndex != material.albedoTextureIndex)
+                        alpha *= sampleMaterialTexture(material.opacityTextureIndex, uv).x;
+                }
             }
+            float transmit = (sceneData.featureFlags & PHOTON_FEATURE_TRANSMISSION) != 0
+                ? saturate(material.transmittance) : 0.0;
+            visibility *= 1.0 - alpha * (1.0 - transmit);
+            if (visibility < 0.001)
+                query.CommitNonOpaqueTriangleHit();
         }
     }
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : visibility;
 }
 
 bool traceVolumeBoundary(float3 origin, float3 direction, uint objectId,
@@ -713,11 +744,11 @@ float3 volumeShadowTransmittance(float3 origin, float3 direction,
 }
 
 float3 lightVisibility(float3 origin, float3 direction, float maximumDistance) {
-    if ((sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0 &&
-        traceOcclusion(origin, direction, maximumDistance)) {
+    float visible = (sceneData.featureFlags & PHOTON_FEATURE_SHADOWS) != 0
+        ? traceVisibility(origin, direction, maximumDistance) : 1.0;
+    if (visible == 0.0)
         return 0.0;
-    }
-    return volumeShadowTransmittance(origin, direction, maximumDistance);
+    return visible * volumeShadowTransmittance(origin, direction, maximumDistance);
 }
 
 SurfaceHit traceSurface(float3 origin, float3 direction, float minimumDistance = 0.001) {
@@ -930,12 +961,11 @@ float3 directLighting(SurfaceHit hit, float3 view) {
     }
     float3 result = 0.0;
     float bias = rayOffsetDistance(hit.position);
-    float3 shadowOrigin = hit.position + hit.geometricNormal * bias;
     if (sceneData.numDirectionalLights > 0) {
         float3 lightDirection =
             safeNormal(-dirLight.direction, float3(0.0, 1.0, 0.0));
         float3 visibility = lightVisibility(
-            shadowOrigin, lightDirection, 1.0e20);
+            offsetRayOrigin(hit, lightDirection), lightDirection, 1.0e20);
         result += evaluateBRDF(hit, view, lightDirection, dirLight.color,
                                dirLight.intensity) *
                   visibility;
@@ -950,7 +980,7 @@ float3 directLighting(SurfaceHit hit, float3 view) {
         }
         float3 lightDirection = delta / distance;
         float3 visibility = lightVisibility(
-            shadowOrigin, lightDirection, distance - 2.0 * bias);
+            offsetRayOrigin(hit, lightDirection), lightDirection, distance - 2.0 * bias);
         float range = max(pointLights[index].range, 1e-4);
         float rangeFade = 1.0 - smoothstep(range * 0.75, range, distance);
         float intensity =
@@ -977,7 +1007,7 @@ float3 directLighting(SurfaceHit hit, float3 view) {
         float intensity =
             spotLights[index].intensity * cone * rangeFade / distanceSquared;
         float3 visibility = lightVisibility(
-            shadowOrigin, lightDirection, distance - 2.0 * bias);
+            offsetRayOrigin(hit, lightDirection), lightDirection, distance - 2.0 * bias);
         result += evaluateBRDF(hit, view, lightDirection,
                                spotLights[index].color, intensity) *
                   visibility;
@@ -1009,7 +1039,7 @@ float3 directLighting(SurfaceHit hit, float3 view) {
         float intensity =
             light.intensity * lightCosine * area / distanceSquared;
         float3 visibility = lightVisibility(
-            shadowOrigin, lightDirection, distance - 2.0 * bias);
+            offsetRayOrigin(hit, lightDirection), lightDirection, distance - 2.0 * bias);
         result +=
             evaluateBRDF(hit, view, lightDirection, light.color, intensity) *
             visibility;
@@ -1326,7 +1356,11 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
             bool entering = hit.frontFace;
             float eta = entering ? 1.0 / ior : ior;
             float3 refracted = refract(direction, hit.normal, eta);
-            if (dot(refracted, refracted) <= 1e-8) {
+            float ratio = (ior - 1.0) / (ior + 1.0);
+            float reflectance = ratio * ratio;
+            float fresnel = reflectance + (1.0 - reflectance) *
+                            pow5(1.0 - saturate(dot(-direction, hit.normal)));
+            if (dot(refracted, refracted) <= 1e-8 || randomValue(state) < fresnel) {
                 direction = reflect(direction, hit.normal);
             } else {
                 direction = safeNormal(refracted, direction);
@@ -1362,13 +1396,19 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
                          saturate(albedo), metallic);
         float3 specular = fresnelSchlick(saturate(dot(view, hit.normal)), f0);
         float3 diffuse = saturate(albedo) * (1.0 - specular) * (1.0 - metallic);
+        float3 transmitted = float3(0.0);
+        if (isTranslucentLeaf(hit)) {
+            diffuse *= .82;
+            transmitted = leafTransmittance(albedo);
+        }
         float specularEnergy = luminance(specular);
-        float diffuseEnergy = luminance(diffuse);
+        float diffuseEnergy = luminance(diffuse + transmitted);
         if (max(specularEnergy, diffuseEnergy) <= 1e-6) {
             break;
         }
         float specularProbability = specularEnergy / (specularEnergy + diffuseEnergy);
         reflectClouds = false;
+        bool throughLeaf = false;
         if (randomValue(state) < specularProbability) {
             float3 reflectedDirection = reflect(direction, hit.normal);
             float roughness = saturate(hit.material.roughness);
@@ -1381,11 +1421,16 @@ float3 samplePath(float3 origin, float3 direction, inout uint state,
             direction = reflectedDirection;
             throughput *= specular / max(specularProbability, 1e-6);
         } else {
-            direction = cosineDirection(hit.normal, state);
-            throughput *= diffuse / max(1.0 - specularProbability, 1e-6);
+            float probability = saturate(luminance(transmitted) / max(diffuseEnergy, 1e-6));
+            if (probability > 0.0)
+                throughLeaf = randomValue(state) < probability;
+            direction = cosineDirection(throughLeaf ? -hit.normal : hit.normal, state);
+            float3 weight = throughLeaf ? transmitted / max(probability, 1e-6)
+                                        : diffuse / max(1.0 - probability, 1e-6);
+            throughput *= weight / max(1.0 - specularProbability, 1e-6);
         }
         throughput *= bounce == 0 ? 1.0 : sceneData.indirectStrength;
-        if (dot(direction, hit.geometricNormal) <= 0.0) {
+        if (dot(direction, hit.geometricNormal) * (throughLeaf ? -1.0 : 1.0) <= 0.0) {
             break;
         }
         origin = offsetRayOrigin(hit, direction);

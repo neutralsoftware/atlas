@@ -9,11 +9,13 @@ struct UBO
     uint isInstanced;
     uint hasSkin;
     float3 windField;
+    uint varyFoliageColor;
 };
 
 struct VertexOutput
 {
     [[vk::location(0)]] float4 outColor : TEXCOORD0;
+    [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
     [[vk::location(3)]] float3 FragPos : TEXCOORD3;
@@ -67,10 +69,22 @@ VertexOutput vertexMain(VertexInput input)
         finalModel = uniforms.model;
     }
     float4 worldPos = mul(position, finalModel);
+    output.outColor = input.aColor;
+    output.vegetationTint = float4(1.0, 1.0, 1.0, 0.0);
     if (uniforms.isInstanced != 0u && any(uniforms.windField.xy != 0.0))
     {
         float2 root = finalModel[3].xz;
         float height = max(worldPos.y - finalModel[3].y, 0.0);
+        if (uniforms.varyFoliageColor != 0u)
+        {
+            float patch = sin(dot(root, float2(.53, .28))) * .5 + sin(dot(root, float2(.17, -.36))) * .5;
+            float age = frac(sin(dot(root, float2(13.13, 35.17))) * 4813.32);
+            float warmth = saturate(.34 + .4 * patch + .42 * age);
+            float base = lerp(.36, 1.0, smoothstep(0.0, .39, height));
+            output.vegetationTint.w = 1.0;
+            output.vegetationTint.xyz = lerp(float3(.65, .79, .84), float3(1.16, 1.01, .62), warmth)
+                                  * (base * (.86 + age * .22));
+        }
         float time = uniforms.windField.z;
         float gust = sin(dot(root, float2(0.39, 0.21)) - time * 1.8);
         float flutter = sin(dot(root, float2(1.7, -0.83)) - time * 4.3);
@@ -82,7 +96,6 @@ VertexOutput vertexMain(VertexInput input)
     output.TexCoord = input.aTexCoord;
     output.textureUvOffsets = input.textureUvOffsets;
     output.aoUvOffset = input.aoUvOffset;
-    output.outColor = input.aColor;
     row_major float4x4 combined = finalModel;
     if (uniforms.hasSkin != 0u)
         combined = mul(skin, finalModel);
@@ -123,6 +136,7 @@ struct UBO
     float2 textureOffset;
     float alphaCutoff;
     float albedoAlpha;
+    float3 detailNormal;
 };
 
 struct MaterialPush
@@ -160,6 +174,7 @@ struct FragmentOutput
 
 struct FragmentInput
 {
+    [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
     [[vk::location(3)]] float3 FragPos : TEXCOORD3;
@@ -459,6 +474,14 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     if (_540 && useNormalMap)
     {
         float3 tangentNormal = (normTexture.xyz * 2.0) - float3(1.0);
+        if (uniforms.detailNormal.z > 0.0)
+        {
+            float2 detailUV = input.TexCoord * uniforms.textureScale * uniforms.detailNormal.z;
+            detailUV = float2(-detailUV.y, detailUV.x) + uniforms.detailNormal.xy;
+            float2 detail = enableTextures(5, uniforms, texture1, detailUV, texture2, texture3,
+                texture4, texture5, texture6, texture7, texture8, texture9, texture10).xy * 2.0 - 1.0;
+            tangentNormal.xy += float2(detail.y, -detail.x) * 0.48;
+        }
         tangentNormal.xy *= normalStrength;
         tangentNormal = normalize(tangentNormal);
         normal = normalize(mul(tangentNormal, TBN));
@@ -524,8 +547,9 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         n = normalize(input.Normal);
     }
-    output.gNormal = float4(n, 1.0);
-    float3 a = clamp(albedoColor, float3(0.0), float3(1.0));
+    bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
+    output.gNormal = float4(n, leaf ? 0.5 : 1.0);
+    float3 a = clamp(albedoColor * input.vegetationTint.xyz, float3(0.0), float3(1.0));
     if (!all(a == a))
     {
         a = float3(0.0);

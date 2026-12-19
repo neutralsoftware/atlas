@@ -440,6 +440,7 @@ enum class AtlasFragmentShader {
     /** @brief Fragment shader implementing screen-space reflections. */
     SSR,
     Decal,
+    MaskedDepth,
 };
 
 /**
