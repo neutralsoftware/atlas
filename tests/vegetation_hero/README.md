@@ -10,6 +10,10 @@ shots, each with its own camera, sun, clouds, fog and grade:
 5. Rolling pasture with scattered rocks and a distant wooded ridge.
 
 Keys `1` to `5` jump between the shots and `F` toggles a free camera.
+The 1080p output defaults to 75% internal resolution with DLSS requested.
+Set `ATLAS_HERO_SCALE=1` for native resolution or `ATLAS_HERO_VALIDATION=1`
+to enable Vulkan validation. The tree models cross-fade into six-triangle
+crowns by 105 metres. The hillside and pasture share a generated steel headframe.
 
 ## Setup
 
@@ -36,7 +40,10 @@ python tests/vegetation_hero/compare.py [output folder]
 
 It renders each shot through the Vulkan SDK screenshot layer, prints the frame
 rate of every shot and writes the renders beside the references in
-`compare.jpg`.
+`compare.jpg`. Set `ATLAS_TEST_BIN` to the directory containing the Release
+executables to skip the launcher. For a separate timing run, launch
+`atlas_test_vegetation_hero` with `ATLAS_HERO_SWEEP=360` and no screenshot
+layer. Each view reports 240 wall-clock frame intervals after warm-up.
 
 ## Attribution
 
