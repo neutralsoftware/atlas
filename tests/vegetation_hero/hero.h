@@ -68,9 +68,10 @@ struct Set {
 };
 
 inline const Set hillside{{500.f, 500.f}, glm::normalize(glm::vec2(-.8f, -.6f))};
-inline const Set brook{{450.f, -450.f}, glm::normalize(glm::vec2(-.3f, -.95f))};
+inline const Set brook{{450.f, -450.f}, glm::normalize(glm::vec2(-.92f, -.39f))};
 inline const Set forest{{-420.f, -560.f}, glm::normalize(glm::vec2(-.85f, -.53f))};
 inline const Set meadow{{150.f, 250.f}, glm::normalize(glm::vec2(-.77f, -.64f))};
+inline const Set pasture{{-400.f, 210.f}, glm::normalize(glm::vec2(.15f, -.99f))};
 inline const glm::vec2 summit{-1250.f, -300.f};
 
 inline glm::vec2 local(const Set &set, glm::vec2 p) {
@@ -95,7 +96,7 @@ inline float streamReach(glm::vec2 p) {
 
 inline float hill(glm::vec2 p) {
     const glm::vec2 center = hillside.origin + left(hillside.forward) * 40.f + hillside.forward * 45.f;
-    return 27.f * bump(p, center, hillside.forward, {95.f, 34.f});
+    return 20.f * bump(p, center, hillside.forward, {95.f, 34.f});
 }
 
 inline float massif(glm::vec2 p) {
@@ -103,7 +104,7 @@ inline float massif(glm::vec2 p) {
     const float body = bump(p, summit + axis * 260.f, axis, {760.f, 230.f});
     const float plateau = smooth(0.f, 1.f, std::pow(body, .55f));
     const float shape = .8f + .2f * ridged(p / 260.f);
-    const float crags = 26.f * ridged(p / 52.f + 3.f) * smooth(.25f, .8f, body);
+    const float crags = 44.f * ridged(p / glm::vec2(36.f, 72.f) + 3.f) * smooth(.25f, .8f, body);
     return 300.f * plateau * shape + crags;
 }
 
@@ -123,6 +124,10 @@ inline float elevation(float x, float z) {
     const glm::vec2 m = local(meadow, p);
     y += zone(p, meadow.origin, 40.f, 160.f) * 5.f * std::tanh(-m.y / 28.f);
     y += zone(p, forest.origin, 80.f, 220.f) * 1.1f * fbm(p / 16.f, 3);
+    const glm::vec2 field = local(pasture, p);
+    const float rolls = 4.2f * std::sin(field.x * .043f + field.y * .019f + 1.65f) +
+                        2.8f * fbm(p / 42.f, 3) - .055f * field.y;
+    y += zone(p, pasture.origin, 145.f, 260.f) * (13.f + rolls);
     const float reach = streamReach(p);
     const float lowland = reach * (1.f - smooth(28.f, 110.f, stream(p)));
     y = glm::mix(y, .62f + .22f * fbm(p / 11.f, 3) + .12f * smooth(3.f, 14.f, stream(p)), lowland);
@@ -143,7 +148,10 @@ inline float clear(glm::vec2 p, const Set &set, float radius) {
 }
 
 inline float rock(glm::vec2 p) {
-    return smooth(.62f, 1.05f, slope(p.x, p.y)) * smooth(45.f, 110.f, massif(p) + hills(p));
+    const float high = smooth(55.f, 115.f, massif(p) + hills(p));
+    if (high == 0.f)
+        return 0.f;
+    return high * smooth(.36f, .72f, slope(p.x, p.y) + .18f * fbm(p / 32.f, 2));
 }
 
 inline float forestFloor(glm::vec2 p) { return zone(p, forest.origin, 160.f, 250.f); }
@@ -152,13 +160,16 @@ inline float woods(glm::vec2 p) {
     float w = smooth(-.2f, .18f, fbm(p / 150.f, 4));
     w = std::max(w, smooth(25.f, 80.f, massif(p) + hills(p)) * smooth(-.5f, -.15f, fbm(p / 60.f + 9.f, 3)));
     const glm::vec2 h = local(hillside, p);
-    const float crest = smooth(.5f, .68f, hill(p) / 27.f) * smooth(-.35f, .1f, fbm(p / 22.f, 2));
-    const float valley = smooth(-48.f, -70.f, h.y) * smooth(-.55f, -.2f, fbm(p / 60.f, 3));
+    const float crest = smooth(.53f, .68f, hill(p) / 20.f + .08f * fbm(p / 22.f, 2));
+    const float valley = smooth(-28.f, -46.f, h.y + 13.f * fbm(p / 37.f, 3));
     w = glm::mix(w, std::max(crest, valley * (h.x > 40.f ? 1.f : 0.f)),
                  zone(p, hillside.origin, 140.f, 230.f));
     const glm::vec2 m = local(meadow, p);
     const float line = smooth(44.f, 50.f, m.x + 16.f * fbm(p / 31.f, 3));
     w = glm::mix(w, line, zone(p, meadow.origin, 220.f, 320.f));
+    const glm::vec2 field = local(pasture, p);
+    const float treeLine = smooth(158.f, 175.f, field.x + 32.f * fbm(p / 64.f, 3));
+    w = glm::mix(w, treeLine, zone(p, pasture.origin, 225.f, 310.f));
     const float banks = smooth(13.f, 22.f, stream(p) + 6.f * fbm(p / 19.f, 2)) *
                         smooth(-.25f, .15f, fbm(p / 41.f, 3));
     w = glm::mix(w, banks, zone(p, brook.origin, 150.f, 240.f) * streamReach(p));
@@ -170,7 +181,7 @@ inline float fringe(glm::vec2 p) {
     const glm::vec2 m = local(meadow, p);
     const float x = m.x + 16.f * fbm(p / 31.f, 3);
     const float band = smooth(34.f, 44.f, x) * (1.f - smooth(56.f, 70.f, x)) * zone(p, meadow.origin, 220.f, 300.f);
-    const float crest = hill(p) / 27.f;
+    const float crest = hill(p) / 20.f;
     const float ridge = smooth(.38f, .5f, crest) * (1.f - smooth(.62f, .75f, crest)) *
                         zone(p, hillside.origin, 140.f, 230.f);
     return std::max({4.f * w * (1.f - w), band, ridge}) * (1.f - rock(p)) * clear(p, hillside, 9.f) *
@@ -187,7 +198,7 @@ inline float meadowland(glm::vec2 p) {
 inline float blossom(glm::vec2 p) {
     const float patch = smooth(-.25f, .35f, fbm(p / 9.f, 3));
     const float near = std::max(zone(p, hillside.origin, 70.f, 140.f), zone(p, meadow.origin, 70.f, 150.f));
-    return meadowland(p) * patch * (.25f + .75f * near);
+    return meadowland(p) * (.1f + .9f * patch) * (.04f + .96f * near);
 }
 
 inline float reeds(glm::vec2 p) {

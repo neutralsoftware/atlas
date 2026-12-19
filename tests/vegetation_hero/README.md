@@ -1,14 +1,15 @@
 # Vegetation Hero
 
-A fixed comparison scene. Four sets on one 3 km terrain recreate four reference
+A fixed comparison scene. Five sets on one 3 km terrain recreate five reference
 shots, each with its own camera, sun, clouds, fog and grade:
 
 1. Overcast hillside meadow under a wooded crest, misty hills beyond.
 2. A narrow sunlit brook between grassy banks.
 3. A dappled forest floor with birches and scanned trunks.
 4. A flowering meadow, a tree line and a forested mountain under cumulus.
+5. Rolling pasture with scattered rocks and a distant wooded ridge.
 
-Keys `1` to `4` jump between the shots and `F` toggles a free camera.
+Keys `1` to `5` jump between the shots and `F` toggles a free camera.
 
 ## Setup
 
@@ -20,10 +21,10 @@ python tests/VegetationFlagship/woodland.py
 python tests/VegetationFlagship/verdant.py
 python tests/VegetationFlagship/broadleaf.py
 python tests/VegetationFlagship/crowns.py
-python tests/vegetation_hero/hero.py [reference_1 reference_2 reference_3 reference_4]
+python tests/vegetation_hero/hero.py [reference_1 reference_2 reference_3 reference_4 reference_5]
 ```
 
-Passing the four reference images copies them to
+Passing the five reference images copies them to
 `tests/resources/private/vegetation_hero`. Everything large stays in
 `tests/resources/private`.
 
