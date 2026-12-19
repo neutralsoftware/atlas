@@ -104,3 +104,29 @@ def prepare(name):
 
 for name in variants:
     prepare(name)
+
+
+def canopy():
+    diffuse = root / "forest_canopy_Diffuse.jpg"
+    if diffuse.exists():
+        return
+    crowns = root / "forest_canopy_height.png"
+    subprocess.run(["magick", "-size", "1024x1024", "xc:gray", "-seed", "71", "+noise", "Random",
+                    "-colorspace", "Gray", "-virtual-pixel", "tile", "-blur", "0x11", "-auto-level",
+                    "(", "-size", "1024x1024", "xc:gray", "-seed", "29", "+noise", "Random", "-colorspace", "Gray",
+                    "-virtual-pixel", "tile", "-blur", "0x2.5", "-auto-level", ")",
+                    "-compose", "Blend", "-define", "compose:args=24", "-composite",
+                    "-level", "28%,86%", "-gamma", "1.25", str(crowns)], check=True)
+    subprocess.run(["magick", str(crowns), "-colorspace", "sRGB", "-type", "TrueColor",
+                    "(", "-size", "1x128", "gradient:rgb(6,16,7)-rgb(32,62,21)",
+                    "-size", "1x128", "gradient:rgb(32,62,21)-rgb(92,122,42)", "-append", ")",
+                    "-clut", "-quality", "92", str(diffuse)], check=True)
+    subprocess.run(["magick", "-size", "16x16", "xc:rgb(128,128,255)", str(root / "forest_canopy_nor_gl.jpg")],
+                   check=True)
+    subprocess.run(["magick", str(crowns), "-negate", "-level", "0%,40%", "+level", "70%,96%",
+                    str(root / "forest_canopy_Rough.jpg")], check=True)
+    crowns.unlink()
+
+
+canopy()
+

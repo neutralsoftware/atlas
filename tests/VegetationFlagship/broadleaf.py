@@ -7,7 +7,7 @@ from pathlib import Path
 import fast_simplification
 import numpy as np
 
-from cutout import tidy
+from cutout import crown_occlusion, tidy
 
 root = Path(__file__).resolve().parents[1] / "resources/private/woodland"
 source = root / "realistic_trees.glb"
@@ -165,6 +165,8 @@ def save(name, parts, materials, images):
     for material, (positions, normals, coords, faces) in enumerate(parts):
         attributes = dict(POSITION=store(positions, "VEC3", 5126), NORMAL=store(normals, "VEC3", 5126),
                           TEXCOORD_0=store(coords, "VEC2", 5126))
+        if materials[material].get("alphaMode") == "MASK":
+            attributes["COLOR_0"] = store(np.array(crown_occlusion(positions.tolist())), "VEC4", 5126)
         indices = store(faces.reshape(-1, 1).astype(np.uint32), "SCALAR", 5125)
         primitives.append(dict(attributes=attributes, material=material, indices=indices))
     result = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0)],
@@ -193,6 +195,6 @@ materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(i
                                             roughnessFactor=.62),
                   normalTexture=dict(index=3, scale=.55))]
 images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
-for name, trunk, crown, target, keep in (("broadleaf_a", range(0, 5), range(5, 14), 30000, .12),
-                                         ("broadleaf_b", range(14, 17), range(17, 23), 22000, .14)):
-    save(name, [bark(trunk, target), leaves(crown, keep, .78 / np.sqrt(keep))], materials, images)
+for name, trunk, crown, target, keep in (("broadleaf_a", range(0, 5), range(5, 14), 30000, .3),
+                                         ("broadleaf_b", range(14, 17), range(17, 23), 22000, .32)):
+    save(name, [bark(trunk, target), leaves(crown, keep, min(.66 / np.sqrt(keep), 1.25))], materials, images)

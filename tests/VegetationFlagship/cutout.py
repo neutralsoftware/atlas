@@ -14,3 +14,20 @@ def tidy(path):
     fill = "rgb({})".format(",".join(str(round(255 * min(c / max(coverage, 1e-4), 1))) for c in color))
     subprocess.run(["magick", path, "-channel", "A", "-level", "38%,62%", "+channel", "-background", fill,
                     "-alpha", "background", "-strip", "PNG32:" + path], check=True)
+
+
+def crown_occlusion(positions):
+    axes = [sorted(p[i] for p in positions) for i in range(3)]
+    low = [axis[int(.05 * (len(axis) - 1))] for axis in axes]
+    high = [axis[int(.95 * (len(axis) - 1))] for axis in axes]
+    center = [(a + b) / 2 for a, b in zip(low, high)]
+    reach = [max((b - a) / 2, 1e-3) for a, b in zip(low, high)]
+    span = max(high[1] - low[1], 1e-3)
+    shades = []
+    for p in positions:
+        radius = sum(((p[i] - center[i]) / reach[i]) ** 2 for i in range(3)) ** .5
+        openness = min(max((radius - .1) / .9, 0), 1)
+        height = min(max((p[1] - low[1]) / span, 0), 1)
+        shade = (.2 + .8 * openness ** 1.4) * (.72 + .28 * height)
+        shades.append((shade, shade, shade, 1.0))
+    return shades
