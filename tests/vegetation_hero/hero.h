@@ -125,8 +125,8 @@ inline float elevation(float x, float z) {
     y += zone(p, meadow.origin, 40.f, 160.f) * 5.f * std::tanh(-m.y / 28.f);
     y += zone(p, forest.origin, 80.f, 220.f) * 1.1f * fbm(p / 16.f, 3);
     const glm::vec2 field = local(pasture, p);
-    const float rolls = 4.2f * std::sin(field.x * .043f + field.y * .019f + 1.65f) +
-                        2.8f * fbm(p / 42.f, 3) - .055f * field.y;
+    const float rolls = 5.1f * std::sin(field.x * .043f + field.y * .019f + 1.65f) +
+                        3.8f * fbm(p / 42.f, 3) - .079f * field.y;
     y += zone(p, pasture.origin, 145.f, 260.f) * (13.f + rolls);
     const float reach = streamReach(p);
     const float lowland = reach * (1.f - smooth(28.f, 110.f, stream(p)));

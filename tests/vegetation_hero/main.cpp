@@ -26,20 +26,20 @@ class HeroScene : public Scene {
     };
 
     static inline const std::array<Shot, 5> shots{{
-        {Key::Key1, &hero::hillside, {-11.f, -3.f}, 1.48f, -3.f, 13.f, 60.f, 13.2f, 5.f, .99f, .88f, .93f,
-         .00042f, .0003f, {6.f, 6.f, 6.f, 1.f}, .32f, {.93f, .96f, 1.f, 1.f}, .54f, 4.f, 2.1f, 1.13f,
+        {Key::Key1, &hero::hillside, {-11.f, -3.f}, 1.48f, -3.f, 16.f, 60.f, 13.2f, 5.f, .99f, .88f, .93f,
+         .00019f, .0001f, {8.f, 8.f, 8.f, 1.f}, .32f, {.93f, .96f, 1.f, 1.f}, .54f, 4.f, 2.1f, 1.13f,
          1.12f},
-        {Key::Key2, &hero::brook, {0.f, 2.65f}, 1.17f, 2.f, -20.f, 56.f, 14.4f, 8.5f, .16f, 1.1f, .16f,
-         .0004f, .01f, {.62f, .74f, .9f, 1.f}, .55f, {1.f, .93f, .78f, 1.f}, 1.8f, 1.5f, .61f, 1.1f,
+        {Key::Key2, &hero::brook, {0.f, 2.65f}, 1.1f, 2.f, -18.f, 56.f, 14.4f, 8.5f, .16f, 1.1f, .16f,
+         .0004f, .01f, {.62f, .74f, .9f, 1.f}, .55f, {1.f, .93f, .78f, 1.f}, 1.8f, 1.5f, .44f, 1.12f,
          1.08f},
         {Key::Key3, &hero::forest, {0.f, 0.f}, 1.62f, 4.f, -5.f, 68.f, 14.45f, 10.f, .32f, 1.1f, .16f,
-         .0007f, .01f, {.78f, .8f, .65f, 1.f}, .91f, {1.f, .9f, .63f, 1.f}, 1.8f, 1.3f, .61f, 1.045f,
+         .0007f, .01f, {.78f, .8f, .65f, 1.f}, .91f, {1.f, .9f, .63f, 1.f}, 1.8f, 1.3f, .48f, 1.045f,
          1.f},
         {Key::Key4, &hero::meadow, {0.f, 0.f}, 1.45f, 7.f, 17.5f, 55.f, 9.4f, 10.f, .71f, 1.85f, .19f,
-         .00032f, .0028f, {.51f, .88f, 1.55f, 1.f}, .38f, {1.f, .94f, .82f, 1.f}, 1.2f, 1.5f, .68f, 1.12f,
-         1.18f},
+         .00032f, .0028f, {.51f, .88f, 1.55f, 1.f}, .38f, {1.f, .94f, .82f, 1.f}, 1.2f, 1.5f, .69f, 1.12f,
+         1.03f},
         {Key::Key5, &hero::pasture, {0.f, 0.f}, 3.2f, 0.f, -4.f, 55.f, 9.7f, 9.6f, .56f, 1.65f, .24f,
-         .00046f, .002f, {.72f, 1.04f, 1.68f, 1.f}, .46f, {1.f, .96f, .84f, 1.f}, 1.4f, 1.6f, 1.23f, 1.14f,
+         .00046f, .002f, {.72f, 1.04f, 1.68f, 1.f}, .46f, {1.f, .96f, .84f, 1.f}, 1.4f, 1.6f, .98f, 1.16f,
          1.15f},
     }};
 
@@ -203,10 +203,10 @@ class HeroScene : public Scene {
             scatter("park_trunk_" + std::to_string(i), .003f, 70, {1.05f, 1.35f}, {.6f, 600}, 4000, {18, 40}, 0.f,
                     70.f, false, -.12f, [](glm::vec2 p) { return hero::forestFloor(p) * hero::clear(p, hero::forest, 6.f); },
                     0, 0.f, true);
-        scatter("grass.obj", 5.5f, 35, {.39f, .69f}, {.03f, 600}, 160000, {11, 24}, .13f, 0.f, true, 0,
+        scatter("grass.obj", 8.5f, 37, {.49f, .85f}, {.03f, 600}, 160000, {11, 24}, .13f, 0.f, true, 0,
                 meadowland);
         variants("grass_medium_02", 3, .82f, 29, {.84f, 1.32f}, {10, 21}, .16f, 0.f, -.02f, meadowland);
-        variants("celandine_01", 3, 1.15f, 26, {2.35f, 3.25f}, {11, 22}, .12f, 0.f, -.01f, blossom);
+        variants("celandine_01", 3, 2.15f, 28, {2.65f, 3.55f}, {11, 22}, .12f, 0.f, -.01f, blossom);
         variants("dandelion_01", 3, .5f, 34, {1.5f, 2.3f}, {10, 20}, .1f, 0.f, -.01f, blossom);
         scatter("daisy.obj", 1.4f, 48, {.6f, 1.1f}, {.03f, 600}, 30000, {14, 30}, .17f, 0.f, true, 0, blossom);
         scatter("rushes", 1.58f, 34, {.86f, 1.48f}, {-.3f, 2.f}, 30000, {7, 16}, .07f, 18.f, false, 0, reeds);
@@ -327,9 +327,9 @@ class HeroScene : public Scene {
                 model.setPosition({p.x, hero::elevation(p.x, p.y), p.y});
                 window.addObject(&model);
             };
-            place(0, hero::hillside, 365.f, -145.f, .92f);
+            place(0, hero::hillside, 198.f, -56.f, .78f);
             place(1, hero::pasture, 530.f, 245.f, .8f);
-            place(2, hero::pasture, 440.f, 0.f, .83f);
+            place(2, hero::pasture, 407.f, -12.f, 1.14f);
             place(3, hero::pasture, 308.f, -252.f, .89f);
         }
     }
@@ -405,6 +405,8 @@ class HeroScene : public Scene {
             if (sweepFrame % sweepLength == 0)
                 select(index);
             const int local = sweepFrame++ % sweepLength;
+            if (local == 60)
+                std::cout << "Active upscaler " << int(window.getActiveUpscaler()) << std::endl;
             if (local == 0)
                 frames = 0;
             if (local >= sweepLength - int(times.size()) - 5 && local < sweepLength - 4)
@@ -430,7 +432,7 @@ int main() {
     settings.title = "Atlas | Vegetation Hero";
     settings.width = 1920;
     settings.height = 1080;
-    settings.renderScale = .75f;
+    settings.renderScale = 1.f;
     if (const auto scale = std::getenv("ATLAS_HERO_SCALE"))
         settings.renderScale = std::clamp(std::strtof(scale, nullptr), .5f, 1.f);
     settings.ssaoScale = .4f;
