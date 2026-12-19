@@ -150,10 +150,23 @@ class MainScene : public Scene {
         return valley::canopy(p.x, p.y) * std::clamp(patch, 0.f, 1.f);
     }
 
+    static float brookClearance(glm::vec2 p) {
+        float distance = 10.f;
+        for (const auto &v : views) {
+            if (v.key != Key::Key3 && v.key != Key::Key7 && v.key != Key::Key8)
+                continue;
+            const auto travel = glm::normalize(glm::vec2(v.dx, v.dz));
+            const auto delta = p - glm::vec2(v.x, v.z);
+            const auto along = std::clamp(glm::dot(delta, travel), -.6f, .6f);
+            distance = std::min(distance, glm::length(delta - along * travel));
+        }
+        return glm::smoothstep(.72f, 1.36f, distance);
+    }
+
     static float flowers(glm::vec2 p) {
         float patch = .46f + .34f * std::sin(p.x * .68f + p.y * .41f) +
                       .29f * std::cos(p.y * .82f - p.x * .27f);
-        return grassland(p) * std::clamp(patch, 0.f, 1.f);
+        return grassland(p) * brookClearance(p) * std::clamp(patch, 0.f, 1.f);
     }
 
     void populate(bool detailed) {
@@ -244,12 +257,18 @@ class MainScene : public Scene {
         scatter("grass_medium_01_single", 2, 24, {1, 2.45f}, {-.12f, 118}, 6200,
                 {7, 16}, .19f, false, true, 0, grassland);
         scatter("grass_medium_01_single", 4.4f, 27, {.84f, 2.48f}, {-.04f, 2.4f},
-                36000, {8, 17}, .16f, false, false, -.04f, nullptr);
+                36000, {8, 17}, .16f, false, false, -.04f, brookClearance);
         scatter("rock_moss_set_01_single", .006f, 140, {.25f, 1.36f},
                 {-1.25f, 260}, 670, {17, 53}, 0, true, true, -.11f,
                 clearOfCamera);
         scatter("rock_09_single", .3f, 15, {.7f, 3.5f}, {-2.f, 137}, 2400,
                 {3, 7}, 0, false, true, -.01f, nullptr);
+        scatter("rock_09_single", 2.8f, 27, {.65f, 2.7f}, {-.28f, .45f}, 15000,
+                {6, 14}, 0, true, true, -.05f, [](glm::vec2 p) {
+                    const float distance = std::abs(p.x - valley::brook(p.y));
+                    return (1.f - glm::smoothstep(2.f, 3.6f, distance)) *
+                           glm::smoothstep(.26f, .65f, valley::noise(p.x * .8f, p.y * .8f));
+                });
         scatter("tree_stump_01_single", .006f, 48, {.55f, 1.19f}, {.36f, 150},
                 100, {8, 21}, 0, true, true, -.06f, woodland);
         scatter("dead_tree_trunk_02_single", .0028f, 56, {.68f, 1.21f},
@@ -267,11 +286,11 @@ class MainScene : public Scene {
                 {3, 7}, 0, true, true, -.028f, nullptr);
         if (std::filesystem::exists(std::filesystem::path(TEST_PATH) /
                                     "resources" / assets / "rushes.gltf"))
-            scatter("rushes", 1.15f, 32, {.76f, 1.34f}, {-.18f, .84f}, 4200,
+            scatter("rushes", 1.65f, 32, {.92f, 1.67f}, {-.18f, .84f}, 4200,
                     {6, 14}, .07f, true, false, 0, [](glm::vec2 p) {
                         float clump = std::sin(.92f * p.x + 1.51f * p.y) +
                                       .71f * std::cos(2.26f * p.x - .73f * p.y);
-                        return glm::smoothstep(-.46f, .32f, clump);
+                        return brookClearance(p) * glm::smoothstep(-.46f, .32f, clump);
                     });
         const auto pack = std::filesystem::path(TEST_PATH) / "resources" / assets;
         if (std::filesystem::exists(pack / "spreading_oak.gltf"))
@@ -634,7 +653,7 @@ class MainScene : public Scene {
             }
             if (reel && index)
                 track(views[index - 1],
-                      (sweepFrame % sweepLength - 135.f) / 180.f);
+                      (sweepFrame % sweepLength - 133.5f) / 179.f);
             ++sweepFrame;
         }
         for (const auto &v : views)

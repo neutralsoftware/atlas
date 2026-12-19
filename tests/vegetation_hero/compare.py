@@ -10,7 +10,9 @@ references = root / "tests/resources/private/vegetation_hero"
 output = Path(sys.argv[1] if len(sys.argv) > 1 else root / "tests/resources/private/vegetation_hero/compare").resolve()
 length = 360
 frames = [length * shot + length - 12 for shot in range(5)]
-for tool in ("just", "magick"):
+binary = os.getenv("ATLAS_TEST_BIN")
+command = [str(Path(binary).resolve() / ("atlas_test_vegetation_hero" + (".exe" if os.name == "nt" else "")))] if binary else ["just", "run", "vegetation_hero"]
+for tool in (command[0], "magick"):
     if not shutil.which(tool):
         raise RuntimeError(f"Missing {tool}")
 output.mkdir(parents=True, exist_ok=True)
@@ -19,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix="atlas-vegetation-hero-") as directory:
     env = dict(os.environ, ATLAS_TEST_RELEASE="1", ATLAS_HERO_SWEEP=str(length),
                VK_INSTANCE_LAYERS="VK_LAYER_LUNARG_screenshot", VK_SCREENSHOT_DIR=directory,
                VK_SCREENSHOT_FRAMES=",".join(map(str, frames)))
-    result = subprocess.run(["just", "run", "vegetation_hero"], cwd=root, env=env, check=True,
+    result = subprocess.run(command, cwd=root, env=env, check=True,
                             capture_output=True, text=True)
     print("\n".join(line for line in result.stdout.splitlines() if line.startswith("Shot")))
     rows = []
