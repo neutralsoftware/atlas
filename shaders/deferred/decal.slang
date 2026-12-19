@@ -34,7 +34,10 @@ struct VertexOutput {
 VertexOutput vertexMain(VertexInput input) {
     row_major float4x4 model = uniforms.model;
     if (uniforms.isInstanced != 0 && abs(input.instance3.w) > 0.5)
+    {
         model = float4x4(input.instance0, input.instance1, input.instance2, input.instance3);
+        model[0].w = 0.0;
+    }
     row_major float4x4 skin = skinMatrix(input.joints, input.weights, uniforms.hasSkin);
     row_major float4x4 transform = mul(skin, model);
     float4 world = mul(float4(input.position, 1.0), transform);

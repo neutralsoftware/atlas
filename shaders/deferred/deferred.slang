@@ -24,6 +24,7 @@ struct VertexOutput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
+    [[vk::location(10)]] nointerpolation float2 dissolve : TEXCOORD10;
     float4 gl_Position : SV_Position;
 };
 
@@ -58,6 +59,8 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
+    output.dissolve = float2(uniforms.isInstanced != 0u ? instanceModel[0].w : 0.0, fmod(floor(uniforms.windField.z * 60.0), 64.0));
+    instanceModel[0].w = 0.0;
     row_major float4x4 finalModel;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)
@@ -183,6 +186,7 @@ struct FragmentInput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
+    [[vk::location(10)]] nointerpolation float2 dissolve : TEXCOORD10;
 };
 
 float4 sampleTextureAt(int  textureIndex, float2  uv, Sampler2D texture1, Sampler2D texture2, Sampler2D texture3, Sampler2D texture4, Sampler2D texture5, Sampler2D texture6, Sampler2D texture7, Sampler2D texture8, Sampler2D texture9, Sampler2D texture10)
@@ -409,6 +413,13 @@ float4 enableTextures(int  type, UBO  uniforms, Sampler2D texture1, float2 texCo
 FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position)
 {
     FragmentOutput output = {};
+    if (input.dissolve.x > 0.0)
+    {
+        float2 cell = floor(gl_FragCoord.xy) + float2(5.588238, 5.588238) * input.dissolve.y;
+        float noise = frac(52.9829189 * frac(dot(cell, float2(0.06711056, 0.00583715))));
+        if (input.dissolve.x <= 1.0 ? noise < input.dissolve.x : noise >= input.dissolve.x - 1.0)
+            discard;
+    }
     row_major float3x3 TBN = {};
     TBN[0] = input.TBN_0;
     TBN[1] = input.TBN_1;
@@ -438,7 +449,12 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         baseColor *= sampledColor;
     if (uniforms.alphaCutoff >= 0.0)
     {
-        if (baseColor.a * uniforms.albedoAlpha < uniforms.alphaCutoff)
+        float2 texel = texCoord * 2048.0;
+        float2 du = ddx(texel);
+        float2 dv = ddy(texel);
+        float mip = max(0.0, 0.5 * log2(max(max(dot(du, du), dot(dv, dv)), 1e-8)));
+        float coverage = baseColor.a * uniforms.albedoAlpha * (1.0 + mip * 0.3);
+        if (coverage < uniforms.alphaCutoff)
             discard;
     }
     else

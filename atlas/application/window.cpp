@@ -2250,7 +2250,7 @@ bool Window::stepFrame() {
                                   screenTarget) == preferenceRenderables.end())
         screenTarget = nullptr;
     const bool upscaleDeferred = screenTarget && usesDeferred && !usePathTracing &&
-        !camera->useOrthographic && getRenderScale() < 1.f && opal::SuperResolution::available();
+        !camera->useOrthographic && getRenderScale() <= 1.f && opal::SuperResolution::available();
     if (upscaleDeferred && deferredUpscaler != opal::Reconstruction::None) {
         auto &r = reconstruction;
         const auto current = calculateProjectionMatrix() * camera->calculateViewMatrix();
@@ -5035,7 +5035,7 @@ void Window::reconstructDeferred(opal::CommandBuffer &commands, RenderTarget &ta
     const int w = target.getWidth(), h = target.getHeight();
     int dw = 0, dh = 0;
     queryDrawableSizeInPixels(&dw, &dh);
-    if (dw <= w || dh <= h || !target.depthTexture.texture) {
+    if (dw < w || dh < h || !target.depthTexture.texture) {
         deferredUpscaler = opal::Reconstruction::None;
         return;
     }
@@ -5560,6 +5560,9 @@ void Window::renderLightsToShadowMaps(
         cameraProjection[2][1] -= reconstruction.projectionOffset.y;
     }
 #endif
+    auto stableProjection = cameraProjection;
+    stableProjection[2][0] = 0.0f;
+    stableProjection[2][1] = 0.0f;
     const auto cameraDirection = camera
         ? Normal3d::fromGlm(glm::normalize(camera->target.toGlm() - camera->position.toGlm()))
         : Normal3d{};
@@ -5567,7 +5570,7 @@ void Window::renderLightsToShadowMaps(
         (!lastShadowCameraPosition || !lastShadowCameraDirection ||
          glm::distance(lastShadowCameraPosition->toGlm(), camera->position.toGlm()) > 0.1f ||
          glm::distance(lastShadowCameraDirection->toGlm(), cameraDirection.toGlm()) > 0.005f ||
-         lastDirectionalShadowProjection != cameraProjection);
+         lastDirectionalShadowProjection != stableProjection);
     if (lightsChanged || castersMoved || shadowCameraChanged) {
         this->shadowMapsDirty = true;
     }
@@ -5722,7 +5725,7 @@ void Window::renderLightsToShadowMaps(
         renderTile(cascaded ? 3 : 0, wholeScene, cascaded ? camera->farClip : 0.f);
         commandBuffer->endPass();
     }
-    lastDirectionalShadowProjection = cameraProjection;
+    lastDirectionalShadowProjection = stableProjection;
 
     std::shared_ptr<opal::Pipeline> spotlightsPipeline =
         opal::Pipeline::create();
