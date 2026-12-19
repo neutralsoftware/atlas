@@ -24,7 +24,7 @@ struct VertexOutput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
-    [[vk::location(10)]] nointerpolation float2 dissolve : TEXCOORD10;
+    [[vk::location(10)]] nointerpolation float dissolve : TEXCOORD10;
     float4 gl_Position : SV_Position;
 };
 
@@ -59,7 +59,7 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
-    output.dissolve = float2(uniforms.isInstanced != 0u ? instanceModel[0].w : 0.0, fmod(floor(uniforms.windField.z * 60.0), 64.0));
+    output.dissolve = uniforms.isInstanced != 0u ? instanceModel[0].w : 0.0;
     instanceModel[0].w = 0.0;
     row_major float4x4 finalModel;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
@@ -187,7 +187,7 @@ struct FragmentInput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
-    [[vk::location(10)]] nointerpolation float2 dissolve : TEXCOORD10;
+    [[vk::location(10)]] nointerpolation float dissolve : TEXCOORD10;
 };
 
 float4 sampleTextureAt(int  textureIndex, float2  uv, Sampler2D texture1, Sampler2D texture2, Sampler2D texture3, Sampler2D texture4, Sampler2D texture5, Sampler2D texture6, Sampler2D texture7, Sampler2D texture8, Sampler2D texture9, Sampler2D texture10)
@@ -414,11 +414,11 @@ float4 enableTextures(int  type, UBO  uniforms, Sampler2D texture1, float2 texCo
 FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position)
 {
     FragmentOutput output = {};
-    if (input.dissolve.x > 0.0)
+    if (input.dissolve > 0.0)
     {
-        float2 cell = floor(gl_FragCoord.xy) + float2(5.588238, 5.588238) * input.dissolve.y;
+        float2 cell = floor(gl_FragCoord.xy);
         float noise = frac(52.9829189 * frac(dot(cell, float2(0.06711056, 0.00583715))));
-        if (input.dissolve.x <= 1.0 ? noise < input.dissolve.x : noise >= input.dissolve.x - 1.0)
+        if (input.dissolve <= 1.0 ? noise < input.dissolve : noise >= input.dissolve - 1.0)
             discard;
     }
     row_major float3x3 TBN = {};
