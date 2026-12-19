@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 references = root / "tests/resources/private/vegetation_hero"
 output = Path(sys.argv[1] if len(sys.argv) > 1 else root / "tests/resources/private/vegetation_hero/compare").resolve()
 length = 360
-frames = [length * shot + length - 12 for shot in range(4)]
+frames = [length * shot + length - 12 for shot in range(5)]
 for tool in ("just", "magick"):
     if not shutil.which(tool):
         raise RuntimeError(f"Missing {tool}")
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="atlas-vegetation-hero-") as directory:
         reference = next(references.glob(f"reference_{shot}.*"), None)
         row = output / f"compare_{shot}.jpg"
         sources = [str(output / f"shot_{shot}.png")] + ([str(reference)] if reference else [])
-        subprocess.run(["magick", *sum([[s, "-resize", "960x540!"] for s in sources], []), "+append",
+        subprocess.run(["magick", *sum([["(", s, "-resize", "960x540", "-gravity", "center", "-extent", "960x540", ")"] for s in sources], []), "+append",
                         "-quality", "90", str(row)], check=True)
         rows.append(str(row))
     subprocess.run(["magick", *rows, "-append", "-quality", "88", str(output / "compare.jpg")], check=True)

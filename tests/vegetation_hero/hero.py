@@ -162,7 +162,7 @@ def park_trunks():
     owner = labels[f[:, 0]]
     groups, counts = np.unique(owner, return_counts=True)
     materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                                           baseColorFactor=[1.3, 1.24, 1.16, 1], roughnessFactor=.92),
+                                                           baseColorFactor=[1., .81, .55, 1], roughnessFactor=.92),
                       occlusionTexture=dict(index=1), normalTexture=dict(index=2, scale=1))]
     images = ["park_trunks_diff.jpg", "park_trunks_orm.png", "park_trunks_nor_gl.jpg"]
     kept = 0
@@ -212,7 +212,7 @@ def dense_broadleaf():
     images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
     if not (root / "broadleaf_3.png").exists():
         broadleaf.main()
-    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.3, .42, .24, 1]
+    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.16, .225, .15, 1]
     materials[0]["pbrMetallicRoughness"]["baseColorFactor"] = [.6, .5, .4, 1]
     for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .55, 42000),
                                            ("broadleaf_dense_b", range(14, 17), range(17, 23), .58, 42000),
@@ -227,7 +227,7 @@ def dense_broadleaf():
 def references():
     target = root.parent / "vegetation_hero"
     target.mkdir(exist_ok=True)
-    for i, path in enumerate(sys.argv[1:5], 1):
+    for i, path in enumerate(sys.argv[1:6], 1):
         shutil.copyfile(path, target / f"reference_{i}{Path(path).suffix}")
 
 
