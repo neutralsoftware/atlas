@@ -204,18 +204,28 @@ class MainScene : public Scene {
             return;
         const auto realistic = std::filesystem::exists(
             std::filesystem::path(TEST_PATH) / "resources" / assets / "broadleaf_b.gltf");
-        const float handoff = realistic ? 72.f : 0.f;
-        scatter("grove", .02f, 520, {.78f, 1.38f}, {1.1f, 320}, 200000,
-                realistic ? glm::vec2(70, 150) : glm::vec2(32, 94), .011f, true, false, -.14f,
-                woodland, 7001, handoff);
-        scatter("alder", .015f, 290, {.62f, 1.3f}, {.35f, 73}, 200000,
-                realistic ? glm::vec2(64, 130) : glm::vec2(27, 74), .016f, true, false, -.1f,
-                woodland, 7002, handoff);
+        const auto crowns = std::filesystem::path(TEST_PATH) / "resources" / assets;
+        const bool baked = realistic && std::filesystem::exists(crowns / "crown_a.gltf") &&
+                           std::filesystem::exists(crowns / "crown_b.gltf");
+        const float handoff = baked ? 52.f : realistic ? 72.f : 0.f;
+        if (baked) {
+            scatter("crown_a", .02f, 620, {1.34f, 2.36f}, {1.1f, 320}, 200000,
+                    {180, 370}, .008f, true, false, -.14f, woodland, 7001, handoff);
+            scatter("crown_b", .015f, 460, {.73f, 1.53f}, {.35f, 73}, 200000,
+                    {150, 300}, .011f, true, false, -.1f, woodland, 7002, handoff);
+        } else {
+            scatter("grove", .02f, 520, {.78f, 1.38f}, {1.1f, 320}, 200000,
+                    realistic ? glm::vec2(70, 150) : glm::vec2(32, 94), .011f, true, false, -.14f,
+                    woodland, 7001, handoff);
+            scatter("alder", .015f, 290, {.62f, 1.3f}, {.35f, 73}, 200000,
+                    realistic ? glm::vec2(64, 130) : glm::vec2(27, 74), .016f, true, false, -.1f,
+                    woodland, 7002, handoff);
+        }
         if (realistic) {
             scatter("broadleaf_a", .02f, handoff, {1.34f, 2.36f}, {1.1f, 320}, 200000,
-                    {22, 44}, .008f, true, false, -.14f, woodland, 7001, 0.f, true);
+                    {17, 32}, .008f, true, false, -.14f, woodland, 7001, 0.f, true);
             scatter("broadleaf_b", .015f, handoff, {.73f, 1.53f}, {.35f, 73}, 200000,
-                    {20, 40}, .011f, true, false, -.1f, woodland, 7002, 0.f, true);
+                    {16, 31}, .011f, true, false, -.1f, woodland, 7002, 0.f, true);
         }
         scatter("fir", .013f, 420, {.8f, 1.51f}, {10, 265}, 22000, {38, 115},
                 .009f, true, false, -.24f, woodland);

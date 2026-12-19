@@ -162,24 +162,26 @@ class HeroScene : public Scene {
                    hero::clear(p, hero::brook, .5f);
         };
         const auto edge = [](glm::vec2 p) { return hero::fringe(p); };
-        const float near = 70.f, middle = 220.f, far = 560.f;
-        scatter("grove", .005f, 1700, {1.8f, 2.6f}, {.6f, 600}, 90000, {300, 600}, .009f, 0.f, false, -.2f,
-                woods, 7103, far);
-        scatter("broadleaf_far_a", .0095f, far, {1.45f, 2.45f}, {.6f, 600}, 90000, {300, 420}, .007f, 150.f, false,
-                -.14f, woods, 7101, middle);
-        scatter("broadleaf_far_b", .0065f, far, {.95f, 1.75f}, {.6f, 600}, 90000, {300, 420}, .009f, 150.f, false,
-                -.1f, woods, 7102, middle);
-        scatter("broadleaf_mid_a", .0095f, middle, {1.45f, 2.45f}, {.6f, 600}, 40000, {110, 170}, .007f, 150.f, false,
-                -.14f, woods, 7101, near, true);
-        scatter("broadleaf_mid_b", .0065f, middle, {.95f, 1.75f}, {.6f, 600}, 40000, {100, 160}, .009f, 150.f, false,
-                -.1f, woods, 7102, near, true);
-        scatter("broadleaf_dense_a", .0095f, near, {1.45f, 2.45f}, {.6f, 600}, 20000, {24, 48}, .007f, 150.f,
-                false, -.14f, woods, 7101, 0.f, true);
-        scatter("broadleaf_dense_b", .0065f, near, {.95f, 1.75f}, {.6f, 600}, 20000, {22, 44}, .009f, 150.f,
-                false, -.1f, woods, 7102, 0.f, true);
-        scatter("broadleaf_mid_b", .012f, 160, {.38f, .72f}, {.6f, 600}, 40000, {30, 75}, .01f, 60.f, false,
+        auto canopy = [&](std::string suffix, float density, glm::vec2 scale, unsigned pairing, float sink) {
+            const bool baked = std::filesystem::exists(pack / ("crown_" + suffix + ".gltf"));
+            auto tier = [&](std::string model, float start, float end, glm::vec2 lod, float shadows) {
+                scatter(model + suffix, density, end, scale, {.6f, 600}, 140000, lod, .006f, shadows, false,
+                        sink, woods, pairing, start, true);
+            };
+            tier("broadleaf_dense_", 0.f, 38.f, {13, 25}, 96.f);
+            tier("broadleaf_mid_", 38.f, 76.f, {49, 64}, 96.f);
+            if (baked) {
+                tier("broadleaf_far_", 76.f, 150.f, {93, 120}, 96.f);
+                tier("crown_", 150.f, 1000.f, {400, 750}, 0.f);
+            } else {
+                tier("broadleaf_far_", 76.f, 560.f, {110, 190}, 96.f);
+            }
+        };
+        canopy("a", .015f, {1.45f, 2.45f}, 7101, -.14f);
+        canopy("b", .009f, {.95f, 1.75f}, 7102, -.1f);
+        scatter("broadleaf_far_b", .012f, 105, {.38f, .72f}, {.6f, 600}, 40000, {30, 75}, .01f, 60.f, false,
                 -.05f, [](glm::vec2 p) { const float w = hero::woods(p); return w * (1.f - .6f * w) * 2.f; });
-        scatter("broadleaf_dense_a", .0005f, 170, {2.8f, 3.5f}, {.6f, 600}, 4000, {45, 100}, .006f, 170.f, false,
+        scatter("broadleaf_mid_a", .0005f, 130, {2.8f, 3.5f}, {.6f, 600}, 4000, {45, 100}, .006f, 170.f, false,
                 -.2f, [](glm::vec2 p) { return hero::forestFloor(p) * hero::clear(p, hero::forest, 26.f); }, 7104, 0.f,
                 true);
         scatter("birch_b", .007f, 140, {.85f, 1.15f}, {.6f, 600}, 6000, {30, 70}, .012f, 90.f, false, -.05f,

@@ -7,6 +7,7 @@ python -m pip install numpy fast-simplification
 python tests/VegetationFlagship/woodland.py
 python tests/VegetationFlagship/verdant.py
 python tests/VegetationFlagship/broadleaf.py
+python tests/VegetationFlagship/crowns.py
 just run VegetationFlagship
 ```
 
@@ -16,7 +17,7 @@ The pack also downloads [3 English Oak Set (Quercus Robur) *Updated](https://ske
 
 `verdant.py` adds Poly Haven (CC0) grasses, celandine, dandelions, periwinkle, nettles, weeds, shrubs, boulders, rocks and stumps for the meadow, woodland edge and forest floor. It also adds forest floor, muddy leaf litter, grassy rock and trail textures. All three scripts tighten foliage alpha masks and fill transparent texels with the average leaf colour, so distant cards stay green instead of sparkling.
 
-`broadleaf.py` downloads [More Realistic Trees Free!](https://sketchfab.com/3d-models/more-realistic-trees-free-b5b506fc4f5d4af9b546283bdf0c6a15) by [Nicholas-3D](https://sketchfab.com/Nicholas01) via Objaverse. The two trees are split, their bark is welded, pruned and simplified, and their leaves are thinned to a budget. They are written as `broadleaf_a` and `broadleaf_b`, with the credit in `broadleaf_credit.json`. These trees fill the nearest 46 metres and cross-fade into the generated trees beyond. Retain this attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) when sharing the scene or renders.
+`broadleaf.py` downloads [More Realistic Trees Free!](https://sketchfab.com/3d-models/more-realistic-trees-free-b5b506fc4f5d4af9b546283bdf0c6a15) by [Nicholas-3D](https://sketchfab.com/Nicholas01) via Objaverse. The two trees are split, their bark is welded, pruned and simplified, and their leaves are thinned to a budget. They are written as `broadleaf_a` and `broadleaf_b`, with the credit in `broadleaf_credit.json`. The detailed trees fade into three crossed views baked by `crowns.py` from the same models by 52 metres. Retain this attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) when sharing the scene or renders.
 
 Saplings use [Chinese Hackberry Bark](https://polyhaven.com/a/chinese_hackberry_bark) from Poly Haven (CC0). The script downloads 4K color and OpenGL normal maps plus a 2K packed occlusion, roughness and metallic map without signing in.
 
