@@ -568,7 +568,10 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     if (leaf)
         aoValue *= saturate(input.outColor.r);
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
-    float3 a = clamp(albedoColor * input.vegetationTint.xyz, float3(0.0), float3(1.0));
+    float3 tint = input.vegetationTint.xyz;
+    if (leaf)
+        tint *= input.outColor.g * lerp(float3(1.2, 1.06, .58), float3(1.0), saturate(input.outColor.b));
+    float3 a = clamp(albedoColor * tint, float3(0.0), float3(1.0));
     if (!all(a == a))
     {
         a = float3(0.0);
