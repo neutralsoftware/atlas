@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[2]
 references = root / "tests/resources/private/vegetation_hero"
 output = Path(sys.argv[1] if len(sys.argv) > 1 else root / "tests/resources/private/vegetation_hero/compare").resolve()
 length = 360
-frames = [length * shot + length - 12 for shot in range(5)]
+frames = [length * shot + length - 2 for shot in range(5)]
 binary = os.getenv("ATLAS_TEST_BIN")
 command = [str(Path(binary).resolve() / ("atlas_test_vegetation_hero" + (".exe" if os.name == "nt" else "")))] if binary else ["just", "run", "vegetation_hero"]
 for tool in (command[0], "magick"):

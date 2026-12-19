@@ -26,20 +26,20 @@ class HeroScene : public Scene {
     };
 
     static inline const std::array<Shot, 5> shots{{
-        {Key::Key1, &hero::hillside, {0.f, 0.f}, 1.45f, 1.f, 12.f, 60.f, 13.2f, 3.f, .99f, 1.35f, .68f,
-         .00125f, .003f, {.95f, .96f, .97f, 1.f}, .32f, {.93f, .96f, 1.f, 1.f}, .54f, 4.f, 3.65f, 1.19f,
+        {Key::Key1, &hero::hillside, {-11.f, -3.f}, 1.48f, -3.f, 13.f, 60.f, 13.2f, 5.f, .99f, .88f, .93f,
+         .00042f, .0003f, {6.f, 6.f, 6.f, 1.f}, .32f, {.93f, .96f, 1.f, 1.f}, .54f, 4.f, 2.1f, 1.13f,
          1.12f},
-        {Key::Key2, &hero::brook, {0.f, 2.65f}, 1.16f, 2.f, -19.f, 56.f, 16.25f, 11.f, .33f, 1.1f, .16f,
-         .0004f, .01f, {.62f, .74f, .9f, 1.f}, .55f, {1.f, .93f, .78f, 1.f}, 1.8f, 1.5f, 1.15f, 1.09f,
+        {Key::Key2, &hero::brook, {0.f, 2.65f}, 1.17f, 2.f, -20.f, 56.f, 15.1f, 9.5f, .18f, 1.1f, .16f,
+         .0004f, .01f, {.62f, .74f, .9f, 1.f}, .55f, {1.f, .93f, .78f, 1.f}, 1.8f, 1.5f, .61f, 1.1f,
          1.08f},
-        {Key::Key3, &hero::forest, {0.f, 0.f}, 1.62f, 4.f, -5.f, 68.f, 13.75f, 10.f, .32f, 1.1f, .16f,
-         .0007f, .01f, {.78f, .8f, .65f, 1.f}, .91f, {1.f, .9f, .63f, 1.f}, 2.35f, 1.3f, .94f, .99f,
+        {Key::Key3, &hero::forest, {0.f, 0.f}, 1.62f, 4.f, -5.f, 68.f, 14.45f, 10.f, .32f, 1.1f, .16f,
+         .0007f, .01f, {.78f, .8f, .65f, 1.f}, .91f, {1.f, .9f, .63f, 1.f}, 1.8f, 1.3f, .76f, 1.025f,
          1.f},
-        {Key::Key4, &hero::meadow, {0.f, 0.f}, 1.15f, 5.f, 16.f, 54.f, 9.4f, 9.2f, .52f, 1.85f, .19f,
-         .0003f, .0028f, {.55f, .7f, .95f, 1.f}, .38f, {1.f, .94f, .82f, 1.f}, 1.2f, 1.5f, .18f, 1.14f,
+        {Key::Key4, &hero::meadow, {0.f, 0.f}, 1.45f, 7.f, 16.f, 55.f, 9.4f, 10.f, .71f, 1.85f, .19f,
+         .00032f, .0028f, {.51f, .88f, 1.55f, 1.f}, .38f, {1.f, .94f, .82f, 1.f}, 1.2f, 1.5f, .68f, 1.12f,
          1.18f},
-        {Key::Key5, &hero::pasture, {0.f, 0.f}, 3.2f, 0.f, -4.f, 55.f, 9.7f, 9.6f, .47f, 1.65f, .24f,
-         .00065f, .002f, {.62f, .77f, 1.f, 1.f}, .46f, {1.f, .96f, .84f, 1.f}, 1.4f, 1.6f, .42f, 1.1f,
+        {Key::Key5, &hero::pasture, {0.f, 0.f}, 3.2f, 0.f, -4.f, 55.f, 9.7f, 9.6f, .56f, 1.65f, .24f,
+         .00046f, .002f, {.72f, 1.04f, 1.68f, 1.f}, .46f, {1.f, .96f, .84f, 1.f}, 1.4f, 1.6f, 1.23f, 1.14f,
          1.15f},
     }};
 
@@ -82,6 +82,9 @@ class HeroScene : public Scene {
         atmosphere.sky.solarIrradiance = shot.irradiance;
         auto sky = getEnvironment();
         sky.globalClouds.coverage = shot.coverage;
+        sky.globalClouds.baseHeight = shot.set == &hero::hillside ? 2600.f : 1050.f;
+        sky.globalClouds.thickness = 960.f;
+        sky.globalClouds.wind = {3.f, 0.f, 1.2f};
         sky.globalClouds.density = shot.density;
         sky.globalClouds.shadowStrength = shot.cloudShadow;
         sky.fog.intensity = shot.fog;
@@ -90,7 +93,7 @@ class HeroScene : public Scene {
         sky.diffuseBounce = shot.bounce;
         sky.sunShadowSoftness = shot.softness;
         sky.volumetricLighting.weight = shot.set == &hero::brook ? .014f : .006f;
-        sky.look.w = shot.set == &hero::forest ? .22f : .32f;
+        sky.look.sharpness = shot.set == &hero::forest ? .22f : .32f;
         setEnvironment(sky);
         setAmbientColor(shot.ambientColor);
         setAmbientIntensity(shot.ambient);
@@ -173,17 +176,17 @@ class HeroScene : public Scene {
                 scatter(model + suffix, density, end, scale, {.6f, 600}, 140000, lod, .006f, shadows, false,
                         sink, woods, pairing, start, true);
             };
-            tier("broadleaf_dense_", 0.f, 38.f, {13, 25}, 96.f);
-            tier("broadleaf_mid_", 38.f, 76.f, {49, 64}, 96.f);
+            tier("broadleaf_dense_", 0.f, 27.f, {9, 17}, 96.f);
+            tier("broadleaf_mid_", 27.f, 51.f, {31, 40}, 96.f);
             if (baked) {
-                tier("broadleaf_far_", 76.f, 150.f, {93, 120}, 96.f);
-                tier("crown_", 150.f, 1000.f, {400, 750}, 0.f);
+                tier("broadleaf_far_", 51.f, 105.f, {62, 78}, 96.f);
+                tier("crown_", 105.f, 1000.f, {400, 750}, 0.f);
             } else {
-                tier("broadleaf_far_", 76.f, 560.f, {110, 190}, 96.f);
+                tier("broadleaf_far_", 51.f, 560.f, {110, 190}, 96.f);
             }
         };
-        canopy("a", .015f, {1.45f, 2.45f}, 7101, -.14f);
-        canopy("b", .009f, {.95f, 1.75f}, 7102, -.1f);
+        canopy("a", .015f, {1.7f, 2.68f}, 7101, -.14f);
+        canopy("b", .009f, {1.12f, 1.9f}, 7102, -.1f);
         scatter("broadleaf_far_b", .012f, 105, {.38f, .72f}, {.6f, 600}, 40000, {30, 75}, .01f, 60.f, false,
                 -.05f, [](glm::vec2 p) { const float w = hero::woods(p); return w * (1.f - .6f * w) * 2.f; });
         scatter("broadleaf_mid_a", .0005f, 130, {2.8f, 3.5f}, {.6f, 600}, 4000, {45, 100}, .006f, 170.f, false,
@@ -199,23 +202,23 @@ class HeroScene : public Scene {
             scatter("park_trunk_" + std::to_string(i), .003f, 70, {1.05f, 1.35f}, {.6f, 600}, 4000, {18, 40}, 0.f,
                     70.f, false, -.12f, [](glm::vec2 p) { return hero::forestFloor(p) * hero::clear(p, hero::forest, 6.f); },
                     0, 0.f, true);
-        scatter("grass.obj", 9.5f, 42, {.6f, 1.05f}, {.03f, 600}, 160000, {11, 24}, .13f, 0.f, true, 0,
+        scatter("grass.obj", 7.5f, 38, {.5f, .88f}, {.03f, 600}, 160000, {11, 24}, .13f, 0.f, true, 0,
                 meadowland);
         variants("grass_medium_02", 3, .6f, 34, {.75f, 1.25f}, {10, 21}, .16f, 0.f, -.02f, meadowland);
-        variants("celandine_01", 3, 2.2f, 34, {1.9f, 2.9f}, {11, 22}, .12f, 0.f, -.01f, blossom);
+        variants("celandine_01", 3, 1.15f, 26, {2.35f, 3.25f}, {11, 22}, .12f, 0.f, -.01f, blossom);
         variants("dandelion_01", 3, .5f, 34, {1.5f, 2.3f}, {10, 20}, .1f, 0.f, -.01f, blossom);
         scatter("daisy.obj", 1.4f, 48, {.6f, 1.1f}, {.03f, 600}, 30000, {14, 30}, .17f, 0.f, true, 0, blossom);
-        scatter("rushes", 3.2f, 34, {1.05f, 1.95f}, {-.3f, 2.f}, 30000, {7, 16}, .07f, 18.f, false, 0, reeds);
+        scatter("rushes", 1.58f, 34, {.86f, 1.48f}, {-.3f, 2.f}, 30000, {7, 16}, .07f, 18.f, false, 0, reeds);
         scatter("grass_medium_01_single", 15.f, 30, {1.3f, 3.f}, {.05f, 3.f}, 60000, {8, 18}, .16f, 0.f, true,
                 -.03f, [banks, reeds](glm::vec2 p) { return std::max(banks(p), .8f * reeds(p)); });
         variants("weed_plant_02", 3, .25f, 34, {.8f, 1.4f}, {11, 24}, .1f, 14.f, -.02f, banks);
         scatter("shrub_sorrel_01_single", 2.5f, 20, {2.2f, 5.6f}, {.05f, 3.f}, 20000, {6, 12}, .08f, 0.f, true,
                 -.005f, banks);
-        scatter("shrub_sorrel_01_single", 2.f, 18, {2.4f, 4.4f}, {.05f, 600}, 30000, {6, 12}, .06f, 0.f, true,
-                -.005f, [](glm::vec2 p) { return hero::forestFloor(p) * hero::smooth(-.3f, .3f, hero::fbm(p / 6.f, 2)); });
-        scatter("fern_02_single", .52f, 30, {.65f, 1.4f}, {.05f, 600}, 16000, {9, 20}, .12f, 0.f, true, -.01f,
+        scatter("shrub_sorrel_01_single", 9.f, 14, {5.6f, 9.8f}, {.05f, 600}, 30000, {5, 10}, .06f, 0.f, true,
+                -.005f, [](glm::vec2 p) { return hero::forestFloor(p) * (.15f + .85f * hero::smooth(-.38f, .16f, hero::fbm(p / 4.f, 2))); });
+        scatter("fern_02_single", 1.25f, 25, {.75f, 1.45f}, {.05f, 600}, 16000, {9, 20}, .12f, 0.f, true, -.01f,
                 [](glm::vec2 p) { return hero::forestFloor(p) * .7f + .5f * hero::woods(p); });
-        variants("periwinkle_plant", 4, .18f, 26, {.9f, 1.5f}, {8, 17}, .05f, 10.f, -.01f, floor);
+        variants("periwinkle_plant", 4, .6f, 21, {1.15f, 1.9f}, {7, 14}, .05f, 10.f, -.01f, floor);
         variants("nettle_plant", 3, .055f, 32, {1.f, 1.6f}, {10, 22}, .08f, 14.f, -.02f, floor);
         variants("moss_01", 12, .05f, 22, {.8f, 1.6f}, {7, 15}, 0.f, 0.f, -.01f, floor);
         variants("shrub_03", 4, .08f, 85, {1.3f, 2.5f}, {24, 56}, .05f, 40.f, -.04f, edge);
@@ -227,11 +230,12 @@ class HeroScene : public Scene {
         scatter("tree_stump_01_single", .004f, 50, {.6f, 1.2f}, {.25f, 600}, 300, {9, 22}, 0.f, 25.f, true,
                 -.06f, floor);
         scatter("rock_moss_set_01_single", .004f, 160, {.4f, 1.4f}, {.25f, 600}, 1200, {18, 55}, 0.f, 40.f,
-                true, -.12f, [](glm::vec2 p) { return .5f + hero::forestFloor(p); });
+                true, -.12f, [](glm::vec2 p) { return (.22f + hero::forestFloor(p)) * hero::clear(p, hero::hillside, 24.f); });
         scatter("rock_09_single", .25f, 14, {.7f, 2.6f}, {-.6f, .5f}, 3000, {3, 7}, 0.f, 0.f, true, -.02f,
                 [](glm::vec2 p) { return hero::streamReach(p); });
         variants("boulder_01", 1, .0012f, 600, {.5f, 1.3f}, {50, 140}, 0.f, 60.f, -.4f,
-                 [](glm::vec2 p) { return .3f + hero::rock(p) * 3.f + .52f * hero::zone(p, hero::pasture.origin, 90.f, 145.f); });
+                 [](glm::vec2 p) { return (.18f + hero::rock(p) * 3.f +
+                         .36f * hero::zone(p, hero::pasture.origin, 90.f, 145.f)) * hero::clear(p, hero::hillside, 24.f); });
     }
 
     void build(Window &window) {
@@ -260,7 +264,7 @@ class HeroScene : public Scene {
                         const float dx = (heights[z * size + xr] - heights[z * size + xl]) / (float(xr - xl) * step);
                         const float dz = (heights[zr * size + x] - heights[zl * size + x]) / (float(zr - zl) * step);
                         const float steep = std::sqrt(dx * dx + dz * dz);
-                        const float cliff = hero::smooth(.36f, .72f, steep + .18f * hero::fbm(p / 32.f, 2)) *
+                        const float cliff = hero::smooth(.59f, .94f, steep + .18f * hero::fbm(p / 32.f, 2)) *
                                             hero::smooth(55.f, 115.f, hero::massif(p) + hero::hills(p));
                         const float bed = std::max(hero::smooth(.32f, -.05f, y), cliff);
                         const float w = hero::stream(p);
@@ -306,7 +310,7 @@ class HeroScene : public Scene {
         surface(1, "forest_canopy", 75.f, {.42f, .59f, .45f, 1.f});
         layers[2] = Biome("Riverbed", Color{1.f, 1.f, 1.f, 1.f});
         surface(2, "ganges_river_pebbles", 4.f, {.82f, .8f, .75f, 1.f});
-        surface(3, "forest_leaves_03", 3.f, {.78f, .74f, .6f, 1.f});
+        surface(3, "forest_leaves_03", 3.f, {.56f, .52f, .4f, 1.f});
         layers[1].minSlope = 2.f;
         for (const auto &layer : layers)
             terrain.addBiome(layer);
@@ -330,8 +334,6 @@ class HeroScene : public Scene {
         window.setCamera(&camera);
         auto sky = getEnvironment();
         sky.globalClouds.enabled = true;
-        sky.globalClouds.baseHeight = 1350.f;
-        sky.globalClouds.thickness = 900.f;
         sky.lightBloom.maxSamples = 0;
         sky.fog.maxDistance = 3200.f;
         sky.look = {1.12f, 1.03f, 0.f, .5f};
@@ -351,7 +353,7 @@ class HeroScene : public Scene {
         atmosphere.sunSize = 1.6f;
         atmosphere.setTime(14.f);
         atmosphere.useGlobalLight();
-        atmosphere.castShadowsFromSunlight(4096);
+        atmosphere.castShadowsFromSunlight(2560);
         setUseAtmosphereSkybox(true);
         select(0);
         window.useDeferredRendering();
@@ -359,7 +361,7 @@ class HeroScene : public Scene {
 #if defined(METAL) || defined(VULKAN)
         if (auto gi = window.ddgiSystem) {
             gi->traceDirectShadows = false;
-            gi->raysPerProbe = 128;
+            gi->raysPerProbe = 80;
             gi->probeUpdateStride = 2;
             gi->maxRayDistance = 40.f;
             gi->hysteresis = .9f;
@@ -412,7 +414,9 @@ int main() {
     settings.title = "Atlas | Vegetation Hero";
     settings.width = 1920;
     settings.height = 1080;
-    settings.renderScale = 1.f;
+    settings.renderScale = .75f;
+    if (const auto scale = std::getenv("ATLAS_HERO_SCALE"))
+        settings.renderScale = std::clamp(std::strtof(scale, nullptr), .5f, 1.f);
     settings.ssaoScale = .5f;
     settings.mouseCaptured = !std::getenv("ATLAS_HERO_SWEEP");
     if (!settings.mouseCaptured)
