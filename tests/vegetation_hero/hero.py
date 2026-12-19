@@ -224,6 +224,41 @@ def dense_broadleaf():
                        materials, images)
 
 
+def headframe():
+    vertices, triangles = [], []
+
+    def beam(start, end, width):
+        axis = np.subtract(end, start)
+        axis /= np.linalg.norm(axis)
+        side = np.cross(axis, [0., 0., 1.] if abs(axis[2]) < .9 else [1., 0., 0.])
+        side *= .5 * width / np.linalg.norm(side)
+        up = np.cross(axis, side)
+        base = len(vertices)
+        for point in (start, end):
+            vertices.extend([point + side + up, point - side + up, point - side - up, point + side - up])
+        for i in range(4):
+            a, b = base + i, base + (i + 1) % 4
+            triangles.extend([[a, b, b + 4], [a, b + 4, a + 4]])
+
+    def corner(i, h):
+        return np.array([(-5. if i % 4 in (0, 3) else 5.) - h * .22, float(h), -4. if i % 4 < 2 else 4.])
+
+    for i in range(4):
+        beam(corner(i, -4), corner(i, 55), 1.65)
+        for h in range(0, 51, 10):
+            beam(corner(i, h), corner(i + 1, h), 1.45)
+            if h < 50:
+                beam(corner(i, h), corner(i + 1, h + 10), .8)
+    for z in (-4., 4.):
+        beam([25., -3., z], [-9., 49., z], 1.65)
+        beam([-21., 53., z], [1., 53., z], 2.4)
+        beam([-16., 40., z], [5., 40., z], 2.)
+    p, f = np.array(vertices), np.array(triangles)
+    material = dict(name="steel", doubleSided=True, pbrMetallicRoughness=dict(
+        baseColorFactor=[.075, .082, .095, 1], metallicFactor=.45, roughnessFactor=.68))
+    broadleaf.save("headframe", [(p, broadleaf.smooth_normals(p, f), np.zeros((len(p), 2)), f)], [material], [])
+
+
 def references():
     target = root.parent / "vegetation_hero"
     target.mkdir(exist_ok=True)
@@ -237,3 +272,4 @@ if __name__ == "__main__":
     birches()
     park_trunks()
     dense_broadleaf()
+    headframe()
