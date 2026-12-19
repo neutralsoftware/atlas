@@ -19,6 +19,7 @@ pip install numpy fast-simplification
 python tests/VegetationFlagship/woodland.py
 python tests/VegetationFlagship/verdant.py
 python tests/VegetationFlagship/broadleaf.py
+python tests/VegetationFlagship/crowns.py
 python tests/vegetation_hero/hero.py [reference_1 reference_2 reference_3 reference_4]
 ```
 
