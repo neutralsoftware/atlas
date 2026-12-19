@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <future>
 #include <iterator>
 
 namespace {
@@ -15,6 +17,7 @@ void validate(const Vegetation &layer) {
     if (!std::isfinite(layer.pathTracingDistance) || layer.pathTracingDistance < 0.f ||
         !std::isfinite(layer.widthVariation) || layer.widthVariation < 0.f || layer.widthVariation >= 1.f ||
         !std::isfinite(layer.shadowDistance) || layer.shadowDistance < 0.f ||
+        !std::isfinite(layer.handoffDistance) || layer.handoffDistance < 0.f ||
         !finite(layer.wind) || layer.model.path.empty() || !std::isfinite(layer.density) || layer.density < 0.0f ||
         !std::isfinite(layer.renderDistance) || layer.renderDistance <= 0.0f ||
         !finite(layer.scaleRange) || layer.scaleRange.x <= 0.0f ||
@@ -193,6 +196,7 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
                 mesh->castsShadows = replacement.castsShadows;
                 mesh->instanceShadowDistance = replacement.shadowDistance;
                 mesh->instancePathDistance = replacement.pathTracingDistance;
+                mesh->instanceHandoffDistance = replacement.handoffDistance;
                 mesh->instancePasses.clear();
                 mesh->setLodDistances(lod.x, lod.y, replacement.renderDistance);
             }
@@ -238,12 +242,48 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
         if (!finite(radius) || glm::any(glm::lessThanEqual(interval, glm::vec2(0.0f))))
             return {};
         const glm::vec2 focus(eye.x, eye.z);
+        const bool ready = runtime.pending.valid() &&
+            runtime.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        if (runtime.pending.valid() && !ready)
+            continue;
+        if (ready) {
+            auto layouts = runtime.pending.get();
+            const bool stale = runtime.pendingRevision != cache.revision ||
+                               layouts.size() != runtime.meshes.size();
+            runtime.pending = {};
+            if (stale)
+                continue;
+            for (size_t j = 0; j < layouts.size(); ++j)
+                runtime.meshes[j]->adoptInstances(std::move(layouts[j]));
+            runtime.anchor = runtime.pendingAnchor;
+            changed = true;
+            continue;
+        }
         if (runtime.populated && glm::all(glm::lessThanEqual(
                 glm::abs(runtime.anchor - focus), interval * 0.5f)))
             continue;
         const auto step = interval * 0.85f;
         const auto anchor = glm::round(focus / step) * step;
-
+        if (runtime.populated && !runtime.meshes.empty()) {
+            std::vector<std::pair<CoreObject::RenderBounds, bool>> shapes;
+            shapes.reserve(runtime.meshes.size());
+            for (const auto &mesh : runtime.meshes)
+                shapes.push_back(mesh->instanceMeshBounds());
+            runtime.pendingAnchor = anchor;
+            runtime.pendingRevision = cache.revision;
+            runtime.pending = std::async(std::launch::async,
+                [source = data, layer, model = model, inverse, anchor, radius, shapes = std::move(shapes)] {
+                    auto instances = scatter(*source, layer, model, inverse, anchor, radius);
+                    std::vector<CoreObject::InstanceLayout> layouts;
+                    layouts.reserve(shapes.size());
+                    for (size_t j = 0; j < shapes.size(); ++j)
+                        layouts.push_back(CoreObject::layoutInstances(
+                            j + 1 == shapes.size() ? std::move(instances) : instances,
+                            shapes[j].first, shapes[j].second));
+                    return layouts;
+                });
+            continue;
+        }
         auto instances = scatter(*data, layer, model, inverse, anchor, radius);
         if (runtime.meshes.empty() && !instances.empty()) {
             Model asset;
@@ -257,6 +297,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
                 mesh->castsShadows = layer.castsShadows;
                 mesh->instanceShadowDistance = layer.shadowDistance;
                 mesh->instancePathDistance = layer.pathTracingDistance;
+                mesh->instanceHandoffDistance = layer.handoffDistance;
                 mesh->instanceLodSpread = 0.25f;
                 mesh->preserveLodComponents = layer.preserveLodComponents;
                 mesh->initialize();

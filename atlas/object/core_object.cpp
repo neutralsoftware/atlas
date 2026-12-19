@@ -473,8 +473,10 @@ void CoreObject::initialize() {
 
 std::shared_ptr<opal::DrawingState> CoreObject::createMeshDrawingState(
     const std::shared_ptr<opal::Buffer> &indexBuffer,
-    const std::shared_ptr<opal::Buffer> &instanceBuffer) const {
-    auto state = opal::DrawingState::create(vbo, indexBuffer);
+    const std::shared_ptr<opal::Buffer> &instanceBuffer,
+    const std::shared_ptr<opal::Buffer> &vertexBuffer) const {
+    const auto &source = vertexBuffer ? vertexBuffer : vbo;
+    auto state = opal::DrawingState::create(source, indexBuffer);
 #ifdef OPENGL
     std::vector<opal::VertexAttributeBinding> bindings;
     for (const auto &attr : CoreVertex::getLayoutDescriptors()) {
@@ -487,7 +489,7 @@ std::shared_ptr<opal::DrawingState> CoreObject::createMeshDrawingState(
             .size = static_cast<unsigned int>(attr.size),
             .stride = static_cast<unsigned int>(attr.stride),
             .inputRate = opal::VertexBindingInputRate::Vertex,
-        }, vbo});
+        }, source});
     }
     if (instanceBuffer) {
         auto instanceBindings = makeInstanceAttributeBindings(instanceBuffer);

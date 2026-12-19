@@ -40,9 +40,13 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
+    float fade = instanceModel[0].w;
+    instanceModel[0].w = 0.0;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)
     {
+        float presence = fade > 1.0 ? fade - 1.0 : 1.0 - fade;
+        position.xyz *= fade > 0.0 ? presence : 1.0;
         row_major float4x4 _36 = mul(uniforms.view, uniforms.projection);
         row_major float4x4 _40 = mul(instanceModel, _36);
         float4 _49 = position;
@@ -75,7 +79,12 @@ struct Mask
 [shader("fragment")]
 void fragmentMain([[vk::location(0)]] float2 uv : TEXCOORD0)
 {
-    if (shadowColor.Sample(uv * mask.scale + mask.offset).a * mask.opacity < mask.cutoff)
+    float2 coordinate = uv * mask.scale + mask.offset;
+    float2 texel = coordinate * 2048.0;
+    float2 du = ddx(texel);
+    float2 dv = ddy(texel);
+    float mip = max(0.0, 0.5 * log2(max(max(dot(du, du), dot(dv, dv)), 1e-8)));
+    if (shadowColor.Sample(coordinate).a * mask.opacity * (1.0 + mip * 0.3) < mask.cutoff)
         discard;
 }
 #endif
