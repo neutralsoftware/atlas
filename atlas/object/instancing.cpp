@@ -549,7 +549,7 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
             bias += instanceLodSpread * static_cast<float>(hash >> 8) / 16777216.0f;
         }
         const float distance = std::sqrt(glm::dot(offset, offset)) * bias;
-                float arrival = 1.0f;
+        float arrival = 1.0f;
         if (instanceHandoffDistance > 0.0f) {
             const float end = instanceHandoffDistance;
             const float start = end - std::max(end * 0.2f, 4.0f);
@@ -585,7 +585,11 @@ const CoreObject::InstancePass &CoreObject::prepareInstanceDraws(
                 if (!lodGeometry[i].state)
                     continue;
                 const float boundary = lodDistances[i];
-                const float width = std::max(boundary * 0.26f, 3.0f);
+                float width = std::max(boundary * 0.26f, 3.0f);
+                if (lodGeometry[1 - i].state)
+                    width = std::min(width, 0.5f * std::abs(lodDistances[1] - lodDistances[0]));
+                if (width <= 0.0f)
+                    continue;
                 const float t = (distance - boundary + width) / (2.0f * width);
                 if (t <= 0.0f || t >= 1.0f)
                     continue;
