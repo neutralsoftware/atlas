@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="atlas-vegetation-hero-") as directory:
                VK_SCREENSHOT_FRAMES=",".join(map(str, frames)))
     result = subprocess.run(command, cwd=root, env=env, check=True,
                             capture_output=True, text=True)
-    print("\n".join(line for line in result.stdout.splitlines() if line.startswith("Shot")))
+    print("\n".join(line for line in result.stdout.splitlines() if line.startswith(("Shot", "Active upscaler"))))
     rows = []
     for shot, frame in enumerate(frames, 1):
         render = Path(directory) / f"{frame}.ppm"

@@ -10,8 +10,8 @@ shots, each with its own camera, sun, clouds, fog and grade:
 5. Rolling pasture with scattered rocks and a distant wooded ridge.
 
 Keys `1` to `5` jump between the shots and `F` toggles a free camera.
-The 1080p output defaults to 75% internal resolution with DLSS requested.
-Set `ATLAS_HERO_SCALE=1` for native resolution or `ATLAS_HERO_VALIDATION=1`
+The 1080p output defaults to native resolution with DLAA requested.
+Set `ATLAS_HERO_SCALE=0.75` for 75% internal resolution or `ATLAS_HERO_VALIDATION=1`
 to enable Vulkan validation. The tree models cross-fade into six-triangle
 crowns by 105 metres. The hillside and pasture share a generated steel headframe.
 
