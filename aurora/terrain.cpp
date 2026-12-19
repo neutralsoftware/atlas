@@ -546,7 +546,7 @@ void Terrain::renderChunks(const std::shared_ptr<opal::CommandBuffer> &commandBu
 
     bool sharedPaint = false;
 #ifdef VULKAN
-    sharedPaint = data->getWidth() <= 2048 && data->getHeight() <= 2048 && !showBrush;
+    sharedPaint = data->getWidth() <= 16384 && data->getHeight() <= 16384 && !showBrush;
     if (sharedPaint && !shadow && atlasPaintRevision != data->getPaintRevision()) {
         const int width = data->getWidth(), height = data->getHeight();
         std::vector<TerrainPaint> pixels;
