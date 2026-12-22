@@ -107,6 +107,13 @@ struct RimLight {
     Color color = Color::white();
 };
 
+struct FilmLook {
+    float punch = 1.0f;
+    float saturation = 1.0f;
+    float lift = 0.0f;
+    float sharpness = 0.0f;
+};
+
 /**
  * @brief Aggregates configurable environmental effects such as fog and bloom.
  */
@@ -129,6 +136,7 @@ class Environment {
      * @brief Rim lighting intensity and tint.
      */
     RimLight rimLight;
+    FilmLook look;
     float diffuseBounce = 0.f;
     float sunShadowSoftness = 0.f;
     std::optional<float> waterLevel;

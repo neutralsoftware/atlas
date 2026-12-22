@@ -263,6 +263,7 @@ struct Vegetation {
     bool varyFoliageColor = false;
     float widthVariation = 0.f;
     float pathTracingDistance = 0.f;
+    float handoffDistance = 0.f;
 };
 
 class TerrainData {
@@ -589,6 +590,9 @@ class Terrain : public GameObject {
             std::vector<std::shared_ptr<CoreObject>> meshes;
             glm::vec2 anchor{0.0f};
             bool populated = false;
+            std::future<std::vector<CoreObject::InstanceLayout>> pending;
+            glm::vec2 pendingAnchor{0.0f};
+            uint64_t pendingRevision = 0;
         };
         std::vector<Layer> layers;
         std::unordered_map<std::string, Texture> textures;
