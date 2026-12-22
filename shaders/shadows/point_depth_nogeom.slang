@@ -44,6 +44,7 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
+    instanceModel[0].w = 0.0;
     float4 worldPos;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)

@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from cutout import crown_occlusion, tidy
+
 root = Path(__file__).resolve().parents[1] / "resources/private/woodland"
 (root / "textures").mkdir(parents=True, exist_ok=True)
 models = {"fern_02": 2, "shrub_02": 1, "grass_medium_01": 4,
@@ -67,6 +69,7 @@ for name in ("grass_ground", "forest_leaves_03", "mossy_rock", "ganges_river_peb
 def masked_texture(name, diffuse, alpha):
     subprocess.run(["magick", str(root / diffuse), str(root / alpha),
                     "-compose", "CopyOpacity", "-composite", "-strip", "PNG32:" + str(root / name)], check=True)
+    tidy(root / name)
 
 
 for name, variant in models.items():
@@ -107,6 +110,8 @@ def save_mesh(name, parts, materials, images):
         attributes = dict(POSITION=store(positions, "VEC3", "3f"),
                           NORMAL=store(normals, "VEC3", "3f"),
                           TEXCOORD_0=store(coords, "VEC2", "2f"))
+        if materials[material].get("alphaMode") == "MASK":
+            attributes["COLOR_0"] = store(crown_occlusion(positions), "VEC4", "4f")
         primitives.append(dict(attributes=attributes, material=material, indices=store(indices, "SCALAR", "I")))
     doc = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0)],
                meshes=[dict(primitives=primitives)], materials=materials,
@@ -196,19 +201,19 @@ def tree(name, seed, height, radius, fir, species=None):
     parts.append((positions, normals, coords, indices))
     positions, normals, coords, indices = [], [], [], []
     for rings, angle, reach in branches:
-        for i in range(7 if fir else 9):
-            f = rng.uniform(.38, 1.0)
+        for i in range(10 if fir else 20):
+            f = 1 - (1 - rng.uniform(.3, 1.0)) ** 1.7
             section = 0 if f < .52 else 1
             u = f/.52 if section == 0 else (f-.52)/.48
             x, y, z = [a+(b-a)*u for a, b in zip(rings[section][:3], rings[section+1][:3])]
             a = angle + rng.uniform(-1.5, 1.5)
             pitch = rng.uniform(-.44, .75) if fir else rng.uniform(-.65, 1.47)
-            length = min(reach+.55, rng.uniform(.95, 1.75) if fir else rng.uniform(.91, 1.61)) * min(1., height / 7.)
+            length = min(reach+.7, rng.uniform(.95, 1.75) if fir else rng.uniform(1.05, 1.95)) * min(1., height / 7.)
             left, top, right, bottom = (.30, .33, .71, .78) if fir else (.005, .005, .683, .986)
             if not fir and i % 3 == 0:
                 left, right, bottom = .689, .844, .637
                 length *= .75
-            width = length*(right-left)/(bottom-top)*rng.uniform(.48, .63)
+            width = length*(right-left)/(bottom-top)*rng.uniform(.52, .7)
             if rng.random() < .5:
                 left, right = right, left
             twist = rng.uniform(-.34, .34)
@@ -242,6 +247,8 @@ def tree(name, seed, height, radius, fir, species=None):
                         occlusionTexture=dict(index=4, strength=.72))
     materials[1]["pbrMetallicRoughness"].update(
         metallicRoughnessTexture=dict(index=4), roughnessFactor=1)
+    if not fir:
+        materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.78, .88, .66, 1]
     if name == "young_alder":
         packed = len(images)
         images.append(bark_name+"_arm.jpg")

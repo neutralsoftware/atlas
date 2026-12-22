@@ -14,6 +14,7 @@ struct VertexOutput
 {
     float4 gl_Position : SV_Position;
     [[vk::location(0)]] float2 uv : TEXCOORD0;
+    [[vk::location(1)]] nointerpolation float fade : TEXCOORD1;
 };
 
 struct VertexInput
@@ -40,6 +41,8 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
+    float fade = instanceModel[0].w;
+    instanceModel[0].w = 0.0;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)
     {
@@ -58,6 +61,7 @@ VertexOutput vertexMain(VertexInput input)
         output.gl_Position = _67;
     }
     output.uv = input.uv;
+    output.fade = uniforms.isInstanced != 0u ? fade : 0.0;
     return output;
 }
 #endif
@@ -73,9 +77,20 @@ struct Mask
 [[vk::binding(0, 1)]] ConstantBuffer<Mask> mask;
 [[vk::binding(0, 2)]] Sampler2D shadowColor;
 [shader("fragment")]
-void fragmentMain([[vk::location(0)]] float2 uv : TEXCOORD0)
+void fragmentMain(float4 position : SV_Position, [[vk::location(0)]] float2 uv : TEXCOORD0,
+                  [[vk::location(1)]] nointerpolation float fade : TEXCOORD1)
 {
-    if (shadowColor.Sample(uv * mask.scale + mask.offset).a * mask.opacity < mask.cutoff)
+    if (fade > 0.0) {
+        float noise = frac(52.9829189 * frac(dot(floor(position.xy), float2(0.06711056, 0.00583715))));
+        if (fade > 1.0 ? noise >= fade - 1.0 : noise < fade)
+            discard;
+    }
+    float2 coordinate = uv * mask.scale + mask.offset;
+    float2 texel = coordinate * 2048.0;
+    float2 du = ddx(texel);
+    float2 dv = ddy(texel);
+    float mip = max(0.0, 0.5 * log2(max(max(dot(du, du), dot(dv, dv)), 1e-8)));
+    if (shadowColor.Sample(coordinate).a * mask.opacity * (1.0 + mip * 0.3) < mask.cutoff)
         discard;
 }
 #endif

@@ -56,6 +56,7 @@ struct Environment
     float fogHeightFalloff;
     float fogMaxDistance;
     int orthographic;
+    float4 look;
 };
 
 static const float2 _165[9] = { float2(-0.00333333341, 0.00333333341), float2(0.0, 0.00333333341), float2(0.00333333341), float2(-0.00333333341, 0.0), float2(0.0), float2(0.00333333341, 0.0), float2(-0.00333333341), float2(0.0, -0.00333333341), float2(0.00333333341, -0.00333333341) };
@@ -112,12 +113,34 @@ float resolveSceneDistance(float2 uv, float depth)
 #include "utils/height_fog.slang"
 #include "utils/post_processing.slang"
 
+float3 contrastAdaptiveSharpen(float2 uv, float3 center, float amount)
+{
+    float2 texel = 1.0 / float2(textureSize(Texture));
+    float3 c = center / (1.0 + center);
+    float3 n = Texture.Sample(uv + float2(0.0, -texel.y)).rgb;
+    float3 w = Texture.Sample(uv + float2(-texel.x, 0.0)).rgb;
+    float3 e = Texture.Sample(uv + float2(texel.x, 0.0)).rgb;
+    float3 s = Texture.Sample(uv + float2(0.0, texel.y)).rgb;
+    n /= 1.0 + n;
+    w /= 1.0 + w;
+    e /= 1.0 + e;
+    s /= 1.0 + s;
+    float3 low = min(c, min(min(n, w), min(e, s)));
+    float3 high = max(c, max(max(n, w), max(e, s)));
+    float3 headroom = sqrt(saturate(min(low, 1.0 - high) / max(high, 1e-4)));
+    float3 weight = headroom * (-1.0 / lerp(8.0, 4.6, saturate(amount)));
+    float3 result = saturate((c + (n + w + e + s) * weight) / (1.0 + 4.0 * weight));
+    return result / max(1.0 - result, 1e-3);
+}
+
 [shader("fragment")]
 FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position)
 {
     FragmentOutput output = {};
     float2 param = input.TexCoord;
     float4 color = sampleColor(param);
+    if (environment.look.w > 0.0)
+        color.rgb = contrastAdaptiveSharpen(input.TexCoord, color.rgb, environment.look.w);
     float depth = 1.0;
     if (parameters.hasDepthTexture == 1)
     {
@@ -164,7 +187,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
             }
         }
     }
-    bool antialias = parameters.depthIsLinear != 1;
+    bool antialias = parameters.depthIsLinear != 1 && environment.look.w <= 0.0;
     for (int effect = 0; effect < parameters.EffectCount; ++effect)
         antialias = antialias && (Effects[effect] == 5 || Effects[effect] == 6);
     if (antialias)
@@ -228,7 +251,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     float4 param_16 = hdrColor;
     hdrColor = mapToLUT(param_16);
     float3 param_17 = hdrColor.xyz;
-    float3 _2744 = acesToneMapping(param_17);
+    float3 _2744 = acesToneMapping(param_17, environment.look.xyz);
     hdrColor.x = _2744.x;
     hdrColor.y = _2744.y;
     hdrColor.z = _2744.z;

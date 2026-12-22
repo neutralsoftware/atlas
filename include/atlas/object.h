@@ -645,6 +645,7 @@ class CoreObject : public GameObject {
     struct LodGeometry {
         std::shared_ptr<opal::DrawingState> state;
         uint32_t indexCount = 0;
+        std::shared_ptr<opal::Buffer> vertexBuffer;
     };
     struct InstanceNode {
         RenderBounds bounds;
@@ -654,7 +655,11 @@ class CoreObject : public GameObject {
     };
     struct InstanceBatch {
         std::vector<uint32_t> indices;
+        std::vector<uint8_t> fades;
         std::shared_ptr<opal::DrawingState> state;
+        std::array<std::shared_ptr<opal::Buffer>, 4> ring;
+        std::array<size_t, 4> capacity{};
+        size_t slot = 0;
     };
     struct InstancePass {
         glm::mat4 clip;
@@ -666,6 +671,17 @@ class CoreObject : public GameObject {
         uint64_t lastUsed = 0;
         std::array<InstanceBatch, 3> batches;
     };
+
+  public:
+    struct InstanceLayout {
+        std::vector<Instance> instances;
+        std::vector<Instance> saved;
+        std::vector<RenderBounds> bounds;
+        std::vector<uint32_t> order;
+        std::vector<InstanceNode> nodes;
+    };
+
+  private:
     std::array<float, 3> lodDistances{};
     glm::vec2 instanceWind{0.0f};
     float instanceLodSpread = 0.0f;
@@ -674,6 +690,7 @@ class CoreObject : public GameObject {
     std::optional<bool> terrainInstancesCurrent;
     float instanceShadowDistance = 0.f;
     float instancePathDistance = 0.f;
+    float instanceHandoffDistance = 0.f;
     std::array<LodGeometry, 2> lodGeometry{};
     bool lodGeometryReady = false;
     std::vector<Instance> savedInstances;
@@ -687,6 +704,13 @@ class CoreObject : public GameObject {
     std::optional<RenderBounds> localMeshBounds;
     bool meshBoundsReady = false;
     void invalidateMeshDraws();
+    std::pair<RenderBounds, bool> instanceMeshBounds();
+    static InstanceLayout layoutInstances(std::vector<Instance> instances, const RenderBounds &local,
+                                          bool hierarchy);
+    static void buildInstanceNodes(std::vector<InstanceNode> &nodes, std::vector<uint32_t> &order,
+                                   const std::vector<RenderBounds> &bounds);
+    void adoptInstances(InstanceLayout layout);
+    void resetInstancePasses();
     void prepareLodGeometry();
     size_t selectLod(float distanceSquared) const;
     const InstancePass &prepareInstanceDraws(const glm::mat4 &clip,
@@ -695,7 +719,8 @@ class CoreObject : public GameObject {
         const InstancePass &pass) const;
     std::shared_ptr<opal::DrawingState> createMeshDrawingState(
         const std::shared_ptr<opal::Buffer> &indexBuffer,
-        const std::shared_ptr<opal::Buffer> &instanceBuffer = {}) const;
+        const std::shared_ptr<opal::Buffer> &instanceBuffer = {},
+        const std::shared_ptr<opal::Buffer> &vertexBuffer = {}) const;
     std::optional<RenderBounds> importedRenderBounds;
     std::vector<DrawRange> importedDrawRanges;
     static bool intersectsClipBounds(const glm::mat4 &clipRows,

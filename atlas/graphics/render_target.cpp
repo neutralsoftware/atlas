@@ -951,6 +951,10 @@ void RenderTarget::render(float dt,
         renderTargetPipeline->setUniform3f(
             "environment.fogColor", scene->environment.fog.color.r,
             scene->environment.fog.color.g, scene->environment.fog.color.b);
+        renderTargetPipeline->setUniform4f(
+            "environment.look", scene->environment.look.punch,
+            scene->environment.look.saturation, scene->environment.look.lift,
+            scene->environment.look.sharpness);
     }
 
     renderTargetPipeline->setUniform1i("TextureType",

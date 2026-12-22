@@ -24,6 +24,7 @@ struct VertexOutput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
+    [[vk::location(10)]] nointerpolation float dissolve : TEXCOORD10;
     float4 gl_Position : SV_Position;
 };
 
@@ -58,6 +59,8 @@ VertexOutput vertexMain(VertexInput input)
     instanceModel[1] = input.instanceModel_1;
     instanceModel[2] = input.instanceModel_2;
     instanceModel[3] = input.instanceModel_3;
+    output.dissolve = uniforms.isInstanced != 0u ? instanceModel[0].w : 0.0;
+    instanceModel[0].w = 0.0;
     row_major float4x4 finalModel;
     bool hasInstanceMatrix = abs(instanceModel[3].w) > 0.5;
     if ((uniforms.isInstanced != 0u) && hasInstanceMatrix)
@@ -174,6 +177,7 @@ struct FragmentOutput
 
 struct FragmentInput
 {
+    [[vk::location(0)]] float4 outColor : TEXCOORD0;
     [[vk::location(9)]] float4 vegetationTint : TEXCOORD9;
     [[vk::location(1)]] float2 TexCoord : TEXCOORD1;
     [[vk::location(2)]] float3 Normal : TEXCOORD2;
@@ -183,6 +187,7 @@ struct FragmentInput
     [[vk::location(6)]] float3 TBN_2 : TEXCOORD6;
     [[vk::location(7)]] float4 textureUvOffsets : TEXCOORD7;
     [[vk::location(8)]] float2 aoUvOffset : TEXCOORD8;
+    [[vk::location(10)]] nointerpolation float dissolve : TEXCOORD10;
 };
 
 float4 sampleTextureAt(int  textureIndex, float2  uv, Sampler2D texture1, Sampler2D texture2, Sampler2D texture3, Sampler2D texture4, Sampler2D texture5, Sampler2D texture6, Sampler2D texture7, Sampler2D texture8, Sampler2D texture9, Sampler2D texture10)
@@ -409,6 +414,13 @@ float4 enableTextures(int  type, UBO  uniforms, Sampler2D texture1, float2 texCo
 FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position)
 {
     FragmentOutput output = {};
+    if (input.dissolve > 0.0)
+    {
+        float2 cell = floor(gl_FragCoord.xy);
+        float noise = frac(52.9829189 * frac(dot(cell, float2(0.06711056, 0.00583715))));
+        if (input.dissolve <= 1.0 ? noise < input.dissolve : noise >= input.dissolve - 1.0)
+            discard;
+    }
     row_major float3x3 TBN = {};
     TBN[0] = input.TBN_0;
     TBN[1] = input.TBN_1;
@@ -438,7 +450,12 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         baseColor *= sampledColor;
     if (uniforms.alphaCutoff >= 0.0)
     {
-        if (baseColor.a * uniforms.albedoAlpha < uniforms.alphaCutoff)
+        float2 texel = texCoord * 2048.0;
+        float2 du = ddx(texel);
+        float2 dv = ddy(texel);
+        float mip = max(0.0, 0.5 * log2(max(max(dot(du, du), dot(dv, dv)), 1e-8)));
+        float coverage = baseColor.a * uniforms.albedoAlpha * (1.0 + mip * 0.3);
+        if (coverage < uniforms.alphaCutoff)
             discard;
     }
     else
@@ -548,8 +565,13 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         n = normalize(input.Normal);
     }
     bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
+    if (leaf)
+        aoValue *= saturate(input.outColor.r);
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
-    float3 a = clamp(albedoColor * input.vegetationTint.xyz, float3(0.0), float3(1.0));
+    float3 tint = input.vegetationTint.xyz;
+    if (leaf)
+        tint *= input.outColor.g * lerp(float3(1.2, 1.06, .58), float3(1.0), saturate(input.outColor.b));
+    float3 a = clamp(albedoColor * tint, float3(0.0), float3(1.0));
     if (!all(a == a))
     {
         a = float3(0.0);
