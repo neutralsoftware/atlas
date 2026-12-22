@@ -2385,16 +2385,7 @@ bool Window::stepFrame() {
                         if (meshObject == nullptr) {
                             continue;
                         }
-                        meshObject->material.useNormalMap =
-                            model->material.useNormalMap;
-                        meshObject->material.normalMapStrength =
-                            model->material.normalMapStrength;
-                        meshObject->material.textureScale =
-                            model->material.textureScale;
-                        meshObject->material.textureOffset =
-                            model->material.textureOffset;
-                        meshObject->useDeferredRendering =
-                            model->useDeferredRendering;
+                        model->syncMeshRenderSettings(*meshObject);
                         if (meshObject->canUseDeferredRendering()) {
                             continue;
                         }

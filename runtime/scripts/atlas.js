@@ -209,6 +209,8 @@ export class Material {
         this.roughness = 0.5;
         this.ao = 1;
         this.reflectivity = 0;
+        this.alphaCutoff = -1;
+        this.doubleSided = false;
         this.emissiveColor = Color.black();
         this.emissiveIntensity = 0;
         this.normalMapStrength = 1;
@@ -524,6 +526,22 @@ export class Model extends GameObject {
 
     getObjects() {
         return globalThis.__atlasGetModelObjects(this);
+    }
+
+    getMaterialSlots() {
+        return globalThis.__atlasModelMaterialSlot(this);
+    }
+
+    getMaterialSlot(index) {
+        return globalThis.__atlasModelMaterialSlot(this, index);
+    }
+
+    setMaterialSlot(index, material, textures) {
+        return globalThis.__atlasModelMaterialSlot(this, index, material, textures);
+    }
+
+    resetMaterialSlot(index) {
+        return globalThis.__atlasModelMaterialSlot(this, index, null);
     }
 
     getAnimationClips() {

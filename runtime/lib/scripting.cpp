@@ -1338,6 +1338,8 @@ bool parseMaterial(JSContext *ctx, JSValueConst value, Material &out) {
     double roughness = out.roughness;
     double ao = out.ao;
     double reflectivity = out.reflectivity;
+    double alphaCutoff = out.alphaCutoff;
+    bool doubleSided = out.doubleSided;
     double emissiveIntensity = out.emissiveIntensity;
     double normalMapStrength = out.normalMapStrength;
     double transmittance = out.transmittance;
@@ -1366,6 +1368,8 @@ bool parseMaterial(JSContext *ctx, JSValueConst value, Material &out) {
     readNumberProperty(ctx, value, "roughness", roughness);
     readNumberProperty(ctx, value, "ao", ao);
     readNumberProperty(ctx, value, "reflectivity", reflectivity);
+    readNumberProperty(ctx, value, "alphaCutoff", alphaCutoff);
+    readBoolProperty(ctx, value, "doubleSided", doubleSided);
     readNumberProperty(ctx, value, "emissiveIntensity", emissiveIntensity);
     readNumberProperty(ctx, value, "normalMapStrength", normalMapStrength);
     readNumberProperty(ctx, value, "transmittance", transmittance);
@@ -1445,6 +1449,8 @@ bool parseMaterial(JSContext *ctx, JSValueConst value, Material &out) {
     out.roughness = static_cast<float>(roughness);
     out.ao = static_cast<float>(ao);
     out.reflectivity = static_cast<float>(reflectivity);
+    out.alphaCutoff = static_cast<float>(alphaCutoff);
+    out.doubleSided = doubleSided;
     out.emissiveColor = emissiveColor;
     out.emissiveIntensity = static_cast<float>(emissiveIntensity);
     out.normalMapStrength = static_cast<float>(normalMapStrength);
@@ -4256,6 +4262,9 @@ JSValue makeMaterial(JSContext *ctx, ScriptHost &host,
     setProperty(ctx, result, "ao", JS_NewFloat64(ctx, material.ao));
     setProperty(ctx, result, "reflectivity",
                 JS_NewFloat64(ctx, material.reflectivity));
+    setProperty(ctx, result, "alphaCutoff",
+                JS_NewFloat64(ctx, material.alphaCutoff));
+    setProperty(ctx, result, "doubleSided", JS_NewBool(ctx, material.doubleSided));
     setProperty(ctx, result, "emissiveColor",
                 makeColor(ctx, host, material.emissiveColor));
     setProperty(ctx, result, "emissiveIntensity",
@@ -14614,6 +14623,74 @@ JSValue jsGetModelObjects(JSContext *ctx, JSValueConst, int argc,
     return result;
 }
 
+JSValue jsModelMaterialSlot(JSContext *ctx, JSValueConst, int argc,
+                            JSValueConst *argv) {
+    auto *host = getHost(ctx);
+    if (!host || argc < 1)
+        return JS_ThrowTypeError(ctx, "Expected model");
+
+    Model *model = resolveModelArg(ctx, *host, argv[0]);
+    if (!model)
+        return JS_EXCEPTION;
+
+    if (argc == 1) {
+        JSValue result = JS_NewArray(ctx);
+        std::uint32_t position = 0;
+        for (const auto &[index, slot] : model->getMaterialSlots()) {
+            JSValue entry = JS_NewObject(ctx);
+            setProperty(ctx, entry, "index", JS_NewUint32(ctx, index));
+            setProperty(ctx, entry, "name", JS_NewStringLen(
+                ctx, slot.name.data(), slot.name.size()));
+            if (JS_SetPropertyUint32(ctx, result, position++, entry) < 0) {
+                JS_FreeValue(ctx, result);
+                return JS_EXCEPTION;
+            }
+        }
+        return result;
+    }
+
+    double number = 0.0;
+    if (!JS_IsNumber(argv[1]) || JS_ToFloat64(ctx, &number, argv[1]) < 0 ||
+        !std::isfinite(number) || number < 0.0 ||
+        number > std::numeric_limits<unsigned int>::max() ||
+        std::floor(number) != number)
+        return JS_ThrowTypeError(ctx, "Expected a material slot index");
+
+    const auto index = static_cast<unsigned int>(number);
+    const auto *current = model->getMaterialSlot(index);
+    if (argc == 2)
+        return current ? makeMaterial(ctx, *host, *current) : JS_NULL;
+    if (JS_IsNull(argv[2]))
+        return JS_NewBool(ctx, model->resetMaterialSlot(index));
+    if (!JS_IsObject(argv[2]))
+        return JS_ThrowTypeError(ctx, "Expected a material");
+    if (!current)
+        return JS_NewBool(ctx, false);
+
+    std::optional<std::vector<Texture>> textures;
+    if (argc > 3 && !JS_IsUndefined(argv[3])) {
+        std::uint32_t length = 0;
+        if (!JS_IsArray(argv[3]) || !getArrayLength(ctx, argv[3], length))
+            return JS_ThrowTypeError(ctx, "Expected an array of textures");
+        textures.emplace();
+        textures->reserve(length);
+        for (std::uint32_t i = 0; i < length; ++i) {
+            JSValue entry = JS_GetPropertyUint32(ctx, argv[3], i);
+            if (JS_IsException(entry))
+                return JS_EXCEPTION;
+            const auto *state = resolveTexture(ctx, *host, entry);
+            JS_FreeValue(ctx, entry);
+            if (!state)
+                return JS_EXCEPTION;
+            textures->push_back(*state->texture);
+        }
+    }
+
+    Material material = *current;
+    parseMaterial(ctx, argv[2], material);
+    return JS_NewBool(ctx, model->setMaterialSlot(index, material, textures));
+}
+
 JSValue jsModelAnimation(JSContext *ctx, JSValueConst, int argc,
                          JSValueConst *argv) {
     auto *host = getHost(ctx);
@@ -17330,6 +17407,9 @@ void runtime::scripting::installGlobals(JSContext *ctx) {
     JS_SetPropertyStr(
         ctx, global, "__atlasGetModelObjects",
         JS_NewCFunction(ctx, jsGetModelObjects, "__atlasGetModelObjects", 1));
+    JS_SetPropertyStr(ctx, global, "__atlasModelMaterialSlot",
+                      JS_NewCFunction(ctx, jsModelMaterialSlot,
+                                      "__atlasModelMaterialSlot", 4));
     JS_SetPropertyStr(ctx, global, "__atlasModelAnimation",
                       JS_NewCFunction(ctx, jsModelAnimation,
                                       "__atlasModelAnimation", 2));

@@ -299,10 +299,7 @@ void collectDdgiObject(Renderable *renderable,
             if (object == nullptr) {
                 continue;
             }
-            object->material.useNormalMap = model->material.useNormalMap;
-            object->material.normalMapStrength =
-                model->material.normalMapStrength;
-            object->useDeferredRendering = model->useDeferredRendering;
+            model->syncMeshRenderSettings(*object);
             if (seen.insert(object).second) {
                 objects.push_back(object);
             }

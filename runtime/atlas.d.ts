@@ -437,6 +437,8 @@ declare module "atlas" {
          * The reflectivity.
          */
         reflectivity: number;
+        alphaCutoff?: number;
+        doubleSided?: boolean;
         /**
          * The emissive color.
          */
@@ -955,6 +957,10 @@ declare module "atlas" {
          * @returns The objects.
          */
         getObjects(): CoreObject[];
+        getMaterialSlots(): { index: number; name: string }[];
+        getMaterialSlot(index: number): Material | null;
+        setMaterialSlot(index: number, material: Partial<Material>, textures?: Texture[]): boolean;
+        resetMaterialSlot(index: number): boolean;
         getAnimationClips(): string[];
         playAnimation(name: string, loop?: boolean, speed?: number): boolean;
         crossfadeAnimation(name: string, seconds: number, loop?: boolean, speed?: number): boolean;

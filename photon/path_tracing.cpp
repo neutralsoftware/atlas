@@ -104,6 +104,7 @@ uint64_t pathTracingObjectStateHash(CoreObject *object,
     append(&material.roughness, sizeof(material.roughness));
     append(&material.ao, sizeof(material.ao));
     append(&material.reflectivity, sizeof(material.reflectivity));
+    append(&material.alphaCutoff, sizeof(material.alphaCutoff));
     append(&material.emissiveColor, sizeof(material.emissiveColor));
     append(&material.emissiveIntensity, sizeof(material.emissiveIntensity));
     append(&material.normalMapStrength, sizeof(material.normalMapStrength));
@@ -244,10 +245,7 @@ void collectPathTracingObject(Renderable *renderable,
                 (!model->canUseDeferredRendering() && !object->isDecal())) {
                 continue;
             }
-            object->material.useNormalMap = model->material.useNormalMap;
-            object->material.normalMapStrength =
-                model->material.normalMapStrength;
-            object->useDeferredRendering = model->useDeferredRendering;
+            model->syncMeshRenderSettings(*object);
             if (seen.insert(object).second) {
                 objects.push_back(object);
             }
