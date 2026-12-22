@@ -314,18 +314,7 @@ void Window::deferredRendering(
                 if (meshRenderable == nullptr || meshRenderable->editorOnly) {
                     continue;
                 }
-                meshRenderable->material.useNormalMap =
-                    model->material.useNormalMap;
-                meshRenderable->material.normalMapStrength =
-                    model->material.normalMapStrength;
-                meshRenderable->material.textureScale =
-                    model->material.textureScale;
-                meshRenderable->material.textureOffset =
-                    model->material.textureOffset;
-                meshRenderable->material.detailNormalOffset = model->material.detailNormalOffset;
-                meshRenderable->material.detailNormalScale = model->material.detailNormalScale;
-                meshRenderable->useDeferredRendering =
-                    model->useDeferredRendering;
+                model->syncMeshRenderSettings(*meshRenderable);
                 if (!meshRenderable->canUseDeferredRendering()) {
                     continue;
                 }

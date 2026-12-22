@@ -28,6 +28,8 @@ struct StaticGltfMesh {
     std::vector<StaticGltfRange> ranges;
     Material material;
     std::string name;
+    unsigned int materialIndex;
+    std::string materialName;
 };
 
 struct StaticGltfStream {
@@ -194,6 +196,8 @@ loadLargeStaticGltf(const std::filesystem::path &path,
             StaticGltfStream positions, normals, uvs, indices;
             glm::vec3 minimum, maximum;
             Material material;
+            unsigned int materialIndex;
+            std::string materialName;
         };
         std::vector<Primitive> primitives;
         for (const auto &primitive : asset.at("meshes").front().at("primitives")) {
@@ -210,7 +214,8 @@ loadLargeStaticGltf(const std::filesystem::path &path,
                 staticGltfStream(asset, attrs.at("NORMAL").get<size_t>(), "VEC3", 5126, 12, size),
                 staticGltfStream(asset, attrs.at("TEXCOORD_0").get<size_t>(), "VEC2", 5126, 8, size),
                 staticGltfStream(asset, primitive.at("indices").get<size_t>(), "SCALAR", 5125, 4, size),
-                {low[0], low[1], low[2]}, {high[0], high[1], high[2]}, {}};
+                {low[0], low[1], low[2]}, {high[0], high[1], high[2]}, {},
+                primitive.at("material").get<unsigned int>(), {}};
             if (layout.normals.count != layout.positions.count ||
                 layout.uvs.count != layout.positions.count || layout.indices.count % 3 != 0)
                 return std::nullopt;
@@ -219,7 +224,8 @@ loadLargeStaticGltf(const std::filesystem::path &path,
                     low[axis] > high[axis])
                     return std::nullopt;
             }
-            const auto &material = asset.at("materials").at(primitive.at("material").get<size_t>());
+            const auto &material = asset.at("materials").at(layout.materialIndex);
+            layout.materialName = material.value("name", std::string{});
             if (material.value("alphaMode", std::string("OPAQUE")) != "OPAQUE" ||
                 material.contains("extensions") || material.contains("normalTexture") ||
                 material.contains("occlusionTexture") || material.contains("emissiveTexture"))
@@ -264,6 +270,8 @@ loadLargeStaticGltf(const std::filesystem::path &path,
             mesh.name = primitives.size() == 1 ? meshName
                 : meshName + "-" + std::to_string(meshes.size());
             mesh.material = layout.material;
+            mesh.materialIndex = layout.materialIndex;
+            mesh.materialName = layout.materialName;
             mesh.vertices.resize(layout.positions.count);
             const auto *positions = bytes.get() + layout.positions.offset;
             const auto *normals = bytes.get() + layout.normals.offset;

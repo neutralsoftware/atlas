@@ -171,6 +171,25 @@ bool isNumericArray(const QJsonArray &array) {
     });
 }
 
+QJsonObject materialSlotAt(const QJsonObject &object, int index) {
+    for (const auto &entry : object.value("materialSlots").toArray()) {
+        const auto slot = entry.toObject();
+        if (slot.value("index").toInt(-1) == index)
+            return slot;
+    }
+    return {};
+}
+
+bool sameMaterialSlots(const QJsonArray &left, const QJsonArray &right) {
+    return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                      [](const QJsonValue &a, const QJsonValue &b) {
+        const auto first = a.toObject();
+        const auto second = b.toObject();
+        return first.value("index") == second.value("index") &&
+               first.value("name") == second.value("name");
+    });
+}
+
 bool isColorProperty(const QString &name, const QJsonArray &array) {
     return name.contains("color", Qt::CaseInsensitive) &&
            (array.size() == 3 || array.size() == 4) && isNumericArray(array);
@@ -1029,19 +1048,19 @@ QWidget *colorField(const QJsonArray &value, const PropertyChanged &changed,
     layout->addWidget(text, 1);
     QObject::connect(
         swatch, &QPushButton::clicked, field,
-        [field, color, normalized, value, changed, path,
-         updateDisplay]() mutable {
+        [field, text, color, normalized, value, changed, path, updateDisplay] {
+            const QColor current(text->text());
             const QColor next = QColorDialog::getColor(
-                color, field, "Choose Color", QColorDialog::ShowAlphaChannel);
+                current.isValid() ? current : color, field, "Choose Color",
+                QColorDialog::ShowAlphaChannel);
             if (!next.isValid())
                 return;
-            color = next;
-            updateDisplay(color);
+            updateDisplay(next);
             const double divisor = normalized ? 255.0 : 1.0;
-            QJsonArray result{color.red() / divisor, color.green() / divisor,
-                              color.blue() / divisor};
+            QJsonArray result{next.red() / divisor, next.green() / divisor,
+                              next.blue() / divisor};
             if (value.size() > 3)
-                result.append(color.alpha() / divisor);
+                result.append(next.alpha() / divisor);
             changed(path, result);
         });
     QObject::connect(text, &QLineEdit::editingFinished, field,
@@ -1813,6 +1832,8 @@ void InspectorPanel::applySceneSnapshot(const QString &snapshot) {
         }
         const bool structureChanged =
             updated.value("type") != inspectedObject.value("type") ||
+            !sameMaterialSlots(updated.value("materialSlots").toArray(),
+                               inspectedObject.value("materialSlots").toArray()) ||
             jsonShape(updated.value("properties")) !=
                 jsonShape(inspectedObject.value("properties")) ||
             updated.value("properties")
@@ -1893,6 +1914,15 @@ void InspectorPanel::refreshObjectEditors(const QJsonObject &object) {
             refreshTaggedEditors(card, objectProperties);
         } else if (scope == "material") {
             refreshTaggedEditors(card, QJsonObject{{"source", materialPath}});
+        } else if (scope.startsWith("materialSlot:")) {
+            const auto slot = materialSlotAt(object, scope.section(':', 1).toInt());
+            const auto configuration = slot.value("override").toObject();
+            const auto source = configuration.value("source").toString();
+            if (auto *label = card->findChild<QLabel *>("materialSlotSource"))
+                label->setText(source.isEmpty() ? tr("Model default") : source);
+            if (auto *button = card->findChild<QPushButton *>("resetMaterialSlot"))
+                button->setEnabled(!configuration.isEmpty());
+            refreshTaggedEditors(card, slot.value("properties").toObject());
         } else if (scope.startsWith("component:")) {
             bool validIndex = false;
             const int index = scope.section(':', 1, 1).toInt(&validIndex);
@@ -2191,6 +2221,58 @@ void InspectorPanel::showObject(const QJsonObject &object) {
             });
             contentLayout->addWidget(card);
         }
+    }
+
+    const auto materialSlots = object.value("materialSlots").toArray();
+    for (const auto &entry : materialSlots) {
+        const auto slot = entry.toObject();
+        const int index = slot.value("index").toInt(-1);
+        const auto configuration = slot.value("override").toObject();
+        const auto source = configuration.value("source").toString();
+        const auto name = slot.value("name").toString();
+        const auto slotLabel = tr("Slot %1").arg(index);
+        const auto title = name == QStringLiteral("Slot %1").arg(index)
+                               ? slotLabel
+                               : tr("%1 · %2").arg(name, slotLabel);
+        auto *card = componentCard(
+            title, slot.value("properties").toObject(), QString(),
+            [this, update, objectId, index](const QString &path,
+                                            const QJsonValue &value) {
+                auto configuration = materialSlotAt(findObject(objectId), index)
+                                         .value("override").toObject();
+                auto properties = configuration.value("properties").toObject();
+                properties.insert(path.mid(1), value);
+                configuration.insert("properties", properties);
+                update("materialSlot", index, "/override", configuration);
+            },
+            content, {}, {}, QStringLiteral("materialSlot:%1").arg(index));
+        auto *body = card->findChild<QWidget *>("inspectorComponentBody");
+        auto *label = new QLabel(source.isEmpty() ? tr("Model default") : source, body);
+        label->setObjectName("materialSlotSource");
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        body->layout()->addWidget(label);
+        auto *controls = new QWidget(body);
+        auto *layout = new QHBoxLayout(controls);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *browse = new QPushButton(tr("Assign Material…"), controls);
+        auto *reset = new QPushButton(tr("Reset Slot"), controls);
+        reset->setObjectName("resetMaterialSlot");
+        reset->setEnabled(!configuration.isEmpty());
+        layout->addWidget(browse);
+        layout->addWidget(reset);
+        body->layout()->addWidget(controls);
+        connect(browse, &QPushButton::clicked, this, [this, update, index] {
+            const auto path = QFileDialog::getOpenFileName(
+                this, tr("Assign Slot Material"), QFileInfo(projectFile).absolutePath(),
+                tr("Materials (*.amat *.material *.json)"));
+            if (!path.isEmpty())
+                update("materialSlot", index, "/override", QJsonObject{{"source", path}});
+        });
+        connect(reset, &QPushButton::clicked, this, [update, index] {
+            update("materialSlot", index, "/override", QJsonObject{});
+        });
+        contentLayout->addWidget(card);
     }
 
     if (type.compare("model", Qt::CaseInsensitive) == 0) {

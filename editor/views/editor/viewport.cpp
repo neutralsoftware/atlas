@@ -718,7 +718,11 @@ class RuntimePropertyCommand : public QUndoCommand {
         }
     }
 
-    int id() const override { return component == "terrainStroke" ? -1 : 0x415450; }
+    int id() const override {
+        return component == "terrainStroke" || component == "materialSlot"
+                   ? -1
+                   : 0x415450;
+    }
 
     bool mergeWith(const QUndoCommand *other) override {
         const auto *command =
@@ -2376,6 +2380,13 @@ ViewportPanel::runtimeObjectProperty(int id, const QString &component,
         return snapshotValueAt(object, propertyPath);
     if (normalized == "object")
         return snapshotValueAt(object.value("properties"), propertyPath);
+    if (normalized == "materialslot") {
+        for (const auto &value : object.value("materialSlots").toArray()) {
+            if (value.toObject().value("index").toInt(-1) == componentIndex)
+                return snapshotValueAt(value, propertyPath);
+        }
+        return QJsonValue(QJsonValue::Undefined);
+    }
     const QJsonArray components = object.value("components").toArray();
     if (componentIndex < 0 || componentIndex >= components.size())
         return QJsonValue(QJsonValue::Undefined);

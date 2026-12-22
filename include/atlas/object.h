@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <any>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -934,6 +935,8 @@ class ModelMesh : public CoreObject {
     void updateSkin(const std::vector<glm::mat4> &globalPose);
     void bindSkin(opal::Pipeline &pipeline) const override;
 
+    unsigned int materialSlot = 0;
+    bool materialSlotOverridden = false;
     Skin skin;
     glm::mat4 inverseMeshTransform{1.0f};
     std::vector<glm::mat4> jointMatrices;
@@ -962,6 +965,25 @@ class ModelMesh : public CoreObject {
  */
 class Model : public GameObject {
   public:
+    struct MaterialSlot {
+        std::string name;
+        Material defaultMaterial;
+        std::vector<Texture> defaultTextures;
+    };
+
+    const std::map<unsigned int, MaterialSlot> &getMaterialSlots() const {
+        return materialSlots;
+    }
+    const Material *getMaterialSlot(unsigned int slot) const;
+    bool isMaterialSlotOverridden(unsigned int slot) const;
+    bool setMaterialSlot(
+        unsigned int slot, const Material &value,
+        const std::optional<std::vector<Texture>> &textures = std::nullopt);
+    bool resetMaterialSlot(unsigned int slot);
+    void setMaterialOverride(const Material &value,
+                             const std::vector<Texture> &textures);
+    void syncMeshRenderSettings(CoreObject &mesh) const;
+
     void setLodDistances(float medium, float low, float maximum = 0.0f);
     /**
      * @brief Loads the model from a resource.
@@ -1066,13 +1088,7 @@ class Model : public GameObject {
             if (obj == nullptr) {
                 continue;
             }
-            obj->material.useNormalMap = material.useNormalMap;
-            obj->material.normalMapStrength = material.normalMapStrength;
-            obj->material.textureScale = material.textureScale;
-            obj->material.textureOffset = material.textureOffset;
-            obj->material.detailNormalScale = material.detailNormalScale;
-            obj->material.detailNormalOffset = material.detailNormalOffset;
-            obj->useDeferredRendering = useDeferredRendering;
+            syncMeshRenderSettings(*obj);
             obj->render(dt, commandBuffer, updatePipeline);
         }
     }
@@ -1095,13 +1111,7 @@ class Model : public GameObject {
             if (obj == nullptr) {
                 continue;
             }
-            obj->material.useNormalMap = material.useNormalMap;
-            obj->material.normalMapStrength = material.normalMapStrength;
-            obj->material.textureScale = material.textureScale;
-            obj->material.textureOffset = material.textureOffset;
-            obj->material.detailNormalScale = material.detailNormalScale;
-            obj->material.detailNormalOffset = material.detailNormalOffset;
-            obj->useDeferredRendering = useDeferredRendering;
+            syncMeshRenderSettings(*obj);
             if (lodDistances)
                 obj->setLodDistances((*lodDistances)[0], (*lodDistances)[1],
                                      (*lodDistances)[2]);
@@ -1207,6 +1217,13 @@ class Model : public GameObject {
     Scale3d modelScale{1.0f, 1.0f, 1.0f};
 
     Animator animator;
+    std::map<unsigned int, MaterialSlot> materialSlots;
+
+    const ModelMesh *findMaterialSlotMesh(unsigned int slot) const;
+    void registerMaterialSlot(ModelMesh &mesh, unsigned int slot,
+                              std::string name);
+    bool applyMaterialSlot(unsigned int slot, const Material &value,
+                           const std::vector<Texture> *textures, bool overridden);
 
     friend class Terrain;
     void loadModel(

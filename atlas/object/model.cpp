@@ -1232,6 +1232,7 @@ void Model::loadModel(
         if (auto meshes = atlas::detail::loadLargeStaticGltf(resource.path, progress)) {
             std::vector<std::shared_ptr<CoreObject>> loaded;
             loaded.reserve(meshes->size());
+            materialSlots.clear();
             for (auto &mesh : *meshes) {
                 auto object = std::make_shared<ModelMesh>();
                 object->vertices = std::move(mesh.vertices);
@@ -1248,6 +1249,8 @@ void Model::loadModel(
                     maximum = glm::max(maximum, range.maximum);
                 }
                 object->importedRenderBounds = CoreObject::RenderBounds{minimum, maximum};
+                registerMaterialSlot(*object, mesh.materialIndex,
+                                     std::move(mesh.materialName));
                 loaded.push_back(std::move(object));
             }
             animator.setSkeleton({});
@@ -1359,6 +1362,7 @@ void Model::loadModel(
                      (!embeddedAnimationsOnly || scene->HasAnimations());
     const auto imported = loadAnimations ? importSkeleton(scene) : SkeletonImportResult{};
     objects.clear();
+    materialSlots.clear();
     animator.setSkeleton(imported.skeleton);
     if (loadAnimations) {
         for (unsigned int i = 0; i < scene->mNumAnimations; ++i) {
@@ -1658,15 +1662,15 @@ void Model::finishMesh(
     ModelMesh &object, const aiMesh &mesh, const aiScene &scene,
     std::unordered_map<std::string, Texture> &textureCache) {
     std::vector<Texture> textures;
+    aiString materialName;
     if (mesh.mMaterialIndex < scene.mNumMaterials) {
         aiMaterial *material = scene.mMaterials[mesh.mMaterialIndex];
         importMaterialProperties(material, object);
         aiString alphaMode;
-        aiString materialName;
+        material->Get(AI_MATKEY_NAME, materialName);
         if (usesGltfTextureCoordinates &&
             material->Get(AI_MATKEY_GLTF_ALPHAMODE, alphaMode) == AI_SUCCESS &&
-            std::string_view(alphaMode.C_Str()) == "BLEND" &&
-            material->Get(AI_MATKEY_NAME, materialName) == AI_SUCCESS) {
+            std::string_view(alphaMode.C_Str()) == "BLEND") {
             std::string name = materialName.C_Str();
             std::transform(name.begin(), name.end(), name.begin(),
                            [](unsigned char ch) { return std::tolower(ch); });
@@ -1768,6 +1772,7 @@ void Model::finishMesh(
         }
     }
 
+    registerMaterialSlot(object, mesh.mMaterialIndex, materialName.C_Str());
     object.name = mesh.mName.length > 0 ? mesh.mName.C_Str() : "Mesh";
 
     ResourceEventInfo info;
@@ -1949,6 +1954,106 @@ bool Model::importAnimationClip(const Resource &resource,
     return false;
 }
 
+void Model::registerMaterialSlot(ModelMesh &mesh, unsigned int slot,
+                                 std::string name) {
+    mesh.materialSlot = slot;
+    if (!materialSlots.contains(slot)) {
+        if (name.empty())
+            name = "Slot " + std::to_string(slot);
+        materialSlots.emplace(slot, MaterialSlot{
+            std::move(name), mesh.material, mesh.textures});
+    }
+}
+
+const ModelMesh *Model::findMaterialSlotMesh(unsigned int slot) const {
+    for (const auto &object : objects) {
+        const auto *mesh = dynamic_cast<const ModelMesh *>(object.get());
+        if (mesh && mesh->materialSlot == slot)
+            return mesh;
+    }
+    return nullptr;
+}
+
+const Material *Model::getMaterialSlot(unsigned int slot) const {
+    const auto *mesh = findMaterialSlotMesh(slot);
+    return mesh ? &mesh->material : nullptr;
+}
+
+bool Model::isMaterialSlotOverridden(unsigned int slot) const {
+    const auto *mesh = findMaterialSlotMesh(slot);
+    return mesh && mesh->materialSlotOverridden;
+}
+
+bool Model::applyMaterialSlot(unsigned int slot, const Material &value,
+                              const std::vector<Texture> *textures,
+                              bool overridden) {
+    bool found = false;
+    for (auto &object : objects) {
+        auto *mesh = dynamic_cast<ModelMesh *>(object.get());
+        if (!mesh || mesh->materialSlot != slot)
+            continue;
+        mesh->material = value;
+        mesh->materialSlotOverridden = overridden;
+        if (textures) {
+            mesh->textures = *textures;
+            if (textures->empty())
+                mesh->renderOnlyColor();
+            else
+                mesh->renderOnlyTexture();
+        }
+        found = true;
+    }
+    return found;
+}
+
+bool Model::setMaterialSlot(
+    unsigned int slot, const Material &value,
+    const std::optional<std::vector<Texture>> &textures) {
+    return applyMaterialSlot(slot, value, textures ? &*textures : nullptr, true);
+}
+
+bool Model::resetMaterialSlot(unsigned int slot) {
+    const auto it = materialSlots.find(slot);
+    return it != materialSlots.end() &&
+           applyMaterialSlot(slot, it->second.defaultMaterial,
+                             &it->second.defaultTextures, false);
+}
+
+void Model::setMaterialOverride(const Material &value,
+                                const std::vector<Texture> &textures) {
+    material = value;
+    for (auto &[index, slot] : materialSlots) {
+        slot.defaultMaterial = value;
+        slot.defaultTextures = textures;
+    }
+    for (auto &object : objects) {
+        if (!object)
+            continue;
+        const auto *mesh = dynamic_cast<const ModelMesh *>(object.get());
+        if (mesh && mesh->materialSlotOverridden)
+            continue;
+        object->material = value;
+        object->textures = textures;
+        if (textures.empty())
+            object->renderOnlyColor();
+        else
+            object->renderOnlyTexture();
+    }
+}
+
+void Model::syncMeshRenderSettings(CoreObject &object) const {
+    const auto *mesh = dynamic_cast<const ModelMesh *>(&object);
+    if (!mesh || !mesh->materialSlotOverridden) {
+        object.material.useNormalMap = material.useNormalMap;
+        object.material.normalMapStrength = material.normalMapStrength;
+        object.material.textureScale = material.textureScale;
+        object.material.textureOffset = material.textureOffset;
+        object.material.detailNormalScale = material.detailNormalScale;
+        object.material.detailNormalOffset = material.detailNormalOffset;
+    }
+    object.useDeferredRendering = useDeferredRendering;
+}
+
 void Model::update(Window &window) {
     for (auto &component : components) {
         component->update(window.getDeltaTime());
@@ -1960,11 +2065,7 @@ void Model::update(Window &window) {
         }
         if (auto *mesh = dynamic_cast<ModelMesh *>(obj.get()))
             mesh->updateSkin(animator.getGlobalPose());
-        obj->material.useNormalMap = material.useNormalMap;
-        obj->material.normalMapStrength = material.normalMapStrength;
-        obj->material.textureScale = material.textureScale;
-        obj->material.textureOffset = material.textureOffset;
-        obj->useDeferredRendering = useDeferredRendering;
+        syncMeshRenderSettings(*obj);
         obj->update(window);
     }
 }

@@ -909,20 +909,7 @@ void applyParticleEmitterProperties(ParticleEmitter &emitter,
     }
 }
 
-MaterialDefinition loadMaterialDefinition(const json &value,
-                                          const std::string &baseDir) {
-    JsonDefinition definition = loadJsonDefinition(value, baseDir);
-    const json *materialNode = findField(definition.data, {"material"});
-    const json &materialData =
-        materialNode != nullptr && materialNode->is_object() ? *materialNode
-                                                             : definition.data;
-
-    if (!materialData.is_object()) {
-        throw std::runtime_error("Material definition must be an object");
-    }
-
-    MaterialDefinition loaded;
-
+void readMaterialProperties(const json &materialData, MaterialDefinition &loaded) {
     tryReadColorAny(materialData, {"albedo", "color", "baseColor"},
                     loaded.material.albedo);
     tryReadColorAny(materialData,
@@ -930,6 +917,8 @@ MaterialDefinition loadMaterialDefinition(const json &value,
                     loaded.material.emissiveColor);
     tryReadFloatAny(materialData, {"metallic"}, loaded.material.metallic);
     tryReadFloatAny(materialData, {"roughness"}, loaded.material.roughness);
+    tryReadFloatAny(materialData, {"alphaCutoff"}, loaded.material.alphaCutoff);
+    tryReadBoolAny(materialData, {"doubleSided"}, loaded.material.doubleSided);
     tryReadFloatAny(materialData, {"ao", "ambientOcclusion"},
                     loaded.material.ao);
     tryReadFloatAny(materialData, {"reflectivity"},
@@ -997,6 +986,26 @@ MaterialDefinition loadMaterialDefinition(const json &value,
                     loaded.material.subsurfaceColor);
     tryReadColorAny(materialData, {"subsurfaceRadius"},
                     loaded.material.subsurfaceRadius);
+}
+
+MaterialDefinition loadMaterialDefinition(const json &value,
+                                          const std::string &baseDir,
+                                          bool loadTextures = true) {
+    JsonDefinition definition = loadJsonDefinition(value, baseDir);
+    const json *materialNode = findField(definition.data, {"material"});
+    const json &materialData =
+        materialNode != nullptr && materialNode->is_object() ? *materialNode
+                                                             : definition.data;
+
+    if (!materialData.is_object()) {
+        throw std::runtime_error("Material definition must be an object");
+    }
+
+    MaterialDefinition loaded;
+
+    readMaterialProperties(materialData, loaded);
+    if (!loadTextures)
+        return loaded;
 
     auto appendTexture = [&](std::initializer_list<const char *> keys,
                              TextureType type, bool allowTypeOverride) {
@@ -2668,16 +2677,57 @@ void applyMaterial(GameObject &object, const MaterialDefinition &material) {
         return;
     }
 
-    if (auto *model = dynamic_cast<Model *>(&object); model != nullptr) {
-        model->material = material.material;
-        for (auto &mesh : model->getObjects()) {
-            if (mesh != nullptr) {
-                mesh->material = material.material;
-                mesh->textures.clear();
-            }
-        }
-        for (const auto &texture : material.textures) {
-            model->attachTexture(texture);
+    if (auto *model = dynamic_cast<Model *>(&object)) {
+        model->setMaterialOverride(material.material, material.textures);
+    }
+}
+
+bool applyMaterialSlotOverride(Model &model, unsigned int index,
+                               const json &configuration,
+                               const std::string &baseDir,
+                               bool keepCurrentTextures = false) {
+    const auto slot = model.getMaterialSlots().find(index);
+    if (slot == model.getMaterialSlots().end() || !configuration.is_object())
+        return false;
+    if (configuration.empty())
+        return model.resetMaterialSlot(index);
+
+    MaterialDefinition definition{slot->second.defaultMaterial,
+                                  slot->second.defaultTextures};
+    if (const auto source = configuration.find("source");
+        source != configuration.end()) {
+        if (!source->is_string() || source->get_ref<const std::string &>().empty())
+            return false;
+        definition = loadMaterialDefinition(*source, baseDir, !keepCurrentTextures);
+    }
+    if (const auto properties = configuration.find("properties");
+        properties != configuration.end()) {
+        if (!properties->is_object())
+            return false;
+        readMaterialProperties(*properties, definition);
+    }
+    if (keepCurrentTextures)
+        return model.setMaterialSlot(index, definition.material);
+    return model.setMaterialSlot(index, definition.material,
+                                 std::move(definition.textures));
+}
+
+void applyMaterialSlotOverrides(Model &model, const json &objectData,
+                                const std::string &baseDir) {
+    const auto overrides = objectData.find("materialSlots");
+    if (overrides == objectData.end() || !overrides->is_object())
+        return;
+    for (const auto &[key, configuration] : overrides->items()) {
+        unsigned int index = 0;
+        const auto [end, error] = std::from_chars(
+            key.data(), key.data() + key.size(), index);
+        if (error != std::errc{} || end != key.data() + key.size())
+            continue;
+        try {
+            applyMaterialSlotOverride(model, index, configuration, baseDir);
+        } catch (const std::exception &error) {
+            RUNTIME_LOG("Material slot could not be applied: " +
+                        std::string(error.what()));
         }
     }
 }
@@ -5127,6 +5177,7 @@ createRenderable(Context &context, const json &objectData,
                           loadMaterialDefinition(*materialField, baseDir));
         }
 
+        applyMaterialSlotOverrides(*object, objectData, baseDir);
         applyTransform(*object, objectData);
         if (objectData.value("brokenDown", false)) {
             context.breakDownModel(static_cast<int>(object->getId()));
@@ -5953,6 +6004,33 @@ json editorObjectJson(const Context &context, GameObject &object,
         auto &properties = node["properties"];
         if (!properties.contains("animationGraph"))
             properties["animationGraph"] = "";
+        const json overrides = properties.value("materialSlots", json::object());
+        properties.erase("materialSlots");
+        auto &slots = node["materialSlots"] = json::array();
+        for (const auto &[index, slot] : model->getMaterialSlots()) {
+            const auto *material = model->getMaterialSlot(index);
+            if (!material)
+                continue;
+            const auto key = std::to_string(index);
+            slots.push_back({
+                {"index", index}, {"name", slot.name},
+                {"override", overrides.is_object()
+                                 ? overrides.value(key, json::object())
+                                 : json::object()},
+                {"properties", {
+                    {"baseColor", colorToJson(material->albedo)},
+                    {"metallic", material->metallic},
+                    {"roughness", material->roughness},
+                    {"ao", material->ao},
+                    {"emissiveColor", colorToJson(material->emissiveColor)},
+                    {"emissiveIntensity", material->emissiveIntensity},
+                    {"normalMapStrength", material->normalMapStrength},
+                    {"useNormalMap", material->useNormalMap},
+                    {"doubleSided", material->doubleSided},
+                    {"alphaCutoff", material->alphaCutoff},
+                }},
+            });
+        }
         auto &clips = node["animationClips"] = json::array();
         for (const auto &clip : model->getAnimator().getClips())
             clips.push_back(clip.name);
@@ -6183,6 +6261,55 @@ bool Context::setObjectProperty(int id, const std::string &component,
     WindowActivationScope activeWindow(*window);
 
     const std::string normalizedComponent = normalizeToken(component);
+    if (normalizedComponent == "materialslot") {
+        auto *model = dynamic_cast<Model *>(object);
+        if (!model || componentIndex < 0 || propertyPath != "/override" ||
+            !value.is_object())
+            return false;
+
+        json configuration = value;
+        if (auto source = configuration.find("source");
+            source != configuration.end() && source->is_string()) {
+            const auto &path = source->get_ref<const std::string &>();
+            if (path.empty())
+                return false;
+            const auto resolved = std::filesystem::path(
+                resolveRuntimePath(sceneDir, path));
+            const auto relative = resolved.lexically_relative(sceneDir);
+            *source = (relative.empty() ? resolved : relative).generic_string();
+        }
+        auto &sourceData = editorObjectSourceData[id];
+        const auto key = std::to_string(componentIndex);
+        const auto overrides = sourceData.find("materialSlots");
+        const auto source = configuration.find("source");
+        const bool keepCurrentTextures =
+            source != configuration.end() && configuration.contains("properties") &&
+            overrides != sourceData.end() && overrides->is_object() &&
+            overrides->contains(key) && overrides->at(key).is_object() &&
+            overrides->at(key).contains("source") &&
+            overrides->at(key).at("source") == *source &&
+            model->isMaterialSlotOverridden(componentIndex);
+        try {
+            if (!applyMaterialSlotOverride(*model, componentIndex, configuration,
+                                           sceneDir, keepCurrentTextures))
+                return false;
+        } catch (const std::exception &error) {
+            RUNTIME_LOG("Material slot could not be applied: " +
+                        std::string(error.what()));
+            if (errorReporter)
+                errorReporter(error.what());
+            return false;
+        }
+
+        auto &stored = sourceData["materialSlots"];
+        if (!stored.is_object())
+            stored = json::object();
+        if (configuration.empty())
+            stored.erase(key);
+        else
+            stored[key] = std::move(configuration);
+        return true;
+    }
     if (normalizedComponent == "terrainstroke") {
         auto *terrain = dynamic_cast<Terrain *>(object);
         if (!terrain || !value.is_object())
@@ -6636,7 +6763,10 @@ bool Context::setObjectMaterial(int id, const std::string &path) {
     if (!error && !relative.empty()) {
         storedPath = relative.generic_string();
     }
-    editorObjectSourceData[id]["material"] = storedPath;
+    auto &sourceData = editorObjectSourceData[id];
+    sourceData["material"] = storedPath;
+    if (auto *model = dynamic_cast<Model *>(object))
+        applyMaterialSlotOverrides(*model, sourceData, sceneDir);
     return true;
 }
 
