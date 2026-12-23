@@ -166,7 +166,11 @@ def save(name, parts, materials, images):
         attributes = dict(POSITION=store(positions, "VEC3", 5126), NORMAL=store(normals, "VEC3", 5126),
                           TEXCOORD_0=store(coords, "VEC2", 5126))
         if materials[material].get("alphaMode") == "MASK":
-            attributes["COLOR_0"] = store(np.array(crown_occlusion(positions.tolist(), groups[0].tolist() if groups else None)), "VEC4", 5126)
+            custom = groups[0] if groups else None
+            if custom is not None and isinstance(custom, np.ndarray) and custom.ndim == 2 and custom.shape[1] == 4:
+                attributes["COLOR_0"] = store(custom, "VEC4", 5126)
+            else:
+                attributes["COLOR_0"] = store(np.array(crown_occlusion(positions.tolist(), custom.tolist() if custom is not None else None)), "VEC4", 5126)
         indices = store(faces.reshape(-1, 1).astype(np.uint32), "SCALAR", 5125)
         primitives.append(dict(attributes=attributes, material=material, indices=indices))
     result = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0)],
