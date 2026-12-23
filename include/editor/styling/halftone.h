@@ -6,7 +6,7 @@
 
 namespace styling {
 
-QPixmap halftoneOrb(const QSize &size, qreal devicePixelRatio);
+QPixmap asciiStar(const QSize &size, qreal devicePixelRatio);
 QPixmap halftoneHorizon(const QSize &size, qreal devicePixelRatio);
 
 }

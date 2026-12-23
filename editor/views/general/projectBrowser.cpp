@@ -406,15 +406,15 @@ void ProjectBrowser::setupUi() {
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->setSpacing(0);
 
-    auto *orb = new QLabel(column);
-    orb->setPixmap(styling::halftoneOrb(QSize(104, 104), devicePixelRatioF()));
-    orb->setAlignment(Qt::AlignCenter);
+    auto *star = new QLabel(column);
+    star->setPixmap(styling::asciiStar(QSize(150, 147), devicePixelRatioF()));
+    star->setAlignment(Qt::AlignCenter);
     auto *title = new QLabel("What are we building today?", column);
     title->setObjectName("launcherTitle");
     title->setAlignment(Qt::AlignCenter);
-    contentLayout->addSpacing(18);
-    contentLayout->addWidget(orb);
-    contentLayout->addSpacing(14);
+    contentLayout->addSpacing(4);
+    contentLayout->addWidget(star);
+    contentLayout->addSpacing(6);
     contentLayout->addWidget(title);
     contentLayout->addSpacing(22);
 

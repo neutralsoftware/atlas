@@ -28,9 +28,9 @@ SplashScreen::SplashScreen(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 22, 24, 18);
     layout->setSpacing(0);
-    auto *orb = new QLabel(this);
-    orb->setPixmap(styling::halftoneOrb(QSize(84, 84), devicePixelRatioF()));
-    orb->setAlignment(Qt::AlignCenter);
+    auto *star = new QLabel(this);
+    star->setPixmap(styling::asciiStar(QSize(110, 105), devicePixelRatioF()));
+    star->setAlignment(Qt::AlignCenter);
     auto *title = new QLabel("Atlas Engine", this);
     title->setObjectName("splashTitle");
     title->setAlignment(Qt::AlignCenter);
@@ -47,7 +47,7 @@ SplashScreen::SplashScreen(QWidget *parent)
     statusLabel = new QLabel(this);
     statusLabel->setObjectName("splashStatus");
     statusLabel->setAlignment(Qt::AlignCenter);
-    layout->addWidget(orb);
+    layout->addWidget(star);
     layout->addSpacing(12);
     layout->addWidget(title);
     layout->addSpacing(2);
