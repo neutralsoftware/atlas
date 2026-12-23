@@ -273,6 +273,8 @@ QJsonObject mergeObjects(QJsonObject base, const QJsonObject &values) {
 
 QJsonObject environmentSchema() {
     return {
+        {"waterEnabled", false},
+        {"waterLevel", 0.0},
         {"automaticAmbient", true},
         {"atmosphereSky", true},
         {"lookupTexture", ""},
@@ -1832,6 +1834,9 @@ void InspectorPanel::applySceneSnapshot(const QString &snapshot) {
         }
         const bool structureChanged =
             updated.value("type") != inspectedObject.value("type") ||
+            (updated.value("type").toString() == "terrain" &&
+             updated.value("properties").toObject().value("heightmap") !=
+                 inspectedObject.value("properties").toObject().value("heightmap")) ||
             !sameMaterialSlots(updated.value("materialSlots").toArray(),
                                inspectedObject.value("materialSlots").toArray()) ||
             jsonShape(updated.value("properties")) !=
@@ -1912,6 +1917,17 @@ void InspectorPanel::refreshObjectEditors(const QJsonObject &object) {
             refreshTaggedEditors(card, transform);
         } else if (scope == "object") {
             refreshTaggedEditors(card, objectProperties);
+        } else if (scope == "terrainWater") {
+            refreshTaggedEditors(card, mergeObjects(environmentSchema(), scene.value("environment").toObject()));
+        } else if (scope.startsWith("terrainBiome")) {
+            const auto layers = objectProperties.value("biomes").toArray();
+            refreshTaggedEditors(card, layers.at(scope.mid(12).toInt()).toObject());
+        } else if (scope.startsWith("vegetation:")) {
+            const auto layers = objectProperties.value("vegetation").toArray();
+            auto values = layers.at(scope.section(':', 1, 1).toInt()).toObject();
+            if (scope.count(':') == 2)
+                values = values.value("zones").toArray().at(scope.section(':', 2).toInt()).toObject();
+            refreshTaggedEditors(card, values);
         } else if (scope == "material") {
             refreshTaggedEditors(card, QJsonObject{{"source", materialPath}});
         } else if (scope.startsWith("materialSlot:")) {
@@ -2100,6 +2116,8 @@ void InspectorPanel::showObject(const QJsonObject &object) {
         objectProperties.remove("maxParticles");
     const bool terrainSelected = type.compare("terrain", Qt::CaseInsensitive) == 0;
     const auto terrainBiomes = terrainSelected ? objectProperties.take("biomes") : QJsonValue();
+    if (terrainSelected)
+        objectProperties.remove("vegetation");
     if (!objectProperties.isEmpty()) {
         auto *card = componentCard(
             componentTitle(type), objectProperties, QString(),
@@ -2164,6 +2182,110 @@ void InspectorPanel::showObject(const QJsonObject &object) {
     }
 
     if (terrainSelected) {
+        const auto water = scene.value("environment").toObject();
+        contentLayout->addWidget(componentCard(
+            tr("Scene Water"), {{"waterEnabled", water.value("waterEnabled").toBool()},
+                               {"waterLevel", water.value("waterLevel").toDouble()}}, QString(),
+            [runtime](const QString &path, const QJsonValue &value) {
+                if (runtime)
+                    runtime->setRuntimeSceneProperty("environment", -1, path, value);
+            }, content, {}, {}, "terrainWater"));
+
+        const auto vegetation = [this, objectId] {
+            return findObject(objectId).value("properties").toObject().value("vegetation").toArray();
+        };
+        const auto chooseModel = [this] {
+            const auto path = QFileDialog::getOpenFileName(
+                this, tr("Choose Vegetation Model"), QFileInfo(projectFile).absolutePath(),
+                tr("Models (*.glb *.gltf *.obj *.fbx *.dae)"));
+            if (path.isEmpty() || !viewport)
+                return QString();
+            return QDir(QFileInfo(viewport->currentRuntimeScene()).absolutePath()).relativeFilePath(path);
+        };
+        auto *plants = componentCard(tr("Vegetation"), {}, QString(), {}, content);
+        auto *addLayer = new QPushButton(tr("Add Vegetation Model…"), plants);
+        plants->findChild<QWidget *>("inspectorComponentBody")->layout()->addWidget(addLayer);
+        connect(addLayer, &QPushButton::clicked, this, [vegetation, chooseModel, update] {
+            const auto model = chooseModel();
+            if (model.isEmpty())
+                return;
+            auto entries = vegetation();
+            entries.append(QJsonObject{{"model", model}});
+            update("object", -1, "/vegetation", entries);
+        });
+        contentLayout->addWidget(plants);
+        const auto entries = vegetation();
+        for (int i = 0; i < entries.size(); ++i) {
+            const auto field = QStringLiteral("/vegetation/%1").arg(i);
+            auto settings = entries.at(i).toObject();
+            const auto zones = settings.take("zones").toArray();
+            const auto change = [update, field](const QString &path, const QJsonValue &value) {
+                update("object", -1, field + path, value);
+            };
+            auto *card = componentCard(tr("Vegetation Layer %1").arg(i + 1), settings, QString(),
+                change, content, {}, [vegetation, update, i] {
+                    auto current = vegetation();
+                    current.removeAt(i);
+                    update("object", -1, "/vegetation", current);
+                }, QStringLiteral("vegetation:%1").arg(i));
+            auto *body = card->findChild<QWidget *>("inspectorComponentBody");
+            auto *replace = new QPushButton(tr("Change Model…"), body);
+            body->layout()->addWidget(replace);
+            connect(replace, &QPushButton::clicked, this, [chooseModel, change] {
+                const auto model = chooseModel();
+                if (!model.isEmpty())
+                    change("/model", model);
+            });
+            auto *mask = new QPushButton(tr("Choose Density Map…"), body);
+            body->layout()->addWidget(mask);
+            connect(mask, &QPushButton::clicked, this, [this, change] {
+                const auto path = QFileDialog::getOpenFileName(
+                    this, tr("Choose Density Map"), QFileInfo(projectFile).absolutePath(),
+                    tr("Images (*.png *.jpg *.jpeg *.bmp *.tga *.pgm)"));
+                if (!path.isEmpty() && viewport) {
+                    const QDir directory(QFileInfo(viewport->currentRuntimeScene()).absolutePath());
+                    change("/densityMap", directory.relativeFilePath(path));
+                }
+            });
+            const bool customLod = settings.value("lodDistances").isArray();
+            auto *lod = new QPushButton(customLod ? tr("Use Automatic LOD") : tr("Set LOD Distances"), body);
+            body->layout()->addWidget(lod);
+            connect(lod, &QPushButton::clicked, this, [vegetation, i, customLod, change] {
+                auto layer = vegetation().at(i).toObject();
+                const auto distance = layer.value("renderDistance").toDouble();
+                if (customLod)
+                    layer.remove("lodDistances");
+                else
+                    layer.insert("lodDistances", QJsonArray{distance * 0.2, distance * 0.45});
+                change(QString(), layer);
+            });
+            const auto currentZones = [vegetation, i] {
+                return vegetation().at(i).toObject().value("zones").toArray();
+            };
+            auto *addZone = new QPushButton(tr("Add Density Zone"), body);
+            body->layout()->addWidget(addZone);
+            connect(addZone, &QPushButton::clicked, this, [currentZones, change] {
+                auto result = currentZones();
+                result.append(QJsonObject{{"minimum", QJsonArray{-10, -10}},
+                                          {"maximum", QJsonArray{10, 10}},
+                                          {"densityMultiplier", 1.0}});
+                change("/zones", result);
+            });
+            contentLayout->addWidget(card);
+            for (int z = 0; z < zones.size(); ++z) {
+                contentLayout->addWidget(componentCard(
+                    tr("Layer %1 · Density Zone %2").arg(i + 1).arg(z + 1),
+                    zones.at(z).toObject(), QString(),
+                    [change, z](const QString &path, const QJsonValue &value) {
+                        change(QStringLiteral("/zones/%1").arg(z) + path, value);
+                    }, content, {}, [currentZones, change, z] {
+                        auto result = currentZones();
+                        result.removeAt(z);
+                        change("/zones", result);
+                    }, QStringLiteral("vegetation:%1:%2").arg(i).arg(z)));
+            }
+        }
+
         auto *paletteCard = componentCard(tr("Biome Layers"), {}, QString(), {}, content);
         auto *paletteBody = paletteCard->findChild<QWidget *>("inspectorComponentBody");
         auto *assign = new QPushButton(tr("Choose Biome Palette…"), paletteBody);
@@ -2198,18 +2320,35 @@ void InspectorPanel::showObject(const QJsonObject &object) {
             auto *body = card->findChild<QWidget *>("inspectorComponentBody");
             auto *texture = new QPushButton(tr("Choose Albedo Texture…"), body);
             body->layout()->addWidget(texture);
-            connect(texture, &QPushButton::clicked, this, [this, update, field, settings] {
+            connect(texture, &QPushButton::clicked, this, [this, update, field, index, objectId] {
                 const auto path = QFileDialog::getOpenFileName(
                     this, tr("Choose Albedo Texture"), QFileInfo(projectFile).absolutePath(),
                     tr("Images (*.png *.jpg *.jpeg *.bmp *.tga)"));
                 if (path.isEmpty() || viewport == nullptr)
                     return;
                 const QDir sceneDirectory(QFileInfo(viewport->currentRuntimeScene()).absolutePath());
-                auto updated = settings;
+                auto updated = findObject(objectId).value("properties").toObject()
+                                   .value("biomes").toArray().at(index).toObject();
                 updated.insert("texture", sceneDirectory.relativeFilePath(path));
                 updated.insert("useTexture", true);
                 update("object", -1, field, updated);
             });
+            if (!settings.value("material").isString()) {
+                const auto mapButton = [this, body, field, update](const QString &title, const QString &key) {
+                    auto *button = new QPushButton(title, body);
+                    body->layout()->addWidget(button);
+                    connect(button, &QPushButton::clicked, this, [this, title, field, key, update] {
+                        const auto path = QFileDialog::getOpenFileName(
+                            this, title, QFileInfo(projectFile).absolutePath(),
+                            tr("Images (*.png *.jpg *.jpeg *.bmp *.tga)"));
+                        if (!path.isEmpty())
+                            update("object", -1, field + "/material/" + key, path);
+                    });
+                };
+                mapButton(tr("Choose Normal Map…"), "normalTexture");
+                mapButton(tr("Choose Packed PBR Map…"), "pbrPackTexture");
+                mapButton(tr("Choose Displacement Map…"), "displacementTexture");
+            }
             auto *material = new QPushButton(tr("Choose Biome Material…"), body);
             body->layout()->addWidget(material);
             connect(material, &QPushButton::clicked, this, [this, update, field] {

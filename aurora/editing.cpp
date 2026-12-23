@@ -116,6 +116,7 @@ std::vector<TerrainSampleEdit> Terrain::applyBrush(glm::vec3 localHit,
         !std::isfinite(localHit.z))
         return changes;
 
+    waitForVegetation();
     const bool paint = brush.mode == TerrainBrushMode::Paint;
     const bool erase = brush.mode == TerrainBrushMode::Erase;
     const auto layerCount = biomes.empty() ? maxBiomeLayers :

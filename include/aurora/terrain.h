@@ -264,6 +264,7 @@ struct Vegetation {
     float widthVariation = 0.f;
     float pathTracingDistance = 0.f;
     float handoffDistance = 0.f;
+    std::shared_ptr<const class TerrainData> densityMap;
 };
 
 class TerrainData {
@@ -384,7 +385,9 @@ class Terrain : public GameObject {
     void replaceData(std::shared_ptr<TerrainData> replacement);
     size_t addVegetation(Vegetation layer);
     void setVegetation(size_t layer, Vegetation replacement);
+    void replaceVegetation(std::vector<Vegetation> layers);
     void clearVegetation();
+    void waitForVegetation();
     std::span<const Vegetation> getVegetation() const { return vegetation; }
     std::span<const std::shared_ptr<CoreObject>> prepareVegetation(const Position3d &camera);
     void beforePhysics() override;
