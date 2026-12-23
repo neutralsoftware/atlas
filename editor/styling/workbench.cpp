@@ -4,6 +4,7 @@
 
 #include <QCursor>
 #include <QDialog>
+#include "editor/core/windowChrome.h"
 #include <QLineEdit>
 #include <QApplication>
 #include <algorithm>
@@ -181,6 +182,12 @@ protected:
                     QRectF(dialog->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10,
                     10);
             }
+        }
+        if (event->type() == QEvent::Show && object->isWidgetType()) {
+            auto *dialog = qobject_cast<QDialog *>(object);
+            if (dialog != nullptr && dialog->isWindow() &&
+                !isFloatingDialog(dialog))
+                editor::chrome::styleCaption(dialog);
         }
         if (event->type() == QEvent::Polish) {
             if (auto *dialog = qobject_cast<QDialog *>(object);

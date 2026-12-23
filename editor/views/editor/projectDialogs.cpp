@@ -661,7 +661,7 @@ void EditorWindow::showProjectSettings() {
         settings.value("project/controller", "Automatic").toString());
     input->addRow("Input map", inputMap);
     input->addRow("Primary controller", controller);
-    auto *build = addPage("Build & Run", styling::Icon::Package, "#A1957D");
+    auto *build = addPage("Build && Run", styling::Icon::Package, "#A1957D");
     const QString defaultBuildCommand =
         "atlas pack --backend " + defaultBuildBackend();
     auto *buildCommand = new QLineEdit(
