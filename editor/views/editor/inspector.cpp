@@ -2019,18 +2019,18 @@ void InspectorPanel::showObject(const QJsonObject &object) {
     auto *header = new QFrame(content);
     header->setObjectName("inspectorHeader");
     auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(0, 8, 0, 12);
-    headerLayout->setSpacing(12);
+    headerLayout->setContentsMargins(0, 2, 0, 2);
+    headerLayout->setSpacing(4);
     iconLabel = new QLabel(header);
     iconLabel->setObjectName("inspectorObjectIcon");
-    iconLabel->setPixmap(inspectorIcon(this, type).pixmap(28, 28));
-    iconLabel->setFixedSize(32, 32);
+    iconLabel->setPixmap(inspectorIcon(this, type).pixmap(22, 22));
+    iconLabel->setFixedSize(28, 32);
     iconLabel->setAlignment(Qt::AlignCenter);
     auto *identity = new QWidget(header);
     identity->setObjectName("inspectorIdentity");
     auto *identityLayout = new QVBoxLayout(identity);
     identityLayout->setContentsMargins(0, 0, 0, 0);
-    identityLayout->setSpacing(4);
+    identityLayout->setSpacing(0);
     nameField =
         new QLineEdit(object.value("name").toString("Object"), identity);
     nameField->setObjectName("inspectorNameField");
@@ -2674,7 +2674,7 @@ void InspectorPanel::showCamera() {
     headerLayout->setSpacing(10);
     auto *cameraIcon = new QLabel(header);
     cameraIcon->setObjectName("inspectorObjectIcon");
-    cameraIcon->setPixmap(inspectorIcon(this, "camera").pixmap(28, 28));
+    cameraIcon->setPixmap(inspectorIcon(this, "camera").pixmap(22, 22));
     cameraIcon->setFixedSize(46, 46);
     auto *identity = new QWidget(header);
     auto *identityLayout = new QVBoxLayout(identity);
@@ -2778,7 +2778,7 @@ void InspectorPanel::showEnvironment() {
     auto *environmentIcon = new QLabel(header);
     environmentIcon->setObjectName("inspectorObjectIcon");
     environmentIcon->setPixmap(
-        inspectorIcon(this, "environment").pixmap(28, 28));
+        inspectorIcon(this, "environment").pixmap(22, 22));
     environmentIcon->setFixedSize(46, 46);
     auto *identity = new QWidget(header);
     auto *identityLayout = new QVBoxLayout(identity);
@@ -2911,8 +2911,8 @@ void InspectorPanel::showFile() {
     iconLabel = new QLabel(header);
     iconLabel->setObjectName("inspectorObjectIcon");
     const QString iconType = info.isDir() ? "folder" : info.suffix();
-    iconLabel->setPixmap(inspectorIcon(this, iconType).pixmap(28, 28));
-    iconLabel->setFixedSize(32, 32);
+    iconLabel->setPixmap(inspectorIcon(this, iconType).pixmap(22, 22));
+    iconLabel->setFixedSize(28, 32);
     auto *identity = new QWidget(header);
     auto *identityLayout = new QVBoxLayout(identity);
     identityLayout->setContentsMargins(0, 0, 0, 0);

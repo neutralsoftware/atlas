@@ -240,6 +240,8 @@ void EditorWindow::setupStage() {
         pages->addWidget(sheet);
     };
     materialEditorPanel = new MaterialEditorPanel(viewportPanel);
+    connect(materialEditorPanel, &MaterialEditorPanel::createRequested, this,
+            [this] { contentBrowser->createMaterial(); });
     addSheet(materialEditorPanel);
     graphiteEditorPanel = new GraphiteEditorPanel(viewportPanel, projectFile);
     addSheet(graphiteEditorPanel);
@@ -1228,11 +1230,6 @@ bool EditorWindow::eventFilter(QObject *watched, QEvent *event) {
         if (auto *menu = qobject_cast<QMenu *>(watched)) {
             menu->setAttribute(Qt::WA_TranslucentBackground);
             menu->setWindowFlag(Qt::NoDropShadowWindowHint);
-        } else if (auto *dialog = qobject_cast<QDialog *>(watched);
-                   dialog != nullptr && dialog->isWindow() &&
-                   dialog->windowFlags().testFlag(Qt::FramelessWindowHint)) {
-            dialog->setAttribute(Qt::WA_TranslucentBackground);
-            dialog->setAttribute(Qt::WA_StyledBackground);
         }
         break;
     case QEvent::KeyPress:

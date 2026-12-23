@@ -2,6 +2,8 @@
 #include "editor/styling/icons.h"
 #include "editor/styling/palette.h"
 
+#include <QCursor>
+#include <QDialog>
 #include <QApplication>
 #include <algorithm>
 #include <QEvent>
@@ -144,6 +146,12 @@ void paintButton(QAbstractButton *button, bool showText, bool vertical,
     }
 }
 
+bool isFloatingDialog(const QDialog *dialog) {
+    return dialog->isWindow() &&
+           dialog->windowFlags().testFlag(Qt::FramelessWindowHint) &&
+           dialog->windowType() == Qt::Dialog;
+}
+
 class WorkbenchInstaller : public QObject {
 public:
     using QObject::QObject;
@@ -161,7 +169,22 @@ protected:
                 button->update();
             }
         }
+        if (event->type() == QEvent::Paint && object->isWidgetType()) {
+            auto *dialog = qobject_cast<QDialog *>(object);
+            if (dialog != nullptr && isFloatingDialog(dialog)) {
+                QPainter painter(dialog);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(QColor(styling::palette::BorderStrong));
+                painter.setBrush(QColor(styling::palette::Raised));
+                painter.drawRoundedRect(
+                    QRectF(dialog->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10,
+                    10);
+            }
+        }
         if (event->type() == QEvent::Polish) {
+            if (auto *dialog = qobject_cast<QDialog *>(object);
+                dialog != nullptr && isFloatingDialog(dialog))
+                dialog->setAttribute(Qt::WA_TranslucentBackground);
             if (auto *button = qobject_cast<QAbstractButton *>(object)) {
                 if (button->accessibleName().isEmpty() && button->text().isEmpty())
                     button->setAccessibleName(button->toolTip());
@@ -242,7 +265,8 @@ void styling::ItemDelegate::paint(QPainter *painter,
     painter->setBrush(selected  ? QColor(palette::Selected)
                       : hovered ? QColor(palette::Hover)
                                 : QColor(Qt::transparent));
-    painter->drawRoundedRect(bounds, 5, 5);
+    if (dynamic_cast<const TreeView *>(item.widget) == nullptr)
+        painter->drawRoundedRect(bounds, 5, 5);
     QRect textRect = bounds.adjusted(7, 0, -7, 0);
     if (!item.icon.isNull()) {
         const int size = grid ? 30 : 16;
@@ -313,6 +337,24 @@ QSize styling::ItemDelegate::sizeHint(const QStyleOptionViewItem &option,
     QSize size = QStyledItemDelegate::sizeHint(option, index);
     size.setHeight(index.data(styling::SecondaryTextRole).toString().isEmpty() ? palette::RowHeight : 40);
     return size;
+}
+
+void styling::TreeView::drawRow(QPainter *painter,
+                                const QStyleOptionViewItem &option,
+                                const QModelIndex &index) const {
+    const bool selected = selectionModel()->isSelected(index);
+    const bool hovered =
+        viewport()->underMouse() &&
+        option.rect.contains(viewport()->mapFromGlobal(QCursor::pos()));
+    if (selected || hovered) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(selected ? palette::Selected : palette::Hover));
+        painter->drawRoundedRect(option.rect.adjusted(0, 1, 0, -1), 5, 5);
+        painter->restore();
+    }
+    QTreeView::drawRow(painter, option, index);
 }
 
 void styling::TreeView::drawBranches(QPainter *painter, const QRect &rect,

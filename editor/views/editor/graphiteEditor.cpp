@@ -238,7 +238,7 @@ class GraphiteCanvas : public QWidget {
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), QColor("#171716"));
+        painter.fillRect(rect(), QColor("#0B0A10"));
         const QJsonObject canvas = document.value("canvas").toObject();
         const double width = std::max(1.0, canvas.value("width").toDouble(1280));
         const double height =
@@ -449,8 +449,8 @@ GraphiteEditorPanel::GraphiteEditorPanel(ViewportPanel *viewport,
     auto *header = new QFrame(this);
     header->setObjectName("materialEditorHeader");
     auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(14, 9, 12, 9);
-    titleLabel = new QLabel("Graphite", header);
+    headerLayout->setContentsMargins(12, 6, 12, 6);
+    titleLabel = new QLabel("Interface", header);
     titleLabel->setObjectName("materialEditorTitle");
     statusLabel = new QLabel(header);
     statusLabel->setObjectName("materialEditorStatus");

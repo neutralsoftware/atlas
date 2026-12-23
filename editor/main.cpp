@@ -292,22 +292,16 @@ int main(int argc, char **argv) {
         return app.exec();
     }
 
-    auto *startupSplash = new SplashScreen();
-    startupSplash->start("Preparing the project browser...");
-    QTimer::singleShot(0, &app, [openProject, startupSplash] {
-        auto *projectBrowser = new ProjectBrowser();
-        QObject::connect(projectBrowser, &ProjectBrowser::openProjectRequested,
-                         projectBrowser,
-                         [projectBrowser, openProject](const QString &file) {
-                             projectBrowser->setEnabled(false);
-                             projectBrowser->hide();
-                             openProject(file, projectBrowser);
-                         });
-        projectBrowser->show();
-        projectBrowser->raise();
-        projectBrowser->activateWindow();
-        startupSplash->finish();
-        startupSplash->deleteLater();
-    });
+    auto *projectBrowser = new ProjectBrowser();
+    QObject::connect(projectBrowser, &ProjectBrowser::openProjectRequested,
+                     projectBrowser,
+                     [projectBrowser, openProject](const QString &file) {
+                         projectBrowser->setEnabled(false);
+                         projectBrowser->hide();
+                         openProject(file, projectBrowser);
+                     });
+    projectBrowser->show();
+    projectBrowser->raise();
+    projectBrowser->activateWindow();
     return app.exec();
 }
