@@ -29,6 +29,7 @@
 #include "graphite/input.h"
 #include "graphite/layout.h"
 #include "graphite/text.h"
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -5442,6 +5443,7 @@ makeContextWithWindowOptions(std::string projectFile, void *metalView,
     }
     Logger::getInstance().setConsoleFilter(false, true, true);
 
+    const char *validation = std::getenv("ATLAS_VULKAN_VALIDATION");
     context->window = std::make_unique<Window>(WindowConfiguration{
         .title = "Atlas Runtime",
         .width = embedded ? 1 : resWidth,
@@ -5458,6 +5460,8 @@ makeContextWithWindowOptions(std::string projectFile, void *metalView,
         .sdlInputWindow = sdlInputWindow,
         .editorControls = editorControls,
         .showHostWindow = showHostWindow && !embedded,
+        .validationLayers = validation != nullptr &&
+                            std::string_view(validation) != "0",
     });
 
     context->projectFile =
