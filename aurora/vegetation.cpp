@@ -128,6 +128,13 @@ std::vector<Instance> scatter(const TerrainData &data, const Vegetation &layer,
                         break;
                     }
                 }
+                if (layer.densityMap) {
+                    const auto &map = *layer.densityMap;
+                    const auto uv = (local + halfExtent) / (halfExtent * 2.0);
+                    const auto maskExtent = map.getExtent();
+                    const auto point = (uv - 0.5) * glm::dvec2(maskExtent.width, maskExtent.height);
+                    zoneDensity *= std::clamp(sampleSurface(map, glm::vec2(point)).height, 0.f, 1.f);
+                }
                 if (layer.densityMask)
                     zoneDensity *= std::clamp(layer.densityMask(glm::vec2(local)), 0.0f, 1.0f);
                 if (randomUnit(seed + 2) >= zoneDensity / multiplier)
@@ -205,6 +212,20 @@ void Terrain::setVegetation(size_t layer, Vegetation replacement) {
     previous = std::move(replacement);
 }
 
+void Terrain::waitForVegetation() {
+    for (auto &layer : vegetationCache.layers) {
+        if (layer.pending.valid())
+            layer.pending.wait();
+    }
+}
+
+void Terrain::replaceVegetation(std::vector<Vegetation> layers) {
+    for (const auto &layer : layers)
+        validate(layer);
+    vegetation = std::move(layers);
+    vegetationCache = {};
+}
+
 void Terrain::clearVegetation() {
     vegetation.clear();
     vegetationCache = {};
@@ -248,7 +269,7 @@ std::span<const std::shared_ptr<CoreObject>> Terrain::prepareVegetation(const Po
             continue;
         if (ready) {
             auto layouts = runtime.pending.get();
-            const bool stale = runtime.pendingRevision != cache.revision ||
+            const bool stale = !runtime.populated || runtime.pendingRevision != cache.revision ||
                                layouts.size() != runtime.meshes.size();
             runtime.pending = {};
             if (stale)

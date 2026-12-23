@@ -1076,6 +1076,8 @@ loadEnvironmentDefinition(const json &sceneData, const std::string &baseDir) {
     }
 
     const json &environmentData = *environmentNode;
+    if (environmentData.value("waterEnabled", false))
+        loaded.environment.waterLevel = environmentData.value("waterLevel", 0.f);
 
     if (const json *fogNode = findField(environmentData, {"fog"});
         fogNode != nullptr) {
@@ -1550,6 +1552,107 @@ std::vector<Biome> loadTerrainBiomes(const json &value,
     return layers;
 }
 
+json vegetationProperties(const Vegetation &layer) {
+    json result{
+        {"density", layer.density},
+        {"renderDistance", layer.renderDistance},
+        {"maximumSlope", layer.maximumSlope},
+        {"heightOffset", layer.heightOffset},
+        {"randomYaw", layer.randomYaw},
+        {"alignToSlope", layer.alignToSlope},
+        {"castsShadows", layer.castsShadows},
+        {"shadowDistance", layer.shadowDistance},
+        {"preserveLodComponents", layer.preserveLodComponents},
+        {"varyFoliageColor", layer.varyFoliageColor},
+        {"widthVariation", layer.widthVariation},
+        {"pathTracingDistance", layer.pathTracingDistance},
+        {"handoffDistance", layer.handoffDistance},
+        {"seed", layer.seed},
+        {"maxInstances", layer.maxInstances},
+        {"scaleRange", {layer.scaleRange.x, layer.scaleRange.y}},
+        {"elevationRange", {layer.elevationRange.x, layer.elevationRange.y}},
+        {"wind", {layer.wind.x, layer.wind.y}},
+        {"zones", json::array()},
+        {"densityMap", ""},
+    };
+    if (layer.lodDistances)
+        result["lodDistances"] = {layer.lodDistances->x, layer.lodDistances->y};
+    for (const auto &zone : layer.zones)
+        result["zones"].push_back({
+            {"minimum", {zone.minimum.x, zone.minimum.y}},
+            {"maximum", {zone.maximum.x, zone.maximum.y}},
+            {"densityMultiplier", zone.densityMultiplier},
+        });
+    return result;
+}
+
+Vegetation readVegetation(const json &entry, const std::string &baseDir,
+                          const Vegetation *previous = nullptr) {
+    Vegetation layer;
+    const auto model = entry.at("model").get<std::string>();
+    if (model.empty() || !std::filesystem::is_regular_file(resolveRuntimePath(baseDir, model)))
+        throw std::invalid_argument("Missing vegetation model: " + model);
+    layer.model = createRuntimeResource(baseDir, model, ResourceType::Model, "runtime-model");
+    if (previous) {
+        layer.densityMap = previous->densityMap;
+    } else if (const auto mask = entry.value("densityMap", std::string()); !mask.empty()) {
+        layer.densityMap = TerrainData::fromHeightmap(
+            createRuntimeResource(baseDir, mask, ResourceType::Image, "vegetation-mask"), 0.f, 1.f);
+    }
+    const auto pair = [](const json &value) {
+        if (!value.is_array() || value.size() != 2)
+            throw std::invalid_argument("Expected two vegetation coordinates");
+        return glm::vec2(value.at(0).get<float>(), value.at(1).get<float>());
+    };
+    const auto integer = [&](const char *key, uint32_t fallback) {
+        const double number = entry.value(key, static_cast<double>(fallback));
+        if (number < 0 || number > UINT32_MAX || std::floor(number) != number)
+            throw std::invalid_argument("Invalid vegetation integer");
+        return static_cast<uint32_t>(number);
+    };
+    layer.seed = integer("seed", layer.seed);
+    layer.maxInstances = integer("maxInstances", static_cast<uint32_t>(layer.maxInstances));
+    layer.density = entry.value("density", layer.density);
+    layer.renderDistance = entry.value("renderDistance", layer.renderDistance);
+    layer.maximumSlope = entry.value("maximumSlope", layer.maximumSlope);
+    layer.heightOffset = entry.value("heightOffset", layer.heightOffset);
+    layer.randomYaw = entry.value("randomYaw", layer.randomYaw);
+    layer.alignToSlope = entry.value("alignToSlope", layer.alignToSlope);
+    layer.castsShadows = entry.value("castsShadows", layer.castsShadows);
+    layer.shadowDistance = entry.value("shadowDistance", layer.shadowDistance);
+    layer.preserveLodComponents = entry.value("preserveLodComponents", layer.preserveLodComponents);
+    layer.varyFoliageColor = entry.value("varyFoliageColor", layer.varyFoliageColor);
+    layer.widthVariation = entry.value("widthVariation", layer.widthVariation);
+    layer.pathTracingDistance = entry.value("pathTracingDistance", layer.pathTracingDistance);
+    layer.handoffDistance = entry.value("handoffDistance", layer.handoffDistance);
+    if (entry.contains("scaleRange"))
+        layer.scaleRange = pair(entry.at("scaleRange"));
+    if (entry.contains("elevationRange"))
+        layer.elevationRange = pair(entry.at("elevationRange"));
+    if (entry.contains("wind"))
+        layer.wind = pair(entry.at("wind"));
+    if (entry.contains("lodDistances") && !entry.at("lodDistances").is_null())
+        layer.lodDistances = pair(entry.at("lodDistances"));
+    if (entry.contains("zones")) {
+        if (!entry.at("zones").is_array())
+            throw std::invalid_argument("Vegetation zones must be an array");
+        for (const auto &zone : entry.at("zones"))
+            layer.zones.push_back({pair(zone.at("minimum")), pair(zone.at("maximum")),
+                                   zone.value("densityMultiplier", 1.f)});
+    }
+    return layer;
+}
+
+void loadVegetation(Terrain &terrain, const json &entries, const std::string &baseDir) {
+    if (!entries.is_array())
+        throw std::invalid_argument("Vegetation must be an array");
+    std::vector<Vegetation> layers;
+    layers.reserve(entries.size());
+    for (const auto &entry : entries)
+        layers.push_back(readVegetation(entry, baseDir));
+    terrain.replaceVegetation(std::move(layers));
+}
+
 void readTerrainSource(Terrain &terrain, const json &source, const std::string &baseDir) {
     if (const auto *heightmap = findField(source, {"heightmap"});
         heightmap && !heightmap->is_null() && !isEmptyStringValue(*heightmap)) {
@@ -1580,6 +1683,7 @@ json defaultTerrainBiomeDefinitions() {
             {"color", {layer.color.r, layer.color.g, layer.color.b, layer.color.a}},
             {"texture", ""},
             {"textureSize", layer.textureSize},
+            {"displacementStrength", layer.displacementStrength},
             {"material", {
                 {"roughness", layer.material.roughness},
                 {"metallic", layer.material.metallic},
@@ -1588,6 +1692,8 @@ json defaultTerrainBiomeDefinitions() {
                 {"emissiveColor", {0.0f, 0.0f, 0.0f, 1.0f}},
                 {"emissiveIntensity", layer.material.emissiveIntensity},
                 {"normalMapStrength", layer.material.normalMapStrength},
+                {"useNormalMap", layer.material.useNormalMap},
+                {"displacementTexture", ""},
                 {"normalTexture", ""},
                 {"pbrPackTexture", ""},
             }},
@@ -5212,6 +5318,8 @@ createRenderable(Context &context, const json &objectData,
         context.objects.push_back(object);
 
         readTerrainSource(*object, objectData, baseDir);
+        if (objectData.contains("vegetation"))
+            loadVegetation(*object, objectData.at("vegetation"), baseDir);
 
         if (const json *moistureField =
                 findField(objectData, {"moistureTexture"});
@@ -5959,6 +6067,20 @@ json editorObjectJson(const Context &context, GameObject &object,
     if (auto *terrain = dynamic_cast<Terrain *>(&object)) {
         auto &properties = node["properties"];
         properties.erase("terrainEdits");
+        properties.erase("seaLevel");
+        properties.erase("minPeak");
+        auto &entries = properties["vegetation"];
+        const auto layers = terrain->getVegetation();
+        if (entries.is_null())
+            entries = json::array();
+        for (size_t i = 0; i < layers.size(); ++i) {
+            auto settings = vegetationProperties(layers[i]);
+            if (i < entries.size())
+                settings.update(entries.at(i));
+            else
+                settings["model"] = layers[i].model.path.generic_string();
+            entries[i] = std::move(settings);
+        }
         const json defaults{
             {"heightmap", ""},
             {"width", terrain->width},
@@ -6325,6 +6447,7 @@ bool Context::setObjectProperty(int id, const std::string &component,
         if (!changes.empty()) {
             try {
                 terrain->prepareData();
+                terrain->waitForVegetation();
                 applyTerrainEdits(terrain->getData(), changes);
             } catch (const std::exception &error) {
                 if (errorReporter)
@@ -6428,14 +6551,32 @@ bool Context::setObjectProperty(int id, const std::string &component,
             const auto field = path.substr(1, path.find('/', 1) - 1);
             json updated = source;
             try {
-                if (field == "biomes") {
+                if (field == "vegetation") {
+                    if (!setJsonProperty(updated, path, value))
+                        return false;
+                    const auto &entries = updated.at("vegetation");
+                    if (path == "/vegetation") {
+                        loadVegetation(*terrain, entries, sceneDir);
+                    } else {
+                        const auto index = std::stoul(path.substr(sizeof("/vegetation/") - 1));
+                        const auto layers = terrain->getVegetation();
+                        if (index >= layers.size())
+                            return false;
+                        const auto &entry = entries.at(index);
+                        const auto &old = source.at("vegetation").at(index);
+                        const bool sameMask = entry.value("densityMap", std::string()) ==
+                                              old.value("densityMap", std::string());
+                        terrain->setVegetation(index, readVegetation(
+                            entry, sceneDir, sameMask ? &layers[index] : nullptr));
+                    }
+                } else if (field == "biomes") {
                     if (path != "/biomes" && terrain->biomes.empty())
                         updated["biomes"] = defaultTerrainBiomeDefinitions();
                     if (!setJsonProperty(updated, path, value))
                         return false;
                     if (value.is_string() && !isEmptyStringValue(value) &&
                         (path == "/biomes" || path.ends_with("/texture") ||
-                         path.ends_with("/material"))) {
+                         path.ends_with("/material") || path.ends_with("Texture"))) {
                         const std::filesystem::path resolved =
                             resolveRuntimePath(sceneDir, value.get<std::string>());
                         const auto relative = resolved.lexically_relative(sceneDir);
@@ -6657,6 +6798,19 @@ bool Context::setSceneProperty(const std::string &section, int index,
         return true;
     }
     if (normalizedSection == "environment") {
+        if (propertyPath == "/waterEnabled" || propertyPath == "/waterLevel") {
+            if (!scene || (propertyPath == "/waterEnabled" ? !value.is_boolean()
+                         : !value.is_number() || !std::isfinite(value.get<float>())))
+                return false;
+            if (!setJsonProperty(editorEnvironmentData, propertyPath, value))
+                return false;
+            std::optional<float> level;
+            if (editorEnvironmentData.value("waterEnabled", false))
+                level = editorEnvironmentData.value("waterLevel", 0.f);
+            scene->setWaterLevel(level);
+            applyPropertySyncs(*this, true);
+            return true;
+        }
         const bool changed =
             setJsonProperty(editorEnvironmentData, propertyPath, value);
         if (changed) {
@@ -7590,7 +7744,7 @@ int Context::createObject(const std::string &type, const std::string &name) {
         source["width"] = terrain->width;
         source["height"] = terrain->height;
         source["maxPeak"] = terrain->maxPeak;
-        source["seaLevel"] = terrain->seaLevel;
+        source["vegetation"] = json::array();
     }
     editorComponentData[id] = json::array();
     editorComponentBaseDirs[id] = {};

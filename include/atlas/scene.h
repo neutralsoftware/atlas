@@ -391,6 +391,7 @@ class Scene {
     void setEnvironment(Environment newEnv) { environment = std::move(newEnv); }
 
     const Environment &getEnvironment() const { return environment; }
+    void setWaterLevel(std::optional<float> level) { environment.waterLevel = level; }
 
     /**
      * @brief Internal update hook used by the renderer to advance scene-wide
