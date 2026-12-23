@@ -393,21 +393,23 @@ float3 streamNoise(float2 p)
 
 float2 riverSlope(float2 p, float t, float distance, float depth)
 {
-    float3 eddy = streamNoise(p * 0.52 + float2(0.0, -0.09 * t));
-    float2 drift = float2(eddy.z, -eddy.y) * 0.053;
-    float2 flow = p + drift - float2(-0.16, 0.37) * t;
-    float3 current = streamNoise(flow * .61 + drift);
-    float3 swell = streamNoise(flow * float2(1.16, 1.34) + current.x * .21);
-    float2 q = float2(dot(p, float2(.8, -.6)), dot(p, float2(.6, .8)));
-    float3 chop = streamNoise(q * float2(2.16, 3.02) + drift * 1.35 -
-                               float2(-.87, 1.26) * t + swell.x * .16);
-    float2 crossSlope = float2(.8 * chop.y + .6 * chop.z, -.6 * chop.y + .8 * chop.z);
-    float2 detail = streamNoise(p * 6.7 + float2(.41, -2.42) * t + chop.x * .24).yz;
-    float2 slope = current.yz * .012 + swell.yz * float2(.036, .046)
-                 + crossSlope * .022 * (1.0 - smoothstep(5.0, 24.0, distance))
-                 + detail * .006 * (1.0 - smoothstep(2.0, 10.0, distance));
-    float roughness = (.86 + .47 * eddy.x) * smoothstep(.0, .22, depth);
-    return slope * roughness * (1.0 - .78 * smoothstep(13.0, 68.0, distance));
+    float3 eddy = streamNoise(p * 0.58 + float2(0.0, -0.11 * t));
+    float2 drift = float2(eddy.z, -eddy.y) * 0.068;
+    float2 flow = p + drift - float2(-0.22, 0.49) * t;
+    float3 current = streamNoise(flow * 0.72 + drift);
+    float3 swell = streamNoise(flow * float2(1.42, 1.78) + current.x * 0.28);
+    float2 q = float2(dot(p, float2(0.8, -0.6)), dot(p, float2(0.6, 0.8)));
+    float3 chop = streamNoise(q * float2(2.75, 3.85) + drift * 1.45 -
+                               float2(-1.05, 1.48) * t + swell.x * 0.22);
+    float2 crossSlope = float2(0.8 * chop.y + 0.6 * chop.z, -0.6 * chop.y + 0.8 * chop.z);
+    float2 detail = streamNoise(p * 8.4 + float2(0.55, -2.95) * t + chop.x * 0.32).yz;
+    float2 capillary = streamNoise(q * 14.5 + float2(-1.4, 2.3) * t).yz;
+    float2 slope = current.yz * 0.022 + swell.yz * float2(0.068, 0.088)
+                 + crossSlope * 0.044 * (1.0 - smoothstep(6.0, 28.0, distance))
+                 + detail * 0.016 * (1.0 - smoothstep(3.0, 14.0, distance))
+                 + capillary * 0.009 * (1.0 - smoothstep(2.0, 8.0, distance));
+    float roughness = (0.94 + 0.52 * eddy.x) * smoothstep(0.0, 0.16, depth);
+    return slope * roughness * (1.0 - 0.68 * smoothstep(16.0, 74.0, distance));
 }
 
 float4 riverReflection(float3 origin, float3 direction)
@@ -508,41 +510,43 @@ float4 clearWater(float2 uv, float3 bed)
     float shore = all(isfinite(hit)) && hit.w < 1.0 ? smoothstep(.0, .2, level - hit.y) : 0.0;
     float2 edge = min(sampleUV, 1.0 - sampleUV);
     sampleUV = lerp(uv, sampleUV, shore * smoothstep(.0, .035, min(edge.x, edge.y)));
-    float3 bottom = sceneColor.SampleLevel(sampleUV, 0).rgb;
+    float3 bottom = sceneColor.SampleLevel(sampleUV, 0).rgb * 0.68;
     float sun = streamSun(surface);
-    float3 through = bottom * exp(-float3(.42, .24, .45) * thickness);
-    float3 caustic = streamNoise((bed.xz + slope * .15) * 2.4 - float2(.18, .57) * sSRParameters.waterTime);
-    through *= .84 + sun * .8 * exp(-.49 * dot(caustic.yz, caustic.yz));
+    float3 through = bottom * exp(-float3(1.1, 0.68, 0.52) * thickness);
+    float3 caustic = streamNoise((bed.xz + slope * 0.22) * 2.9 - float2(0.22, 0.68) * sSRParameters.waterTime);
+    float causticBand = exp(-0.85 * dot(caustic.yz, caustic.yz));
+    through *= 0.72 + sun * 1.15 * causticBand * causticBand;
     float3 reflected = reflect(-view, n);
-    float3 sky = environmentReflection(surface, reflected, n, 0.035);
-    float4 reflection = sSRParameters.reflectionsEnabled != 0 && reflected.y > .0
+    float3 sky = environmentReflection(surface, reflected, n, 0.025);
+    float4 reflection = sSRParameters.reflectionsEnabled != 0 && reflected.y > 0.0
         ? riverReflection(surface, reflected) : float4(0.0);
     if (sSRParameters.environmentEnabled != 0 && globalClouds.enabled != 0 &&
-        atmosphericSky.enabled != 0 && reflected.y > .025)
+        atmosphericSky.enabled != 0 && reflected.y > 0.025)
     {
-        float midHeight = globalClouds.layer.x + .46 * globalClouds.layer.y;
+        float midHeight = globalClouds.layer.x + 0.46 * globalClouds.layer.y;
         float lengthToCloud = (midHeight - surface.y) / reflected.y;
-        float opacity = 1.0 - exp(-2.2 * viewCloudDensity(surface, reflected, lengthToCloud, globalClouds, .12));
-        float scatter = .12 + .065 * cloudPhase(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz), .58);
+        float opacity = 1.0 - exp(-2.2 * viewCloudDensity(surface, reflected, lengthToCloud, globalClouds, 0.12));
+        float scatter = 0.16 + 0.08 * cloudPhase(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz), 0.58);
         float3 cloud = atmosphericSky.sunColorSize.xyz * atmosphericSky.sunDirectionIntensity.w * scatter;
         sky = lerp(sky, cloud, opacity);
     }
-    float skyWeight = smoothstep(.06, .48, reflected.y);
-    float skyGain = atmosphericSky.enabled != 0 ? lerp(.16, 6.5, skyWeight) : 1.0;
-    float3 light = lerp(sky * skyGain, reflection.rgb, reflection.a * .955);
-    light *= .82 + sun * .18;
+    float skyWeight = smoothstep(0.04, 0.42, reflected.y);
+    float skyGain = atmosphericSky.enabled != 0 ? lerp(0.32, 8.2, skyWeight) : 1.0;
+    float3 skyTint = lerp(float3(0.45, 0.68, 1.0), float3(0.75, 0.90, 1.12), skyWeight);
+    float3 light = lerp(sky * skyGain * skyTint, reflection.rgb * 1.18, reflection.a * 0.97);
+    light *= 0.76 + sun * 0.24;
     if (atmosphericSky.enabled != 0)
     {
         float specular = saturate(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz));
         light += atmosphericSky.sunColorSize.xyz * atmosphericSky.sunDirectionIntensity.w *
-                 (pow(specular, 710.0) * 38.0 + pow(specular, 26.0) * 2.45 + pow(specular, 10.0) * .68) * sun;
+                 (pow(specular, 950.0) * 65.0 + pow(specular, 42.0) * 4.2 + pow(specular, 12.0) * 0.92) * sun;
     }
     float cosine = saturate(dot(view, n));
     float transmittedCosine = sqrt(1.0 - (1.0 - cosine * cosine) / (1.333 * 1.333));
     float rs = (cosine - 1.333 * transmittedCosine) / (cosine + 1.333 * transmittedCosine);
     float rp = (1.333 * cosine - transmittedCosine) / (1.333 * cosine + transmittedCosine);
-    float fresnel = .5 * (rs * rs + rp * rp);
-    float coverage = smoothstep(0.0, 0.055, depth);
+    float fresnel = saturate(0.06 + 0.94 * 0.5 * (rs * rs + rp * rp));
+    float coverage = smoothstep(0.0, 0.045, depth);
     return float4(lerp(through, light, fresnel) * coverage, coverage);
 }
 

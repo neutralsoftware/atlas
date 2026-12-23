@@ -1091,7 +1091,7 @@ void Window::deferredRendering(
                                    ? std::clamp(sunElevation * 5.0f + 0.22f, 0.0f, 1.0f)
                                    : 1.0f;
         const glm::vec3 cloudAmbient = glm::mix(glm::vec3(0.012f, 0.019f, 0.035f),
-                                               glm::vec3(0.48f, 0.57f, 0.71f), daylight);
+                                               glm::vec3(0.68f, 0.80f, 0.96f), daylight);
         volumetricPipeline->setUniform3f("volume.cloudAmbient", cloudAmbient.r,
                                          cloudAmbient.g, cloudAmbient.b);
         volumetricPipeline->setUniform1f("volume.density", useLightShafts ? volumetricSettings.density * 0.01f : 0.0f);

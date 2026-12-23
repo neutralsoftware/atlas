@@ -413,6 +413,8 @@ float4 composeLighting(float2  uv, float4  baseColor)
 float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4  color)
 {
     float4 fallbackColor = composeLighting(texCoord, color);
+    float4 fallbackFragment = float4(texCoord * float2(textureSize(Texture)), 0.0, 1.0);
+    fallbackColor = applyColorEffects(fallbackColor, fallbackFragment);
     if ((size <= 0.0) || (separation <= 0.0))
     {
         return fallbackColor;
@@ -534,8 +536,8 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
         float4 sampled = sampleColor(sampleCoord);
         float4 fragment = float4(sampleCoord * dimensions, 0.0, 1.0);
         sampled = composeSSR(sampled, sampleCoord);
-        sampled = applyColorEffects(sampled, fragment);
         sampled = composeLighting(sampleCoord, sampled);
+        sampled = applyColorEffects(sampled, fragment);
         float gaussian = exp((-4.0) * t * t);
         float weight = gaussian * depthWeight;
         result += (sampled * weight);
