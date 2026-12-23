@@ -73,6 +73,8 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
     origin += direction * rayStart;
 
     float3 sunlight = float3(0.0);
+    float mieGlow = pow(saturate(dot(direction, volume.lightDirection)), 6.0);
+    float3 fogRadiance = volume.fogColor + volume.lightColor * (mieGlow * 0.045);
     if (volume.density > 0.0)
     {
         float g = volume.anisotropy;
@@ -106,7 +108,7 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
         float segmentT = exp(-opticalDepth);
         if (opticalDepth > 1e-6)
         {
-            float3 source = fogDepth * volume.fogColor;
+            float3 source = fogDepth * fogRadiance;
             if (shaftDepth > 1e-6)
             {
                 float3 samplePosition = origin + direction * (start + shaftSegment * jitter);
@@ -124,7 +126,7 @@ float4 integrateMedium(float3 origin, float3 direction, float jitter,
         float tail = volume.fogDensity * heightFogIntegral(origin.y + direction.y * integrationLength,
             direction.y, fogLength - integrationLength, volume.baseHeight, volume.heightFalloff);
         float tailT = exp(-tail);
-        scattered += transmittance * (1.0 - tailT) * volume.fogColor;
+        scattered += transmittance * (1.0 - tailT) * fogRadiance;
         transmittance *= tailT;
     }
     return float4(scattered, 1.0 - transmittance);
@@ -150,7 +152,7 @@ VolumeOutput fragmentMain(FragmentInput input, float4 pixel : SV_Position)
     if (interval.y > interval.x)
     {
         float4 cloud = marchClouds(origin, direction, interval, globalClouds,
-                                   volume.lightDirection, volume.lightColor, volume.cloudAmbient);
+                                   volume.lightDirection, volume.lightColor, volume.cloudAmbient, jitter);
         float split = lerp(interval.x, interval.y, 0.3);
         float4 front = integrateMedium(origin, direction, jitter, 0.0, split, 14);
         float4 back = integrateMedium(origin, direction, jitter, split, rayLength, 6);
