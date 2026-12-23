@@ -786,6 +786,7 @@ class Window {
     std::shared_ptr<opal::Device> getDevice() const { return this->device; }
 
     void waitForRendering();
+    void resetSceneState();
 
     /**
      * @brief Returns the lazily created deferred geometry buffer.

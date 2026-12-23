@@ -39,6 +39,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -8046,15 +8047,22 @@ Context::~Context() {
     } catch (...) {
     }
     clearRenderTargets(window.get(), renderTargets);
+    releaseScripting();
+    scriptHost.context = nullptr;
+}
+
+void Context::releaseScripting() {
     if (context != nullptr) {
         runtime::scripting::clearSceneBindings(context, scriptHost);
-        editorRuntimeComponents.clear();
-        retiredObjects.clear();
-        objects.clear();
-        directionalLights.clear();
-        pointLights.clear();
-        spotlights.clear();
-        areaLights.clear();
+    }
+    editorRuntimeComponents.clear();
+    retiredObjects.clear();
+    objects.clear();
+    directionalLights.clear();
+    pointLights.clear();
+    spotlights.clear();
+    areaLights.clear();
+    if (context != nullptr) {
         if (runtime != nullptr) {
             JS_RunGC(runtime);
         }
@@ -8067,7 +8075,33 @@ Context::~Context() {
         JS_FreeRuntime(runtime);
         runtime = nullptr;
     }
-    scriptHost.context = nullptr;
+}
+
+bool Context::restartScene() {
+    if (window == nullptr || scene == nullptr || currentSceneFile.empty()) {
+        return false;
+    }
+    const json sceneData = loadJsonFile(currentSceneFile);
+    if (!sceneData.is_object()) {
+        return false;
+    }
+    WindowActivationScope activeWindow(*window);
+    std::optional<Camera> view;
+    if (editorViewCamera != nullptr) {
+        view = *editorViewCamera;
+    }
+    window->resetSceneState();
+    clearRenderTargets(window.get(), renderTargets);
+    releaseScripting();
+    const std::uint64_t generation = scriptHost.generation;
+    scriptHost = ScriptHost{};
+    scriptHost.generation = generation + 1;
+    initializeScripting();
+    loadScene(*window, sceneData);
+    if (view.has_value() && editorViewCamera != nullptr) {
+        *editorViewCamera = *view;
+    }
+    return true;
 }
 
 void Context::loadProject() {

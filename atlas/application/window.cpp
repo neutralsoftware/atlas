@@ -4934,6 +4934,48 @@ void Window::waitForRendering() {
 #endif
 }
 
+void Window::resetSceneState() {
+    this->waitForRendering();
+#ifndef BEZEL_NATIVE
+    for (auto &[bodyId, body] : bezel_jolt::bodyIdToRigidbodyMap) {
+        (void)bodyId;
+        if (body != nullptr) {
+            body->id.joltId = bezel::INVALID_JOLT_ID;
+        }
+    }
+    bezel_jolt::bodyIdToRigidbodyMap.clear();
+#endif
+
+    if (this->physicsWorld != nullptr) {
+        this->physicsWorld = std::make_shared<bezel::PhysicsWorld>();
+        this->physicsWorld->init();
+        this->physicsWorld->setGravity({0.0f, -this->gravity, 0.0f});
+    }
+
+    this->pendingRemovals.clear();
+    this->renderables.clear();
+    this->pendingObjects.clear();
+    this->pendingInitializedObjects.clear();
+    this->preferenceRenderables.clear();
+    this->firstRenderables.clear();
+    this->uiRenderables.clear();
+    this->lateForwardRenderables.clear();
+    this->lateFluids.clear();
+    this->currentRenderTarget = nullptr;
+    this->renderTargets.clear();
+    this->editorObjectParents.clear();
+    this->editorObjectChildren.clear();
+    this->selectedEditorObject = nullptr;
+    this->editorDragging = false;
+    this->firstFrame = true;
+    this->shadowMapsDirty = true;
+    this->shadowUpdateCooldown = 0.0f;
+    this->lastShadowCasterSignature = 0;
+    this->hasShadowCasterSignature = false;
+    this->ssaoMapsDirty = true;
+    this->ssaoUpdateCooldown = 0.0f;
+}
+
 void Window::applyScene(Scene *scene) {
     atlas_log("Setting active scene");
     this->pendingScene = nullptr;
