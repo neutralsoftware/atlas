@@ -60,7 +60,7 @@ def bake(name, trunk, crown):
         np.maximum.at(front, (v, u), depth)
         visible = depth == front[v, u]
         depth_norm = (depth[visible] - depth.min()) / max(float(depth.max() - depth.min()), 1e-3)
-        shade = np.clip(0.24 + 0.56 * np.clip(radial[visible], 0.0, 1.2) + 0.28 * (y[visible] / height) + 0.12 * depth_norm, 0.22, 1.12)
+        shade = np.clip(0.14 + 0.56 * np.clip(radial[visible], 0.0, 1.2) + 0.36 * (y[visible] / height) + 0.12 * depth_norm, 0.14, 1.05)
         tile = image[:, i * size:(i + 1) * size]
         tile[v[visible], u[visible], :3] = np.clip(colors[visible] * shade[:, None], 0, 255)
         tile[v[visible], u[visible], 3] = 255
@@ -115,8 +115,8 @@ def bake(name, trunk, crown):
                    input=norm_image.tobytes(), check=True)
     material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=0.36,
                     pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                             baseColorFactor=[0.16, 0.23, 0.14, 1], roughnessFactor=0.58),
-                    normalTexture=dict(index=1, scale=1.0))
+                                             baseColorFactor=[0.105, 0.148, 0.088, 1], roughnessFactor=0.56),
+                    normalTexture=dict(index=1, scale=1.2))
     broadleaf.save(name, [tuple(map(np.array, (vertices, normals, coords, triangles)))], [material], [filename, nor_filename])
 
 

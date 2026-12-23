@@ -119,8 +119,8 @@ def birches():
                                                            roughnessFactor=.88),
                       normalTexture=dict(index=1, scale=1.05)),
                  dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.45,
-                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.24, .35, .16, 1],
-                                                metallicFactor=0, roughnessFactor=.44),
+                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.19, .28, .13, 1],
+                                                metallicFactor=0, roughnessFactor=.46),
                       normalTexture=dict(index=3, scale=.55))]
     images = ["birch_bark.png", "birch_bark_nor_gl.png", "birch_leaves.png", "birch_leaves_nor_gl.png"]
     for tree, label in ((0, "birch_a"), (1, "birch_b"), (3, "birch_c")):
@@ -228,16 +228,16 @@ def dense_broadleaf():
     images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
     if not (root / "broadleaf_3.png").exists():
         broadleaf.main()
-    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.14, .215, .115, 1]
-    materials[1]["pbrMetallicRoughness"]["roughnessFactor"] = .44
+    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.105, .155, .085, 1]
+    materials[1]["pbrMetallicRoughness"]["roughnessFactor"] = .46
     materials[0]["pbrMetallicRoughness"]["baseColorFactor"] = [.6, .5, .4, 1]
-    for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .55, 42000),
-                                           ("broadleaf_dense_b", range(14, 17), range(17, 23), .58, 42000),
-                                           ("broadleaf_mid_a", range(0, 5), range(5, 14), .2, 9000),
-                                           ("broadleaf_mid_b", range(14, 17), range(17, 23), .22, 7000),
-                                           ("broadleaf_far_a", range(0, 5), range(5, 14), .1, 2600),
-                                           ("broadleaf_far_b", range(14, 17), range(17, 23), .11, 2200)):
-        broadleaf.save(name, [thin(broadleaf.bark(trunk, wood), wood), broadleaf.leaves(crown, keep, min(.66 / np.sqrt(keep) * 1.06, 2.6))],
+    for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .28, 14000),
+                                           ("broadleaf_dense_b", range(14, 17), range(17, 23), .30, 14000),
+                                           ("broadleaf_mid_a", range(0, 5), range(5, 14), .12, 4200),
+                                           ("broadleaf_mid_b", range(14, 17), range(17, 23), .13, 3800),
+                                           ("broadleaf_far_a", range(0, 5), range(5, 14), .055, 1200),
+                                           ("broadleaf_far_b", range(14, 17), range(17, 23), .06, 1100)):
+        broadleaf.save(name, [thin(broadleaf.bark(trunk, wood), wood), broadleaf.leaves(crown, keep, min(.74 / np.sqrt(keep) * 1.12, 2.8))],
                        materials, images)
 
 
