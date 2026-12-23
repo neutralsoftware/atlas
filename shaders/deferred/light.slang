@@ -436,7 +436,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float metallic = clamp(matData.x, 0.0, 1.0);
     float roughness = clamp(matData.y, 0.0, 1.0);
     if (leaf)
-        roughness = max(roughness, 0.42);
+        roughness = max(roughness, 0.30);
     float ao = clamp(matData.z, 0.0, 1.0);
     float reflectivity = clamp(matData.w, 0.0, 1.0);
     bool transmissionEnabled =
@@ -509,7 +509,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
                 float3 L = normalize(-DirectionalLights[i].direction);
                 direct = .82 * direct + DirectionalLights[i].diffuse *
                          DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L);
-                direct *= lerp(1.0, ao * ao, smoothstep(18.0, 55.0, viewDistance));
+                direct *= lerp(lerp(0.38, 1.0, ao), ao * ao, smoothstep(16.0, 62.0, viewDistance));
             }
             directionalResult += direct *
                 shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
@@ -569,7 +569,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
     }
     float3 ambientBase =
         ((ambientColor * ambientLight.intensity) * albedo) *
-        occlusion * (1.0 - metallic) * (1.0 - transmission);
+        occlusion * (1.0 - metallic) * (1.0 - transmission) *
+        (0.58 + 0.42 * saturate(N.y * 0.5 + 0.5));
     bool ddgiEnabled = ps.atlasParams.w > 0.0f && indirectEnabled;
     float ddgiCoverage = 0.0f;
     float3 ddgiIrradiance = float3(0.0f);
@@ -639,7 +640,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
         float3 kS = environmentReflectionFresnel(dot(N, V), F0, roughness, metallic,
                                                    reflectivity, transmission);
         if (leaf)
-            kS *= 0.55;
+            kS *= 0.85 * lerp(0.35, 1.0, ao);
         float3 kD = (float3(1.0) - kS) * (1.0 - metallic) *
                     (1.0 - transmission);
         float roughnessAttenuation = lerp(1.0, 0.150000006,
