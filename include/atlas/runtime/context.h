@@ -207,12 +207,14 @@ class Context {
     bool generateSoftbodyMesh(int id, int componentIndex);
     bool saveCurrentScene();
     bool openSceneFile(const std::string &path);
+    bool restartScene();
     std::string currentScenePath() const;
     void end();
     void loadProject();
     void loadMainScene(Window &window);
     void loadScene(Window &window, const json &sceneData);
     void initializeScripting();
+    void releaseScripting();
     std::string registerScriptModule(const std::string &modulePath);
     std::string toProjectScriptPath(const std::string &path) const;
 };
