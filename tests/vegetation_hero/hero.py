@@ -111,16 +111,17 @@ def birches():
     for name in ("birch_bark.png", "birch_bark_nor_gl.png"):
         subprocess.run(["magick", str(root / name), "-filter", "Lanczos", "-resize", "200%",
                         str(root / name)], check=True)
-    subprocess.run(["magick", str(root / "birch_bark.png"), "-modulate", "104,82", "-level", "0%,97%",
+    subprocess.run(["magick", str(root / "birch_bark.png"), "-modulate", "102,78",
+                    "-sigmoidal-contrast", "3,50%", "-level", "0%,98%",
                     str(root / "birch_bark.png")], check=True)
     tidy(root / "birch_leaves.png")
     materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                                           roughnessFactor=.86),
-                      normalTexture=dict(index=1, scale=.9)),
+                                                           roughnessFactor=.88),
+                      normalTexture=dict(index=1, scale=1.05)),
                  dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.45,
-                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.86, .92, .7, 1],
-                                                metallicFactor=0, roughnessFactor=.6),
-                      normalTexture=dict(index=3, scale=.5))]
+                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.24, .35, .16, 1],
+                                                metallicFactor=0, roughnessFactor=.44),
+                      normalTexture=dict(index=3, scale=.55))]
     images = ["birch_bark.png", "birch_bark_nor_gl.png", "birch_leaves.png", "birch_leaves_nor_gl.png"]
     for tree, label in ((0, "birch_a"), (1, "birch_b"), (3, "birch_c")):
         parts = []
@@ -162,9 +163,9 @@ def park_trunks():
     owner = labels[f[:, 0]]
     groups, counts = np.unique(owner, return_counts=True)
     materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                                           baseColorFactor=[1., .81, .55, 1], roughnessFactor=.92),
-                      occlusionTexture=dict(index=1), normalTexture=dict(index=2, scale=1))]
-    images = ["park_trunks_diff.jpg", "park_trunks_orm.png", "park_trunks_nor_gl.jpg"]
+                                                           baseColorFactor=[.85, .78, .68, 1], roughnessFactor=.88),
+                      normalTexture=dict(index=1, scale=1.0))]
+    images = ["park_trunks_diff.jpg", "park_trunks_nor_gl.jpg"]
     kept = 0
     for group in groups[np.argsort(-counts)]:
         faces = f[owner == group]
@@ -174,6 +175,21 @@ def park_trunks():
         remap = -np.ones(len(p), np.int64)
         remap[used] = np.arange(len(used))
         (part,) = grounded([(p[used], n[used], uv[used], remap[faces])])
+        pp, pn, puv, pf = part
+        tri_pts = pp[pf]
+        tri_y = tri_pts[:, :, 1].mean(axis=1)
+        e1 = tri_pts[:, 1] - tri_pts[:, 0]
+        e2 = tri_pts[:, 2] - tri_pts[:, 0]
+        fn = np.cross(e1, e2)
+        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
+        keep_mask = ~((tri_y < 0.35) & (np.abs(fn[:, 1]) > 0.65))
+        pf = pf[keep_mask]
+        if len(pf) < 500:
+            continue
+        used2 = np.unique(pf)
+        remap2 = -np.ones(len(pp), np.int64)
+        remap2[used2] = np.arange(len(used2))
+        (part,) = grounded([(pp[used2], pn[used2], puv[used2], remap2[pf])])
         height = part[0][:, 1].max()
         if height < 3:
             continue
@@ -212,7 +228,8 @@ def dense_broadleaf():
     images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
     if not (root / "broadleaf_3.png").exists():
         broadleaf.main()
-    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.16, .225, .15, 1]
+    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.14, .215, .115, 1]
+    materials[1]["pbrMetallicRoughness"]["roughnessFactor"] = .44
     materials[0]["pbrMetallicRoughness"]["baseColorFactor"] = [.6, .5, .4, 1]
     for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .55, 42000),
                                            ("broadleaf_dense_b", range(14, 17), range(17, 23), .58, 42000),
@@ -243,16 +260,38 @@ def headframe():
     def corner(i, h):
         return np.array([(-5. if i % 4 in (0, 3) else 5.) - h * .22, float(h), -4. if i % 4 < 2 else 4.])
 
+    def wheel(center_x, center_y, center_z, radius, thickness):
+        segs = 14
+        for i in range(segs):
+            a0 = 2.0 * np.pi * i / segs
+            a1 = 2.0 * np.pi * (i + 1) / segs
+            p0 = np.array([center_x + radius * np.cos(a0), center_y + radius * np.sin(a0), center_z])
+            p1 = np.array([center_x + radius * np.cos(a1), center_y + radius * np.sin(a1), center_z])
+            beam(p0, p1, thickness)
+            if i % 2 == 0:
+                beam([center_x, center_y, center_z], p0, thickness * 0.65)
+
     for i in range(4):
-        beam(corner(i, -4), corner(i, 55), 1.65)
-        for h in range(0, 51, 10):
-            beam(corner(i, h), corner(i + 1, h), 1.45)
-            if h < 50:
-                beam(corner(i, h), corner(i + 1, h + 10), .8)
+        beam(corner(i, -4), corner(i, 58), 1.45)
+        for h in range(0, 56, 8):
+            beam(corner(i, h), corner(i + 1, h), 1.15)
+            if h < 54:
+                beam(corner(i, h), corner(i + 1, h + 8), .62)
+                beam(corner(i + 1, h), corner(i, h + 8), .52)
     for z in (-4., 4.):
-        beam([25., -3., z], [-9., 49., z], 1.65)
-        beam([-21., 53., z], [1., 53., z], 2.4)
-        beam([-16., 40., z], [5., 40., z], 2.)
+        beam([28., -3., z], [-10., 52., z], 1.5)
+        beam([14., -3., z], [-4., 36., z], .75)
+        beam([21., 10., z], [0., 16., z], .7)
+        beam([12., 24., z], [-3., 30., z], .65)
+        beam([-22., 56., z], [3., 56., z], 1.8)
+        beam([-20., 50., z], [2., 50., z], 1.35)
+        beam([-17., 39., z], [6., 39., z], 1.65)
+        beam([-20., 50., z], [-22., 56., z], 1.1)
+        beam([2., 50., z], [3., 56., z], 1.1)
+        wheel(-11.5, 59.5, z * 0.65, 4.6, .68)
+    for x in (-20., -14., -8., -2., 2.):
+        beam([x, 50., -4.], [x, 50., 4.], .85)
+    beam([-11.5, 59.5, -4.], [-11.5, 59.5, 4.], .95)
     p, f = np.array(vertices), np.array(triangles)
     material = dict(name="steel", doubleSided=True, pbrMetallicRoughness=dict(
         baseColorFactor=[.075, .082, .095, 1], metallicFactor=.45, roughnessFactor=.68))

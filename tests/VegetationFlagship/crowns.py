@@ -24,43 +24,100 @@ def samples(meshes, texture, repeats):
 
 
 def bake(name, trunk, crown):
-    wood = samples(trunk, "broadleaf_0.png", 2)
-    leaves = samples(crown, "broadleaf_3.png", 5)
-    wood[:, 3:] *= [.8, .74, .66]
+    wood = samples(trunk, "broadleaf_0.png", 80)
+    leaves = samples(crown, "broadleaf_3.png", 8)
+    wood[:, 3:] *= [0.78, 0.72, 0.64]
     cloud = np.concatenate((wood, leaves))
     points, colors = cloud[:, :3], cloud[:, 3:]
-    size = 256
-    image = np.zeros((size, size * 3, 4), np.uint8)
+    height = float(points[:, 1].max() + 0.1)
+    cx = float(0.5 * (points[:, 0].min() + points[:, 0].max()))
+    cz = float(0.5 * (points[:, 2].min() + points[:, 2].max()))
+    center = np.array([cx, 0.52 * height, cz])
+    radii = np.maximum(np.array([
+        0.5 * (points[:, 0].max() - points[:, 0].min()),
+        0.5 * height,
+        0.5 * (points[:, 2].max() - points[:, 2].min()),
+    ]), 1e-3)
+    rel = (points - center) / radii
+    radial = np.linalg.norm(rel, axis=1)
+    sphere_normals = rel / np.maximum(radial[:, None], 1e-6)
+    size = 512
+    tiles = 5
+    image = np.zeros((size, size * tiles, 4), np.uint8)
+    norm_image = np.zeros((size, size * tiles, 3), np.uint8)
+    norm_image[:, :] = (128, 128, 255)
     vertices, normals, coords, triangles = [], [], [], []
-    for i, angle in enumerate(np.arange(3) * np.pi / 3):
-        axis = np.array([np.cos(angle), 0, np.sin(angle)])
-        facing = np.cross(axis, [0, 1, 0])
+    for i in range(4):
+        angle = i * np.pi / 4.0
+        axis = np.array([np.cos(angle), 0.0, np.sin(angle)])
+        up = np.array([0.0, 1.0, 0.0])
+        facing = np.cross(axis, up)
         x, y, depth = points @ axis, points[:, 1], points @ facing
-        low, high = x.min() - .1, x.max() + .1
-        height = y.max() + .1
-        u = ((x - low) / (high - low) * size).astype(int)
-        v = ((1 - y / height) * size).astype(int).clip(0, size - 1)
+        low, high = float(x.min() - 0.1), float(x.max() + 0.1)
+        u = ((x - low) / (high - low) * size).astype(int).clip(0, size - 1)
+        v = ((1.0 - y / height) * size).astype(int).clip(0, size - 1)
         front = np.full((size, size), -np.inf)
         np.maximum.at(front, (v, u), depth)
         visible = depth == front[v, u]
-        shade = np.clip(.52 + .42 * y[visible] / height + .075 * depth[visible], .38, 1.1)
+        depth_norm = (depth[visible] - depth.min()) / max(float(depth.max() - depth.min()), 1e-3)
+        shade = np.clip(0.24 + 0.56 * np.clip(radial[visible], 0.0, 1.2) + 0.28 * (y[visible] / height) + 0.12 * depth_norm, 0.22, 1.12)
         tile = image[:, i * size:(i + 1) * size]
         tile[v[visible], u[visible], :3] = np.clip(colors[visible] * shade[:, None], 0, 255)
         tile[v[visible], u[visible], 3] = 255
+        sn = sphere_normals[visible]
+        tnx = sn @ axis
+        tny = sn @ up
+        tnz = np.maximum(np.abs(sn @ facing), 0.28)
+        tn = np.stack((tnx, tny, tnz), axis=1)
+        tn /= np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-6)
+        ntile = norm_image[:, i * size:(i + 1) * size]
+        ntile[v[visible], u[visible]] = np.clip((tn * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
         for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
-            vertices.append(axis * (high if a else low) + [0, b * height, 0])
-            normal = axis * (a - .5) + [0, .65 + b * .3, 0]
+            vertices.append(axis * (high if a else low) + [0.0, b * height, 0.0])
+            normal = axis * (a - 0.5) + [0.0, 0.55 + b * 0.35, 0.0] + facing * 0.2
             normals.append(normal / np.linalg.norm(normal))
-            coords.append(((i + a) / 3, 1 - b))
+            coords.append(((i + a) / tiles, 1.0 - b))
         triangles.extend(np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i)
+    x_min, x_max = float(points[:, 0].min() - 0.1), float(points[:, 0].max() + 0.1)
+    z_min, z_max = float(points[:, 2].min() - 0.1), float(points[:, 2].max() + 0.1)
+    u = ((points[:, 0] - x_min) / (x_max - x_min) * size).astype(int).clip(0, size - 1)
+    v = ((points[:, 2] - z_min) / (z_max - z_min) * size).astype(int).clip(0, size - 1)
+    top = np.full((size, size), -np.inf)
+    np.maximum.at(top, (v, u), points[:, 1])
+    visible = points[:, 1] == top[v, u]
+    shade = np.clip(0.32 + 0.45 * np.clip(radial[visible], 0.0, 1.2) + 0.38 * (points[visible, 1] / height), 0.28, 1.12)
+    tile = image[:, 4 * size:5 * size]
+    tile[v[visible], u[visible], :3] = np.clip(colors[visible] * shade[:, None], 0, 255)
+    tile[v[visible], u[visible], 3] = 255
+    sn = sphere_normals[visible]
+    tn = np.stack((sn[:, 0], -sn[:, 2], np.maximum(sn[:, 1], 0.35)), axis=1)
+    tn /= np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-6)
+    ntile = norm_image[:, 4 * size:5 * size]
+    ntile[v[visible], u[visible]] = np.clip((tn * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    cap_y = 0.60 * height
+    base_idx = len(vertices)
+    for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+        px = x_max if a else x_min
+        pz = z_max if b else z_min
+        dip = 0.08 * height * ((a - 0.5) ** 2 + (b - 0.5) ** 2) * 2.0
+        vertices.append(np.array([px, cap_y - dip, pz]))
+        normal = np.array([(a - 0.5) * 0.45, 0.9, (b - 0.5) * 0.45])
+        normals.append(normal / np.linalg.norm(normal))
+        coords.append(((4 + a) / tiles, b))
+    triangles.extend(np.array([[0, 2, 1], [0, 3, 2]]) + base_idx)
     filename = name + ".png"
-    subprocess.run(["magick", "-size", f"{size * 3}x{size}", "-depth", "8", "rgba:-",
-                    "-background", "#415229", "-alpha", "background", "PNG32:" + str(broadleaf.root / filename)],
+    nor_filename = name + "_nor.png"
+    subprocess.run(["magick", "-size", f"{size * tiles}x{size}", "-depth", "8", "rgba:-",
+                    "-background", "#2a3a1d", "-alpha", "background", "PNG32:" + str(broadleaf.root / filename)],
                    input=image.tobytes(), check=True)
-    material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.38,
+    subprocess.run(["magick", "-size", f"{size * tiles}x{size}", "-depth", "8", "rgb:-",
+                    "PNG24:" + str(broadleaf.root / nor_filename)],
+                   input=norm_image.tobytes(), check=True)
+    material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=0.36,
                     pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                             baseColorFactor=[.23, .32, .21, 1], roughnessFactor=.85))
-    broadleaf.save(name, [tuple(map(np.array, (vertices, normals, coords, triangles)))], [material], [filename])
+                                             baseColorFactor=[0.16, 0.23, 0.14, 1], roughnessFactor=0.58),
+                    normalTexture=dict(index=1, scale=1.0))
+    broadleaf.save(name, [tuple(map(np.array, (vertices, normals, coords, triangles)))], [material], [filename, nor_filename])
 
 
 def main():

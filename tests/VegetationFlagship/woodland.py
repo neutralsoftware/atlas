@@ -262,26 +262,26 @@ def rushes():
     rng = Random(737)
     parts = []
     materials = []
-    for color in ((.057, .113, .019), (.114, .188, .032)):
+    for color in ((.085, .165, .028), (.155, .255, .048)):
         materials.append(dict(doubleSided=True, pbrMetallicRoughness=dict(
-            baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=.63)))
+            baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=.46)))
         positions, normals, coords, indices = [], [], [], []
-        for blade in range(11):
+        for blade in range(16):
             angle = rng.random()*tau
-            root_radius = rng.uniform(.015, .18)
-            extent = rng.uniform(.12, .65)
-            height = rng.uniform(.94, 1.81) - extent*.42
-            width = rng.uniform(.011, .026)
-            twist = rng.uniform(-1.5, 1.5)
-            for i in range(8):
-                t = i/7
-                radius = root_radius + extent*t**2.23
-                y = height*t - .13 - extent*.71*t**5
+            root_radius = rng.uniform(.01, .14)
+            extent = rng.uniform(.15, .72)
+            height = rng.uniform(.90, 1.72) - extent*.38
+            width = rng.uniform(.008, .018)
+            twist = rng.uniform(-1.35, 1.35)
+            for i in range(10):
+                t = i/9
+                radius = root_radius + extent*t**2.15
+                y = height*t - .12 - extent*.68*t**4.6
                 direction = angle + twist*t
-                half = width*(1-.98*t**3)
+                half = width*(1-.96*t**2.4)
                 for side in (-1, 0, 1):
                     edge = side*half
-                    ridge = .28*half if side == 0 else 0
+                    ridge = .26*half if side == 0 else 0
                     k = len(positions)
                     positions.append((radius*cos(angle)-edge*sin(direction)+ridge*cos(direction),
                                       y, radius*sin(angle)+edge*cos(direction)+ridge*sin(direction)))
