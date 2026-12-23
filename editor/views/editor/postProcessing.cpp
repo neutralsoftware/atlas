@@ -6,6 +6,7 @@
 
 #include <editor/views/viewport.h>
 
+#include <QEvent>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -13,7 +14,6 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -99,29 +99,21 @@ PostProcessingPanel::PostProcessingPanel(ViewportPanel *viewport,
     auto *toolbar = new QWidget(this);
     toolbar->setObjectName("postProcessingToolbar");
     auto *toolbarLayout = new QHBoxLayout(toolbar);
-    toolbarLayout->setContentsMargins(12, 6, 12, 6);
+    toolbarLayout->setContentsMargins(10, 2, 10, 6);
     toolbarLayout->setSpacing(4);
-    auto *title = new QLabel("Effects", toolbar);
-    title->setObjectName("postProcessingTitle");
     targetSelector = new QComboBox(toolbar);
-    targetSelector->setMinimumWidth(180);
+    targetSelector->setMinimumWidth(80);
     auto *addTargetButton = new styling::ToolButton(toolbar);
-    addTargetButton->setIcon(
-        styling::icon(styling::Icon::Plus, "#8498A8"));
-    addTargetButton->setText("Target");
-    addTargetButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    addTargetButton->setIcon(styling::icon(styling::Icon::Plus));
+    addTargetButton->setToolTip("Add render target");
+    addTargetButton->setFixedSize(28, 28);
     removeTargetButton = new styling::ToolButton(toolbar);
-    removeTargetButton->setText("Remove");
-    removeTargetButton->setIcon(
-        styling::icon(styling::Icon::Trash, "#A17F7F"));
-    statusLabel = new QLabel(toolbar);
-    statusLabel->setObjectName("postProcessingStatus");
-    toolbarLayout->addWidget(title);
-    toolbarLayout->addWidget(targetSelector);
+    removeTargetButton->setIcon(styling::icon(styling::Icon::Trash));
+    removeTargetButton->setToolTip("Remove render target");
+    removeTargetButton->setFixedSize(28, 28);
+    toolbarLayout->addWidget(targetSelector, 1);
     toolbarLayout->addWidget(addTargetButton);
     toolbarLayout->addWidget(removeTargetButton);
-    toolbarLayout->addStretch();
-    toolbarLayout->addWidget(statusLabel);
     layout->addWidget(toolbar);
 
     auto *scroll = new QScrollArea(this);
@@ -131,8 +123,9 @@ PostProcessingPanel::PostProcessingPanel(ViewportPanel *viewport,
     body = new QWidget(scroll);
     body->setObjectName("postProcessingBody");
     bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(12, 12, 12, 14);
-    bodyLayout->setSpacing(12);
+    bodyLayout->setContentsMargins(10, 4, 10, 12);
+    bodyLayout->setSpacing(8);
+    body->installEventFilter(this);
     scroll->setWidget(body);
     layout->addWidget(scroll, 1);
 
@@ -146,22 +139,23 @@ PostProcessingPanel::PostProcessingPanel(ViewportPanel *viewport,
     connect(removeTargetButton, &QToolButton::clicked, this,
             &PostProcessingPanel::removeTarget);
     if (viewport != nullptr) {
-        connect(viewport, &ViewportPanel::sceneSnapshotChanged, this,
-                &PostProcessingPanel::applySceneSnapshot);
-        connect(viewport, &ViewportPanel::runtimeAvailabilityChanged, this,
-                [this](bool available) {
-                    if (available)
-                        statusLabel->setText("Preview up to date");
-                });
+        connect(viewport, &ViewportPanel::sceneChanged, this,
+                &PostProcessingPanel::applyScene);
     }
     rebuildTargetList();
 }
 
-void PostProcessingPanel::applySceneSnapshot(const QString &snapshot) {
-    const QJsonDocument document = QJsonDocument::fromJson(snapshot.toUtf8());
-    if (!document.isObject())
-        return;
-    const QJsonObject root = document.object();
+int PostProcessingPanel::contentHeight() const {
+    return 42 + body->sizeHint().height();
+}
+
+bool PostProcessingPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == body && event->type() == QEvent::LayoutRequest)
+        emit contentHeightChanged();
+    return QWidget::eventFilter(watched, event);
+}
+
+void PostProcessingPanel::applyScene(const QJsonObject &root) {
     const QJsonArray nextTargets = root.value("targets").toArray();
     const QJsonObject nextEnvironment = root.value("environment").toObject();
     if (nextTargets == targets && nextEnvironment == environment)
@@ -214,7 +208,8 @@ void PostProcessingPanel::rebuildEditor() {
 
     if (targetIndex < 0 || targetIndex >= targets.size()) {
         auto *empty = new QLabel(
-            "Create a render target to build a post-processing stack.", body);
+            "Add a render target to stack effects on the final image.", body);
+        empty->setWordWrap(true);
         empty->setObjectName("postProcessingEmpty");
         empty->setAlignment(Qt::AlignCenter);
         bodyLayout->addWidget(empty, 1);
@@ -336,22 +331,22 @@ void PostProcessingPanel::rebuildEditor() {
         actionsLayout->setContentsMargins(0, 0, 0, 0);
         actionsLayout->setSpacing(4);
         auto *moveUp = new styling::ToolButton(actions);
-        moveUp->setText("Move Up");
+        moveUp->setToolTip("Move up");
         moveUp->setIcon(
             styling::icon(styling::Icon::CaretUp, "#7E929C"));
-        moveUp->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        moveUp->setFixedSize(24, 24);
         moveUp->setEnabled(effectIndex > 0);
         auto *moveDown = new styling::ToolButton(actions);
-        moveDown->setText("Move Down");
+        moveDown->setToolTip("Move down");
         moveDown->setIcon(
             styling::icon(styling::Icon::CaretDown, "#7E929C"));
-        moveDown->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        moveDown->setFixedSize(24, 24);
         moveDown->setEnabled(effectIndex + 1 < effectStack.size());
         auto *remove = new styling::ToolButton(actions);
-        remove->setText("Remove Effect");
+        remove->setToolTip("Remove effect");
         remove->setIcon(
             styling::icon(styling::Icon::Trash, "#A17F7F"));
-        remove->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        remove->setFixedSize(24, 24);
         actionsLayout->addStretch();
         actionsLayout->addWidget(moveUp);
         actionsLayout->addWidget(moveDown);
@@ -447,7 +442,6 @@ void PostProcessingPanel::setTargetValue(const QString &path,
         return;
     }
     applying = false;
-    statusLabel->setText("Saved · return to Scene to update preview");
     emit settingsChanged();
     if (path == "/name")
         rebuildTargetList();
@@ -482,8 +476,6 @@ void PostProcessingPanel::setBloomThreshold(double value) {
         return;
     }
     applying = false;
-    statusLabel->setText("Saved · return to Scene to update preview");
-    emit settingsChanged();
 }
 
 void PostProcessingPanel::replaceTargets() {
@@ -495,6 +487,5 @@ void PostProcessingPanel::replaceTargets() {
         return;
     }
     applying = false;
-    statusLabel->setText("Saved · return to Scene to update preview");
     emit settingsChanged();
 }

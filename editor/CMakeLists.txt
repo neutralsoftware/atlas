@@ -76,13 +76,6 @@ add_custom_target(generate_atlas_themes
 
 qt_standard_project_setup()
 
-set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-
-add_subdirectory(
-        "${CMAKE_SOURCE_DIR}/extern/QtDockingSystem"
-        "${CMAKE_BINARY_DIR}/extern/QtDockingSystem"
-)
-
 if (APPLE)
     if (CMAKE_BUILD_TYPE STREQUAL "Debug")
         set(ATLAS_DEFAULT_APP_ICON
@@ -242,12 +235,6 @@ else ()
     )
     if (WIN32)
         set_target_properties(AtlasEditor PROPERTIES WIN32_EXECUTABLE TRUE)
-        add_custom_command(TARGET AtlasEditor POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "$<TARGET_FILE:ads::qtadvanceddocking-qt6>"
-                "$<TARGET_FILE_DIR:AtlasEditor>"
-                VERBATIM
-        )
     endif ()
 endif ()
 
@@ -275,7 +262,6 @@ qt_add_resources(AtlasEditor "atlas_editor_assets"
 
 target_include_directories(AtlasEditor
         PRIVATE
-        ${CMAKE_SOURCE_DIR}/extern/QtDockingSystem/src
         ${ATLAS_DEP_INCLUDE_DIRS}
 )
 
@@ -317,11 +303,14 @@ target_link_libraries(AtlasEditor
         ${ATLAS_GLM_TARGET}
         Qt6::Widgets
         Qt6::Svg
-        ads::qtadvanceddocking-qt6
 )
 
 if (NOT BEZEL_NATIVE)
     target_link_libraries(AtlasEditor PRIVATE Jolt::Jolt)
+endif ()
+
+if (WIN32)
+    target_link_libraries(AtlasEditor PRIVATE dwmapi)
 endif ()
 
 if (APPLE)

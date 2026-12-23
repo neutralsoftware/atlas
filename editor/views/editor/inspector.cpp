@@ -1701,7 +1701,6 @@ InspectorPanel::InspectorPanel(ViewportPanel *viewport,
                                const QString &projectFile, QWidget *parent)
     : QWidget(parent), viewport(viewport), projectFile(projectFile) {
     setObjectName("inspectorPanel");
-    setMinimumWidth(360);
     setAcceptDrops(true);
     const QFileInfo projectInfo(projectFile);
     projectRoot = projectInfo.absoluteDir().absolutePath();
@@ -1714,20 +1713,16 @@ InspectorPanel::InspectorPanel(ViewportPanel *viewport,
     content = new QWidget(scrollArea);
     content->setObjectName("inspectorContent");
     contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(12, 8, 12, 16);
-    contentLayout->setSpacing(12);
+    contentLayout->setContentsMargins(10, 4, 10, 12);
+    contentLayout->setSpacing(8);
     contentLayout->setSizeConstraint(QLayout::SetMinAndMaxSize);
     scrollArea->setWidget(content);
     layout->addWidget(scrollArea);
     if (viewport != nullptr) {
-        connect(viewport, &ViewportPanel::sceneSnapshotChanged, this,
-                &InspectorPanel::applySceneSnapshot);
-        QTimer::singleShot(0, this, [this] {
-            const QString snapshot = this->viewport->currentSceneSnapshot();
-            if (!snapshot.isEmpty())
-                applySceneSnapshot(snapshot);
-        });
+        connect(viewport, &ViewportPanel::sceneChanged, this,
+                &InspectorPanel::applyScene);
     }
+    content->installEventFilter(this);
     connect(qApp, &QApplication::focusChanged, this,
             [this](QWidget *previous, QWidget *current) {
                 if (rebuilding || previous == nullptr ||
@@ -1741,13 +1736,20 @@ InspectorPanel::InspectorPanel(ViewportPanel *viewport,
     showEmptyState();
 }
 
-void InspectorPanel::applySceneSnapshot(const QString &snapshot) {
-    QJsonParseError error;
-    const QJsonDocument document =
-        QJsonDocument::fromJson(snapshot.toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
+int InspectorPanel::contentHeight() const {
+    return content->sizeHint().height();
+}
+
+bool InspectorPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == content && event->type() == QEvent::LayoutRequest)
+        emit contentHeightChanged();
+    return QWidget::eventFilter(watched, event);
+}
+
+void InspectorPanel::applyScene(const QJsonObject &root) {
+    if (root.isEmpty())
         return;
-    scene = document.object();
+    scene = root;
     if (environmentTarget) {
         QJsonObject values = mergeObjects(
             environmentSchema(), scene.value("environment").toObject());
@@ -1990,6 +1992,7 @@ void InspectorPanel::inspectFile(const QString &path) {
 }
 
 void InspectorPanel::showEmptyState() {
+    emit targetChanged(false);
     rebuildBody();
     auto *empty = new QWidget(content);
     auto *layout = new QVBoxLayout(empty);
@@ -2010,6 +2013,7 @@ void InspectorPanel::showEmptyState() {
 }
 
 void InspectorPanel::showObject(const QJsonObject &object) {
+    emit targetChanged(true);
     rebuildBody();
     const QString type = object.value("type").toString("Object");
     auto *header = new QFrame(content);
@@ -2661,6 +2665,7 @@ void InspectorPanel::showObject(const QJsonObject &object) {
 }
 
 void InspectorPanel::showCamera() {
+    emit targetChanged(true);
     rebuildBody();
     auto *header = new QFrame(content);
     header->setObjectName("inspectorHeader");
@@ -2763,6 +2768,7 @@ void InspectorPanel::showCamera() {
 }
 
 void InspectorPanel::showEnvironment() {
+    emit targetChanged(true);
     rebuildBody();
     auto *header = new QFrame(content);
     header->setObjectName("inspectorHeader");
@@ -2890,6 +2896,7 @@ void InspectorPanel::dropEvent(QDropEvent *event) {
 }
 
 void InspectorPanel::showFile() {
+    emit targetChanged(true);
     rebuildBody();
     const QFileInfo info(inspectedFile);
     if (!info.exists()) {
