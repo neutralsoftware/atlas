@@ -80,13 +80,15 @@ VertexOutput vertexMain(VertexInput input)
         float height = max(worldPos.y - finalModel[3].y, 0.0);
         if (uniforms.varyFoliageColor != 0u)
         {
-            float patch = sin(dot(root, float2(.53, .28))) * .5 + sin(dot(root, float2(.17, -.36))) * .5;
+            float macro = sin(dot(root, float2(0.085, 0.052))) * 0.5 + sin(dot(root, float2(-0.041, 0.097))) * 0.5;
+            float clump = sin(dot(root, float2(0.41, 0.23))) * 0.5 + sin(dot(root, float2(0.15, -0.37))) * 0.5;
             float age = frac(sin(dot(root, float2(13.13, 35.17))) * 4813.32);
-            float warmth = saturate(.34 + .4 * patch + .42 * age);
-            float base = lerp(.36, 1.0, smoothstep(0.0, .39, height));
-            output.vegetationTint.w = 1.0;
-            output.vegetationTint.xyz = lerp(float3(.65, .79, .84), float3(1.16, 1.01, .62), warmth)
-                                  * (base * (.86 + age * .22));
+            float warmth = saturate(0.38 + 0.28 * macro + 0.24 * clump + 0.34 * age);
+            float base = lerp(0.74, 1.0, smoothstep(0.0, 0.28, height));
+            float rootAo = lerp(0.55, 1.0, smoothstep(0.0, 0.30, height));
+            output.vegetationTint.w = 1.0 + rootAo;
+            output.vegetationTint.xyz = lerp(float3(0.66, 0.84, 0.68), float3(1.18, 1.05, 0.58), warmth)
+                                  * (base * (0.86 + age * 0.24));
         }
         float time = uniforms.windField.z;
         float gust = sin(dot(root, float2(0.39, 0.21)) - time * 1.8);
@@ -564,12 +566,17 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         n = normalize(input.Normal);
     }
-    bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
-    if (leaf)
+    bool maskedLeaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > 0.5;
+    bool leaf = (uniforms.alphaCutoff >= 0.0 || uniforms.useTexture == 0u) && input.vegetationTint.w > 0.5;
+    if (maskedLeaf)
         aoValue *= saturate(input.outColor.r);
+    else if (leaf)
+        aoValue *= clamp(input.vegetationTint.w - 1.0, 0.0, 1.0);
+    if (leaf)
+        roughnessValue = clamp(roughnessValue, 0.28, 0.88);
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
     float3 tint = input.vegetationTint.xyz;
-    if (leaf)
+    if (maskedLeaf)
         tint *= input.outColor.g * lerp(float3(1.2, 1.06, .58), float3(1.0), saturate(input.outColor.b));
     float3 a = clamp(albedoColor * tint, float3(0.0), float3(1.0));
     if (!all(a == a))
