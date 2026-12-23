@@ -405,6 +405,7 @@ void EditorWindow::connectViewport() {
                     return;
                 if (previous == 0)
                     focusBeforePlay = stage->focusMode();
+                viewportPanel->setFocus(Qt::OtherFocusReason);
                 stage->setFocusMode(state == 1 ||
                                     (state == 0 && focusBeforePlay));
                 previous = state;
