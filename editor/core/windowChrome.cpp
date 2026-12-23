@@ -1,5 +1,7 @@
 #include "editor/core/windowChrome.h"
 
+#include <QOperatingSystemVersion>
+#include <QShortcut>
 #include <QWidget>
 
 #ifdef Q_OS_WIN
@@ -51,16 +53,58 @@ bool editor::chrome::available() {
 #endif
 }
 
+bool editor::chrome::glass() {
+#ifdef Q_OS_WIN
+    return QOperatingSystemVersion::current().microVersion() >= 22621;
+#else
+    return false;
+#endif
+}
+
+int editor::chrome::glassAlpha(int alpha) { return glass() ? alpha : 255; }
+
+void editor::chrome::seeThrough(QWidget *child, int alpha) {
+#ifdef Q_OS_WIN
+    if (!glass())
+        return;
+    const HWND handle = reinterpret_cast<HWND>(child->winId());
+    SetWindowLongPtrW(handle, GWL_EXSTYLE,
+                      GetWindowLongPtrW(handle, GWL_EXSTYLE) | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(handle, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
+#else
+    Q_UNUSED(child)
+    Q_UNUSED(alpha)
+#endif
+}
+
 void editor::chrome::install(QWidget *window) {
 #ifdef Q_OS_WIN
-    window->setWindowFlags(window->windowFlags() | Qt::FramelessWindowHint);
+    if (glass()) {
+        window->setAttribute(Qt::WA_TranslucentBackground);
+        auto *close = new QShortcut(QKeySequence(Qt::ALT | Qt::Key_F4), window);
+        QObject::connect(close, &QShortcut::activated, window, &QWidget::close);
+        window->setStyleSheet(QStringLiteral(
+            "QMainWindow, #editorRoot, #projectBrowserRoot "
+            "{ background: transparent; }"
+            "#editorTitleBar { background: rgba(12, 12, 11, 150); }"));
+    } else {
+        window->setWindowFlags(window->windowFlags() |
+                               Qt::FramelessWindowHint);
+    }
     const HWND handle = reinterpret_cast<HWND>(window->winId());
     const LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+    const LONG_PTR frame =
+        WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
     SetWindowLongPtrW(handle, GWL_STYLE,
-                      style | WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX |
-                          WS_MINIMIZEBOX | WS_SYSMENU);
-    const MARGINS shadow{0, 0, 1, 0};
+                      glass() ? (style & ~WS_SYSMENU) | frame
+                              : style | frame | WS_SYSMENU);
+    const MARGINS shadow = glass() ? MARGINS{-1, -1, -1, -1}
+                                   : MARGINS{0, 0, 1, 0};
     DwmExtendFrameIntoClientArea(handle, &shadow);
+    if (glass()) {
+        const DWORD acrylic = 3;
+        DwmSetWindowAttribute(handle, 38, &acrylic, sizeof(acrylic));
+    }
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(handle, 20, &dark, sizeof(dark));
     const COLORREF border = RGB(0x27, 0x25, 0x31);

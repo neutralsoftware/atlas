@@ -11,6 +11,9 @@ namespace editor::chrome {
 bool available();
 void install(QWidget *window);
 void styleCaption(QWidget *window);
+bool glass();
+int glassAlpha(int alpha);
+void seeThrough(QWidget *child, int alpha);
 bool handleNativeEvent(QWidget *window, QWidget *caption,
                        const QByteArray &eventType, void *message,
                        qintptr *result);
