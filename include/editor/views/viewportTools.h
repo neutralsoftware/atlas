@@ -1,46 +1,39 @@
 #ifndef ATLAS_VIEWPORTTOOLS_H
 #define ATLAS_VIEWPORTTOOLS_H
 
-#include <QWidget>
-#include <QStringList>
+#include "editor/views/shell/stage.h"
 
 class QLabel;
-class QTabBar;
 class QToolButton;
-class ViewportPanel;
-class ViewportHost;
 
-class ViewportTools : public QWidget {
+class ViewportTools : public Overlay {
     Q_OBJECT
 
   public:
-    explicit ViewportTools(ViewportPanel *viewport, const QString &projectFile,
-                           QWidget *parent = nullptr);
-    void openSceneTab(const QString &path);
-    void closeCurrentSceneTab();
-    void refreshSceneTabs();
+    ViewportTools(ViewportPanel *viewport, bool pathTracingProject,
+                  QWidget *parent = nullptr);
+    void setIssueCount(int count);
+
+  signals:
+    void issuesRequested();
 
   private:
-    void updatePlaybackState(int state);
-    void closeSceneTab(int index);
-    void updateSceneTabs();
-
     ViewportPanel *viewport = nullptr;
-    QToolButton *playButton = nullptr;
-    QToolButton *pauseButton = nullptr;
-    QToolButton *stepButton = nullptr;
-    QToolButton *stopButton = nullptr;
-    QToolButton *reloadButton = nullptr;
-    QToolButton *spaceButton = nullptr;
-    QToolButton *cameraButton = nullptr;
-    QLabel *fpsLabel = nullptr;
-    QLabel *cameraLabel = nullptr;
-    QLabel *shortcutHint = nullptr;
-    QTabBar *sceneTabs = nullptr;
-    ViewportHost *viewportHost = nullptr;
-    QString projectRoot;
-    QStringList scenePaths;
-    bool runtimeAvailable = false;
+    QToolButton *issuesButton = nullptr;
+    QLabel *metricLabel = nullptr;
+};
+
+class TerrainTools : public Overlay {
+    Q_OBJECT
+
+  public:
+    explicit TerrainTools(ViewportPanel *viewport, QWidget *parent = nullptr);
+
+  signals:
+    void visibilityChanged();
+
+  private:
+    ViewportPanel *viewport = nullptr;
     int playbackState = 0;
 };
 

@@ -4,30 +4,78 @@ on:
     push:
         branches:
             - main
-            - fix/rendering
 
     pull_request:
         branches:
             - main
 
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
 env:
     SLANG_VERSION: 2026.18.3
 
 jobs:
-    build:
-        runs-on: macos-latest
-
+    linux:
+        name: Linux x86_64
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
         steps:
             - uses: actions/checkout@v5
               with:
                   submodules: recursive
 
-            - name: Fetch Qt Docking System
+            - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+            - uses: jurplel/install-qt-action@v4
+              with:
+                  version: "6.9.2"
+                  cache: true
+
+            - name: Install Dependencies
               run: |
-                  if [ ! -d extern/QtDockingSystem ]; then
-                    git clone https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System.git extern/QtDockingSystem
-                    git -C extern/QtDockingSystem checkout f35d2bd95e7a324433ccce6b79efc57204b53231
-                  fi
+                  sudo apt-get update -o Acquire::Retries=5
+                  sudo apt-get install -y \
+                    build-essential clang libomp-dev libminizip-dev pkg-config cmake ninja-build \
+                    libvulkan-dev glslang-tools glslc spirv-cross libspirv-cross-c-shared-dev libgmp-dev \
+                    libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+                    libxss-dev libwayland-dev libxkbcommon-dev libdrm-dev libgbm-dev \
+                    libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdbus-1-dev libudev-dev
+
+            - name: Install Slang
+              run: |
+                  mkdir -p "$RUNNER_TEMP/slang"
+                  curl --fail --location --retry 5 \
+                    "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64-glibc-2.27.tar.gz" \
+                    -o "$RUNNER_TEMP/slang.tar.gz"
+                  tar -xzf "$RUNNER_TEMP/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+                  echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
+
+            - name: Validate DDGI buffer layouts
+              run: python3 scripts/check_ddgi_layout.py
+
+            - name: Build
+              run: |
+                  cmake -S . -B build -G Ninja \
+                    -DCMAKE_BUILD_TYPE=Release \
+                    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+                    -DBACKEND=VULKAN -DATLAS_PHOTON_BACKEND=VULKAN
+                  cmake --build build --target AtlasEditor atlasrun --parallel "$(nproc)"
+
+    macos:
+        name: macOS Apple Silicon
+        needs: linux
+        runs-on: macos-latest
+        timeout-minutes: 120
+
+        steps:
+            - uses: actions/checkout@v5
+              with:
+                  submodules: recursive
 
             - name: Install Dependencies
               run: |

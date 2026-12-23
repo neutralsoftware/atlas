@@ -322,3 +322,42 @@ bool ToolchainInstaller::run(const QStringList& arguments,
     }
     return false;
 }
+
+QProcess* ToolchainInstaller::start(
+    const QStringList& arguments, const QString& workingDirectory,
+    QObject* parent, std::function<void(bool, const QString&)> finished,
+    QString* errorMessage) {
+    const QString executable = executablePath();
+    if (executable.isEmpty()) {
+        if (errorMessage != nullptr)
+            *errorMessage = "Atlas CLI was not found. Install the Atlas toolchain from the Tools menu.";
+        return nullptr;
+    }
+    auto* process = new QProcess(parent);
+    process->setWorkingDirectory(workingDirectory);
+    QObject::connect(
+        process, &QProcess::finished, parent,
+        [process, finished](int exitCode, QProcess::ExitStatus status) {
+            const bool succeeded =
+                status == QProcess::NormalExit && exitCode == 0;
+            QString output =
+                QString::fromUtf8(process->readAllStandardError()).trimmed();
+            if (output.isEmpty())
+                output = QString::fromUtf8(process->readAllStandardOutput())
+                             .trimmed();
+            process->deleteLater();
+            finished(succeeded, succeeded ? QString() : output);
+        });
+    QObject::connect(process, &QProcess::errorOccurred, parent,
+                     [process, finished](QProcess::ProcessError error) {
+                         if (error != QProcess::FailedToStart)
+                             return;
+                         const QString message = process->errorString();
+                         process->deleteLater();
+                         finished(false, message);
+                     },
+                     Qt::QueuedConnection);
+    process->start(executable, arguments);
+    process->closeWriteChannel();
+    return process;
+}

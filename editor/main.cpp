@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QLabel>
@@ -186,11 +187,10 @@ void installWindowsDiagnostics() {
 }
 #endif
 
-#include "DockManager.h"
-#include "DockWidget.h"
 #include "../include/editor/application/styling.h"
 #include "editor/debug.h"
 #include "editor/application/toolchainInstaller.h"
+#include "editor/project/projectStore.h"
 #include "editor/styling/icons.h"
 #include "editor/styling/workbench.h"
 #include "editor/views/editorWindow.h"
@@ -251,50 +251,57 @@ int main(int argc, char **argv) {
                       << !styling::icon(styling::Icon::PanelRight).isNull();
     ToolchainInstaller::ensureInstalled();
 
-    auto *startupSplash = new SplashScreen();
-    startupSplash->start("Preparing the project browser...");
-    QTimer::singleShot(0, &app, [&app, startupSplash] {
-        auto *projectBrowser = new ProjectBrowser();
-        QObject::connect(
-            projectBrowser, &ProjectBrowser::openProjectRequested, &app,
-            [projectBrowser](const QString &projectFile) {
-                projectBrowser->setEnabled(false);
-                projectBrowser->hide();
-                auto *splash = new SplashScreen();
-                splash->start("Restoring editor workspace...");
-                QTimer::singleShot(
-                    0, splash, [projectBrowser, projectFile, splash] {
-                        auto *editor = new EditorWindow(projectFile);
-                        editor->setAttribute(Qt::WA_DeleteOnClose);
+    const auto openProject = [](const QString &projectFile,
+                                ProjectBrowser *projectBrowser) {
+        auto *splash = new SplashScreen();
+        splash->start("Restoring editor workspace...");
+        QTimer::singleShot(0, splash, [projectBrowser, projectFile, splash] {
+            auto *editor = new EditorWindow(projectFile);
+            editor->setAttribute(Qt::WA_DeleteOnClose);
 #ifdef Q_OS_WIN
-                        qInfo().noquote() << "Opening project:" << projectFile;
-                        QObject::connect(editor,
-                                         &EditorWindow::startupStatusChanged,
-                                         editor, [](const QString &status) {
-                                             qInfo().noquote() << status;
-                                         });
+            qInfo().noquote() << "Opening project:" << projectFile;
+            QObject::connect(editor, &EditorWindow::startupStatusChanged,
+                             editor, [](const QString &status) {
+                                 qInfo().noquote() << status;
+                             });
 #endif
-                        QObject::connect(editor,
-                                         &EditorWindow::startupStatusChanged,
-                                         splash, &SplashScreen::setStatus);
-                        QObject::connect(editor, &EditorWindow::startupReady,
-                                         splash,
-                                         [projectBrowser, editor,
-                                          splash](bool, const QString &) {
-                                             splash->finish();
-                                             splash->deleteLater();
-                                             projectBrowser->deleteLater();
-                                             editor->raise();
-                                             editor->activateWindow();
-                                         });
-                        editor->show();
-                    });
-            });
-        projectBrowser->show();
-        projectBrowser->raise();
-        projectBrowser->activateWindow();
-        startupSplash->finish();
-        startupSplash->deleteLater();
-    });
+            QObject::connect(editor, &EditorWindow::startupStatusChanged,
+                             splash, &SplashScreen::setStatus);
+            QObject::connect(editor, &EditorWindow::startupReady, splash,
+                             [projectBrowser, editor,
+                              splash](bool, const QString &) {
+                                 splash->finish();
+                                 splash->deleteLater();
+                                 if (projectBrowser != nullptr)
+                                     projectBrowser->deleteLater();
+                                 editor->raise();
+                                 editor->activateWindow();
+                             });
+            editor->show();
+        });
+    };
+
+    const QStringList arguments = app.arguments();
+    const QString requestedProject =
+        arguments.size() > 1 ? arguments.at(1) : QString();
+    if (ProjectStore::isProjectFile(requestedProject)) {
+        const QString projectFile =
+            QFileInfo(requestedProject).absoluteFilePath();
+        ProjectStore::addRecentProject(projectFile);
+        openProject(projectFile, nullptr);
+        return app.exec();
+    }
+
+    auto *projectBrowser = new ProjectBrowser();
+    QObject::connect(projectBrowser, &ProjectBrowser::openProjectRequested,
+                     projectBrowser,
+                     [projectBrowser, openProject](const QString &file) {
+                         projectBrowser->setEnabled(false);
+                         projectBrowser->hide();
+                         openProject(file, projectBrowser);
+                     });
+    projectBrowser->show();
+    projectBrowser->raise();
+    projectBrowser->activateWindow();
     return app.exec();
 }

@@ -40,7 +40,9 @@ class ContentBrowserPanel : public QWidget {
     void refreshAssets();
     void selectAllAssets();
     void createUI();
+    void createMaterial();
     QString selectedPath() const;
+    QWidget *headerActions() const { return toolbar; }
 
   signals:
     void selectionChanged(const QString &path);
@@ -57,13 +59,13 @@ class ContentBrowserPanel : public QWidget {
     void createFolder();
     void createScene();
     void createScript();
-    void createMaterial();
     void revealSelection() const;
     void copySelectionPath() const;
     QString uniquePath(const QString &baseName) const;
     bool isInsideProject(const QString &path) const;
     void updateNavigationState();
 
+    QWidget *toolbar = nullptr;
     QListView *gridView = nullptr;
     QFileSystemModel *model = nullptr;
     QSortFilterProxyModel *filterModel = nullptr;

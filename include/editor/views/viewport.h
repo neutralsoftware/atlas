@@ -13,10 +13,12 @@
 #include <QPointF>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -35,6 +37,7 @@ class QKeyEvent;
 class QJsonValue;
 class QMouseEvent;
 class QPaintEngine;
+class QProcess;
 class QResizeEvent;
 class QSize;
 class QShowEvent;
@@ -89,7 +92,8 @@ class ViewportPanel : public QWidget {
     bool saveRuntimeSceneAs(const QString &path);
     QString currentRuntimeScene() const;
     QString runtimeProjectFile() const { return projectFile; }
-    QString currentSceneSnapshot() const { return lastSceneSnapshot; }
+    const QJsonObject &sceneData() const { return sceneObject; }
+    int liveObjectId(int id) const { return objectAliases.value(id, id); }
     int selectedRuntimeObjectId() const;
     QStringList selectedTerrainLayers() const;
     void setTerrainBrush(int mode, float radius, float strength, int layer);
@@ -106,6 +110,9 @@ class ViewportPanel : public QWidget {
     void stepRuntimeOnce();
     void stopRuntimePlayback();
     void reloadRuntime();
+    void restartScene();
+    void reloadScripts();
+    void markScriptsChanged() { scriptsStale = true; }
     void setRuntimeShadingMode(int mode);
     void setPathTracingPreview(bool enabled);
     bool applyPathTracingSettings(int samplesPerPixel, int bounceLimit,
@@ -123,7 +130,10 @@ class ViewportPanel : public QWidget {
     bool routeRuntimeInputEvent(QEvent *event);
 
   signals:
-    void sceneSnapshotChanged(const QString &snapshot);
+    void sceneChanged(const QJsonObject &scene);
+    void activityChanged(const QString &activity);
+    void scriptsReloaded();
+    void scriptsFailed();
     void runtimeAvailabilityChanged(bool available);
     void runtimeObjectActivated(int id);
     void playbackStateChanged(int state);
@@ -142,6 +152,8 @@ class ViewportPanel : public QWidget {
 
   protected:
     bool event(QEvent *event) override;
+    bool nativeEvent(const QByteArray &eventType, void *message,
+                     qintptr *result) override;
     QPaintEngine *paintEngine() const override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -174,6 +186,11 @@ class ViewportPanel : public QWidget {
     void captureRuntimeInput();
     void releaseRuntimeInput();
     void refreshSceneSnapshot();
+    void scheduleFrame();
+    void markSceneEdited();
+    void flushSceneEdits();
+    void compileScripts(std::function<void()> ready);
+    bool rebuildScene(bool play);
     void setSceneDirty(bool dirty);
     void beginKeyboardTransform(int mode);
     void updateKeyboardTransformAxes(int key, bool exclude);
@@ -185,6 +202,8 @@ class ViewportPanel : public QWidget {
 
     QTimer *frameTimer = nullptr;
     QTimer *resizeTimer = nullptr;
+    QTimer *persistTimer = nullptr;
+    QProcess *scriptProcess = nullptr;
     QTimer *terrainBrushTimer = nullptr;
     std::unique_ptr<TerrainBrush> terrainBrush;
     int terrainPreviewId = -1;
@@ -197,11 +216,18 @@ class ViewportPanel : public QWidget {
     int runtimeWidth = 0;
     int runtimeHeight = 0;
     float runtimeScale = 0.0f;
-    QString lastSceneSnapshot;
+    QByteArray lastSceneSnapshot;
+    QJsonObject sceneObject;
+    QJsonObject editedScene;
+    QHash<int, int> objectAliases;
+    QHash<int, int> editedAliases;
+    QHash<int, int> playIds;
+    QString sceneToRestore;
     QString selectionToRestore;
     QByteArray objectClipboard;
     QJsonObject transformUndoBefore;
     QElapsedTimer snapshotTimer;
+    QElapsedTimer frameClock;
     QElapsedTimer frameRateTimer;
     bool runtimeStartQueued = false;
     bool runtimeStarting = false;
@@ -212,7 +238,8 @@ class ViewportPanel : public QWidget {
     bool runtimeStartupEnabled = false;
     bool shuttingDown = false;
     bool sceneDirty = false;
-    bool playAfterRuntimeStart = false;
+    bool sceneRestartPending = false;
+    bool scriptsStale = true;
     bool leftPointerMoved = false;
     bool keyboardTransformActive = false;
     bool runtimeInputCaptured = false;

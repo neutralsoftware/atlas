@@ -23,7 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         sampling: [multisampled, single-sample]
-        ssao_compatibility: [default, enabled, disabled]
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -54,8 +53,6 @@ jobs:
           $process = Start-Process $installer.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\Atlas" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
       - name: Open PBR project in packaged Windows editor
-        env:
-          ATLAS_SSAO_COMPATIBILITY: ${{ matrix.ssao_compatibility == 'enabled' && '0' || matrix.ssao_compatibility == 'disabled' && '1' || '' }}
         shell: pwsh
         run: |
           $icd = Get-ChildItem "$env:RUNNER_TEMP\mesa" -Recurse -Filter '*lvp*.json' | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
@@ -76,5 +73,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows-startup-diagnostics-${{ matrix.sampling }}-${{ matrix.ssao_compatibility }}
+          name: Windows-startup-diagnostics-${{ matrix.sampling }}
           path: ${{ runner.temp }}/startup-results

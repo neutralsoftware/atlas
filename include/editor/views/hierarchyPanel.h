@@ -16,6 +16,7 @@
 #include <QWidget>
 
 class QJsonArray;
+class QJsonObject;
 class QEvent;
 class QMenu;
 class QPoint;
@@ -42,8 +43,11 @@ class HierarchyPanel : public QWidget {
     void focusSearch();
     void showCreationPopup();
     QList<int> selectedObjectIds() const;
+    QWidget *headerActions() const { return actions; }
+    int contentHeight() const;
 
   signals:
+    void contentHeightChanged();
     void objectActivated(int id);
     void cameraActivated();
     void environmentActivated();
@@ -53,7 +57,9 @@ class HierarchyPanel : public QWidget {
     bool eventFilter(QObject *watched, QEvent *event) override;
 
   private:
-    void applySceneSnapshot(const QString &snapshot);
+    void applyScene(const QJsonObject &scene);
+    void applyFilter(const QString &text);
+    void activateSelection(bool frame);
     void rebuildScene(const QString &sceneName, const QJsonArray &objects,
                       const QJsonArray &interfaces, int selectedId);
     void appendObjects(QStandardItem *parent, const QJsonArray &objects);
@@ -64,6 +70,7 @@ class HierarchyPanel : public QWidget {
                            const QJsonArray &interfaces) const;
 
     ViewportPanel *viewport = nullptr;
+    QWidget *actions = nullptr;
     QTreeView *treeView = nullptr;
     QStandardItemModel *model = nullptr;
     QToolButton *addButton = nullptr;

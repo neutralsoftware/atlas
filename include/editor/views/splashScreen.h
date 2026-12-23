@@ -17,6 +17,9 @@ public:
 signals:
     void ready();
 
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
 private:
     QLabel* statusLabel = nullptr;
 };

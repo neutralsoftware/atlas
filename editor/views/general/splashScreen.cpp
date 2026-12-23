@@ -1,15 +1,14 @@
 #include <editor/views/splashScreen.h>
+#include <editor/styling/halftone.h>
 #include <editor/styling/icons.h>
+#include <editor/styling/palette.h>
 
-#include <QColor>
-#include <QFont>
-#include <QFrame>
-#include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QPainter>
 #include <QPixmap>
-#include <QProgressBar>
 #include <QScreen>
+#include <QVBoxLayout>
 
 #ifndef ATLAS_VERSION
 #define ATLAS_VERSION "No version"
@@ -24,37 +23,20 @@ SplashScreen::SplashScreen(QWidget *parent)
     setAttribute(Qt::WA_TranslucentBackground);
     setModal(true);
     setObjectName("atlasSplash");
-    setFixedSize(640, 280);
+    setFixedSize(400, 236);
 
-    auto *card = new QFrame(this);
-    card->setObjectName("splashCard");
-    card->setGeometry(0, 0, 640, 280);
-    auto *shadow = new QGraphicsDropShadowEffect(card);
-    shadow->setBlurRadius(20.0);
-    shadow->setOffset(0.0, 5.0);
-    shadow->setColor(QColor(0, 0, 0, 64));
-    card->setGraphicsEffect(shadow);
-
-    auto *icon = new QLabel(card);
-    icon->setObjectName("splashIcon");
-    icon->setGeometry(30, 44, 104, 104);
-    icon->setPixmap(styling::brandMark(icon->size()));
-
-    auto *title = new QLabel(card);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24, 22, 24, 18);
+    layout->setSpacing(0);
+    auto *star = new QLabel(this);
+    star->setPixmap(styling::asciiStar(QSize(110, 105), devicePixelRatioF()));
+    star->setAlignment(Qt::AlignCenter);
+    auto *title = new QLabel("Atlas Engine", this);
     title->setObjectName("splashTitle");
-    title->setGeometry(158, 44, 444, 48);
-
-    QFont titleFont = title->font();
-    titleFont.setLetterSpacing(QFont::AbsoluteSpacing, -0.3);
-    titleFont.setKerning(true);
-    title->setText("Atlas Engine");
-    title->setFont(titleFont);
-    title->setWordWrap(false);
-    title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
-    auto *version = new QLabel(card);
+    title->setAlignment(Qt::AlignCenter);
+    auto *version = new QLabel(this);
     version->setObjectName("splashVersion");
-    version->setGeometry(160, 100, 440, 24);
+    version->setAlignment(Qt::AlignCenter);
 #ifdef ATLAS_RELEASE_BUILD
     version->setText(QStringLiteral(ATLAS_VERSION));
 #else
@@ -62,32 +44,25 @@ SplashScreen::SplashScreen(QWidget *parent)
                          .arg(QStringLiteral(ATLAS_VERSION),
                               QStringLiteral(ATLAS_BUILD_STRING)));
 #endif
-    version->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
-    auto *company = new QLabel("by neutral software", card);
-    company->setObjectName("splashCompany");
-    company->setGeometry(160, 128, 440, 22);
-    company->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
-    statusLabel = new QLabel("Loading the engine…", card);
+    statusLabel = new QLabel(this);
     statusLabel->setObjectName("splashStatus");
-    statusLabel->setGeometry(36, 198, 568, 24);
-    statusLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    statusLabel->setAlignment(Qt::AlignCenter);
+    layout->addWidget(star);
+    layout->addSpacing(12);
+    layout->addWidget(title);
+    layout->addSpacing(2);
+    layout->addWidget(version);
+    layout->addStretch();
+    layout->addWidget(statusLabel);
+}
 
-    auto *progress = new QProgressBar(card);
-    progress->setObjectName("splashProgress");
-    progress->setGeometry(36, 232, 568, 4);
-    progress->setRange(0, 0);
-    progress->setTextVisible(false);
-
-#ifndef ATLAS_RELEASE_BUILD
-    auto *warning = new QLabel("Development build · atlasengine.org", card);
-    warning->setObjectName("splashWarning");
-    warning->setGeometry(36, 246, 568, 20);
-    warning->setWordWrap(true);
-    warning->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-#endif
-
+void SplashScreen::paintEvent(QPaintEvent *) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QColor(styling::palette::BorderStrong));
+    painter.setBrush(QColor(styling::palette::Canvas));
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14,
+                            14);
 }
 
 void SplashScreen::start(const QString &statusText) {

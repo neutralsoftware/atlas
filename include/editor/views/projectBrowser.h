@@ -18,8 +18,13 @@ public:
 signals:
     void openProjectRequested(const QString& projectFile);
 
+protected:
+    bool nativeEvent(const QByteArray& eventType, void* message,
+                     qintptr* result) override;
+
 private:
     void setupUi();
+    void moveSelection(int offset);
     void reloadProjects();
     void filterProjects(const QString& query);
     void createProject();
@@ -27,6 +32,7 @@ private:
     void openSelectedProject();
     void showProjectMenu(const QPoint& position);
 
+    QWidget* caption = nullptr;
     QLineEdit* searchField = nullptr;
     QListWidget* projectList = nullptr;
     QStackedWidget* projectStack = nullptr;

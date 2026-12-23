@@ -29,14 +29,21 @@ class InspectorPanel : public QWidget {
     explicit InspectorPanel(ViewportPanel *viewport, const QString &projectFile,
                             QWidget *parent = nullptr);
 
+    int contentHeight() const;
+
+  signals:
+    void targetChanged(bool available);
+    void contentHeightChanged();
+
   public slots:
-    void applySceneSnapshot(const QString &snapshot);
+    void applyScene(const QJsonObject &scene);
     void inspectRuntimeObject(int id);
     void inspectCamera();
     void inspectEnvironment();
     void inspectFile(const QString &path);
 
   protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 

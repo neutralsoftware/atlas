@@ -2,7 +2,11 @@
 
 #include <editor/views/projectBrowser.h>
 
+#include <editor/core/windowChrome.h>
 #include <editor/project/projectStore.h>
+#include <editor/styling/halftone.h>
+#include <editor/styling/palette.h>
+#include <editor/views/shell/titleBar.h>
 #include <editor/styling/icons.h>
 
 #include <QAbstractItemView>
@@ -23,6 +27,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
@@ -36,6 +41,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <algorithm>
 
 #ifndef ATLAS_VERSION
 #define ATLAS_VERSION "No Version"
@@ -198,7 +204,7 @@ class CreateProjectDialog : public QDialog {
         createButton = new styling::Button("Create project", this);
         createButton->setObjectName("primaryAction");
         createButton->setIcon(
-            styling::icon(styling::Icon::RocketLaunch, "#FFFFFF"));
+            styling::icon(styling::Icon::RocketLaunch));
         createButton->setDefault(true);
         createButton->setEnabled(false);
         actions->addWidget(createButton);
@@ -259,27 +265,27 @@ class ProjectRow : public QFrame {
         setObjectName("projectRow");
         setProperty("available", project.available);
         auto *layout = new QHBoxLayout(this);
-        layout->setContentsMargins(16, 12, 12, 12);
-        layout->setSpacing(14);
+        layout->setContentsMargins(12, 0, 8, 0);
+        layout->setSpacing(12);
 
         auto *projectIcon = new QLabel(this);
         projectIcon->setObjectName("projectIcon");
         projectIcon->setPixmap(
-            styling::icon(styling::Icon::GameController, "#8498A8")
-                .pixmap(30, 30));
-        projectIcon->setFixedSize(36, 36);
+            styling::icon(styling::Icon::GameController).pixmap(18, 18));
+        projectIcon->setFixedSize(20, 20);
         projectIcon->setAlignment(Qt::AlignCenter);
         layout->addWidget(projectIcon);
 
         auto *copy = new QVBoxLayout();
-        copy->setSpacing(3);
+        copy->setSpacing(1);
         auto *title = new styling::ElidedLabel(project.name, this);
         title->setObjectName("projectName");
-        copy->addWidget(title);
         auto *path = new styling::ElidedLabel(project.directory, this);
         path->setObjectName("projectPath");
-
+        copy->addStretch();
+        copy->addWidget(title);
         copy->addWidget(path);
+        copy->addStretch();
         layout->addLayout(copy, 1);
 
         auto *renderer = new QLabel(project.renderer, this);
@@ -292,7 +298,8 @@ class ProjectRow : public QFrame {
                            : QStringLiteral("Unavailable"),
                        this);
         date->setObjectName("projectDate");
-        date->setMinimumWidth(90);
+        date->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        date->setMinimumWidth(84);
         layout->addWidget(date);
 
         moreButton = new styling::ToolButton(this);
@@ -308,125 +315,160 @@ class ProjectRow : public QFrame {
   private:
     QToolButton *moreButton = nullptr;
 };
+
+class LauncherCanvas : public QWidget {
+  public:
+    using QWidget::QWidget;
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        QColor canvas(styling::palette::Canvas);
+        canvas.setAlpha(editor::chrome::glassAlpha(150));
+        painter.fillRect(rect(), canvas);
+        const QSize horizonSize(width(), std::min(260, height() / 3));
+        if (horizon.isNull() || horizon.deviceIndependentSize() != horizonSize)
+            horizon = styling::halftoneHorizon(horizonSize, devicePixelRatioF());
+        painter.drawPixmap(0, height() - horizonSize.height(), horizon);
+    }
+
+  private:
+    QPixmap horizon;
+};
+
+class Composer : public QWidget {
+  public:
+    using QWidget::QWidget;
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor fill(styling::palette::Raised);
+        fill.setAlpha(editor::chrome::glassAlpha(150));
+        painter.setPen(QColor(255, 255, 255, 38));
+        painter.setBrush(fill);
+        const qreal radius = height() / 2.0 - 0.5;
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                                radius, radius);
+    }
+};
+
+#ifdef Q_OS_MACOS
+constexpr auto RevealLabel = "Show in Finder";
+#elif defined(Q_OS_WIN)
+constexpr auto RevealLabel = "Show in File Explorer";
+#else
+constexpr auto RevealLabel = "Show in File Manager";
+#endif
 } // namespace
 
 ProjectBrowser::ProjectBrowser(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("Atlas Engine — Projects");
-    setMinimumSize(900, 580);
-    resize(1120, 720);
+    setMinimumSize(720, 520);
+    resize(1040, 700);
     setupUi();
+    editor::chrome::install(this);
     reloadProjects();
 }
 
 void ProjectBrowser::setupUi() {
-    auto *root = new QWidget(this);
+    auto *root = new LauncherCanvas(this);
     root->setObjectName("projectBrowserRoot");
     setCentralWidget(root);
     auto *rootLayout = new QVBoxLayout(root);
-    rootLayout->setContentsMargins(10, 10, 10, 10);
-    rootLayout->setSpacing(10);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
 
-    auto *sidebar = new QFrame(root);
-    sidebar->setObjectName("projectSidebar");
-    sidebar->setFixedHeight(70);
-    auto *sidebarLayout = new QHBoxLayout(sidebar);
-    sidebarLayout->setContentsMargins(18, 8, 18, 8);
-    sidebarLayout->setSpacing(18);
+    caption = new QWidget(root);
+    caption->setFixedHeight(40);
+    auto *captionLayout = new QHBoxLayout(caption);
+    captionLayout->setContentsMargins(14, 0, 0, 0);
+    captionLayout->setSpacing(8);
+    auto *mark = new QLabel(caption);
+    mark->setPixmap(styling::brandMark(QSize(18, 18)));
+    mark->setProperty("windowDrag", true);
+    auto *version = new QLabel(QStringLiteral(ATLAS_VERSION), caption);
+    version->setObjectName("launcherVersion");
+    version->setProperty("windowDrag", true);
+    captionLayout->addWidget(mark);
+    captionLayout->addWidget(version);
+    captionLayout->addStretch();
+    if (editor::chrome::available())
+        captionLayout->addWidget(new WindowButtons(this, caption));
+    rootLayout->addWidget(caption);
 
-    auto *brandLayout = new QHBoxLayout();
-    brandLayout->setSpacing(11);
-    auto *brandIcon = new QLabel(sidebar);
-    brandIcon->setFixedSize(38, 38);
-    brandIcon->setPixmap(styling::brandMark(brandIcon->size()));
+    auto *columnRow = new QHBoxLayout();
+    columnRow->setContentsMargins(32, 0, 32, 20);
+    auto *column = new QWidget(root);
+    column->setMaximumWidth(680);
+    columnRow->addStretch(1);
+    columnRow->addWidget(column, 100);
+    columnRow->addStretch(1);
+    rootLayout->addLayout(columnRow, 1);
+    auto *contentLayout = new QVBoxLayout(column);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->setSpacing(0);
 
-    brandLayout->addWidget(brandIcon);
-    auto *brandCopy = new QVBoxLayout();
-    brandCopy->setSpacing(0);
-    auto *brand = new QLabel("Atlas Engine", sidebar);
-    brand->setObjectName("projectBrand");
-    brandCopy->addWidget(brand);
-    auto *brandVersion = new QLabel(QStringLiteral(ATLAS_VERSION), sidebar);
-    brandVersion->setObjectName("projectSidebarVersion");
-    brandCopy->addWidget(brandVersion);
-    brandLayout->addLayout(brandCopy);
-    brandLayout->addStretch();
-    sidebarLayout->addLayout(brandLayout);
+    auto *star = new QLabel(column);
+    star->setPixmap(styling::asciiStar(QSize(150, 147), devicePixelRatioF()));
+    star->setAlignment(Qt::AlignCenter);
+    auto *title = new QLabel("What are we building today?", column);
+    title->setObjectName("launcherTitle");
+    title->setAlignment(Qt::AlignCenter);
+    contentLayout->addSpacing(4);
+    contentLayout->addWidget(star);
+    contentLayout->addSpacing(6);
+    contentLayout->addWidget(title);
+    contentLayout->addSpacing(22);
 
-    sidebarLayout->addStretch();
-    auto *sidebarCaption = new QLabel("Your next world starts here.", sidebar);
-    sidebarCaption->setObjectName("projectSidebarCaption");
-    sidebarLayout->addWidget(sidebarCaption);
-
-    rootLayout->addWidget(sidebar);
-
-    auto *content = new QWidget(root);
-    content->setObjectName("projectBrowserContent");
-    auto *contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(38, 32, 38, 24);
-    contentLayout->setSpacing(20);
-
-    auto *headingLayout = new QHBoxLayout();
-    auto *headingCopy = new QVBoxLayout();
-    headingCopy->setSpacing(4);
-    auto *title = new QLabel("Projects", content);
-    title->setObjectName("projectBrowserTitle");
-    headingCopy->addWidget(title);
-    auto *subtitle =
-        new QLabel("Create a project or continue where you left off.", content);
-    subtitle->setObjectName("projectBrowserSubtitle");
-    headingCopy->addWidget(subtitle);
-    headingLayout->addLayout(headingCopy, 1);
-
-    auto *openButton = new styling::Button("Open existing", content);
-    openButton->setProperty("secondary", true);
-    openButton->setIcon(styling::icon(styling::Icon::FolderOpen, "#7E929C"));
-    headingLayout->addWidget(openButton);
-    auto *createButton = new styling::Button("New project", content);
-    createButton->setObjectName("primaryAction");
-    createButton->setIcon(styling::icon(styling::Icon::Plus, "#FFFFFF"));
-    headingLayout->addWidget(createButton);
-    contentLayout->addLayout(headingLayout);
-
-    searchField = new QLineEdit(content);
+    auto *composer = new Composer(column);
+    composer->setFixedHeight(48);
+    auto *composerLayout = new QHBoxLayout(composer);
+    composerLayout->setContentsMargins(16, 0, 8, 0);
+    composerLayout->setSpacing(6);
+    auto *searchIcon = new QLabel(composer);
+    searchIcon->setPixmap(
+        styling::icon(styling::Icon::MagnifyingGlass).pixmap(16, 16));
+    searchField = new QLineEdit(composer);
     searchField->setObjectName("projectSearch");
-    searchField->setPlaceholderText("Search projects");
-    searchField->setClearButtonEnabled(true);
-    searchField->addAction(styling::icon(styling::Icon::MagnifyingGlass), QLineEdit::LeadingPosition);
-    contentLayout->addWidget(searchField);
-    auto *sectionLabel = new QLabel("Recent projects", content);
-    sectionLabel->setObjectName("projectSectionLabel");
-    contentLayout->addWidget(sectionLabel);
+    searchField->setPlaceholderText("Find a project");
+    auto *openButton = new styling::Button("Open existing", composer);
+    openButton->setIcon(styling::icon(styling::Icon::FolderOpen));
+    auto *createButton = new styling::Button("New project", composer);
+    createButton->setObjectName("primaryAction");
+    createButton->setIcon(styling::icon(styling::Icon::Plus));
+    createButton->setDefault(true);
+    composerLayout->addWidget(searchIcon);
+    composerLayout->addWidget(searchField, 1);
+    composerLayout->addWidget(openButton);
+    composerLayout->addWidget(createButton);
+    contentLayout->addWidget(composer);
+    contentLayout->addSpacing(16);
 
-    projectStack = new QStackedWidget(content);
+    projectStack = new QStackedWidget(column);
     projectList = new QListWidget(projectStack);
     projectList->setObjectName("projectList");
-    projectList->setSpacing(3);
     projectList->setSelectionMode(QAbstractItemView::SingleSelection);
     projectList->setContextMenuPolicy(Qt::CustomContextMenu);
     projectList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     projectStack->addWidget(projectList);
 
     auto *empty = new QWidget(projectStack);
-    empty->setObjectName("projectEmptyState");
     auto *emptyLayout = new QVBoxLayout(empty);
-    emptyLayout->setContentsMargins(40, 40, 40, 40);
-    emptyLayout->addStretch();
+    emptyLayout->setContentsMargins(40, 28, 40, 28);
     emptyTitle = new QLabel("No projects yet", empty);
     emptyTitle->setObjectName("emptyStateTitle");
     emptyTitle->setAlignment(Qt::AlignCenter);
     emptyLayout->addWidget(emptyTitle);
     auto *emptySubtitle = new QLabel(
-        "Create your first Atlas project or open one from disk.", empty);
+        "Create your first world, or open one from disk.", empty);
     emptySubtitle->setObjectName("emptyStateSubtitle");
     emptySubtitle->setAlignment(Qt::AlignCenter);
     emptyLayout->addWidget(emptySubtitle);
     emptyLayout->addStretch();
     projectStack->addWidget(empty);
     contentLayout->addWidget(projectStack, 1);
-    auto *listHint = new QLabel("Double-click a project to open it · Return to continue", content);
-    listHint->setObjectName("projectListHint");
-    contentLayout->addWidget(listHint);
-    rootLayout->addWidget(content, 1);
 
     connect(createButton, &QPushButton::clicked, this,
             &ProjectBrowser::createProject);
@@ -434,20 +476,16 @@ void ProjectBrowser::setupUi() {
             &ProjectBrowser::openExistingProject);
     connect(searchField, &QLineEdit::textChanged, this,
             &ProjectBrowser::filterProjects);
-    connect(projectList, &QListWidget::currentItemChanged, this,
-            [this](QListWidgetItem *current, QListWidgetItem *previous) {
-                for (auto *item : {previous, current}) {
-                    if (item == nullptr)
-                        continue;
-                    auto *row = projectList->itemWidget(item);
-                    if (row == nullptr)
-                        continue;
-                    row->setProperty("selected", item == current);
-                    row->style()->unpolish(row);
-                    row->style()->polish(row);
-                    row->update();
-                }
-            });
+    connect(searchField, &QLineEdit::returnPressed, this,
+            &ProjectBrowser::openSelectedProject);
+    auto *next = new QShortcut(QKeySequence(Qt::Key_Down), searchField);
+    next->setContext(Qt::WidgetShortcut);
+    connect(next, &QShortcut::activated, this, [this] { moveSelection(1); });
+    auto *previous = new QShortcut(QKeySequence(Qt::Key_Up), searchField);
+    previous->setContext(Qt::WidgetShortcut);
+    connect(previous, &QShortcut::activated, this,
+            [this] { moveSelection(-1); });
+    searchField->setFocus();
     auto *openShortcut = new QShortcut(QKeySequence(Qt::Key_Return), projectList);
     openShortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(openShortcut, &QShortcut::activated, this, &ProjectBrowser::openSelectedProject);
@@ -464,7 +502,7 @@ void ProjectBrowser::reloadProjects() {
         auto *item = new QListWidgetItem(projectList);
         item->setData(ProjectPathRole, project.projectFile);
         item->setData(ProjectAvailableRole, project.available);
-        item->setSizeHint(QSize(0, 82));
+        item->setSizeHint(QSize(0, 48));
         auto *row = new ProjectRow(project, projectList);
         projectList->setItemWidget(item, row);
         connect(row->optionsButton(), &QToolButton::clicked, this,
@@ -503,6 +541,30 @@ void ProjectBrowser::filterProjects(const QString &query) {
     emptyTitle->setText(normalized.isEmpty() ? "No projects yet"
                                              : "No matching projects");
     projectStack->setCurrentIndex(visibleCount > 0 ? 0 : 1);
+    if (projectList->currentItem() == nullptr ||
+        projectList->currentItem()->isHidden()) {
+        projectList->setCurrentRow(-1);
+        moveSelection(1);
+    }
+}
+
+void ProjectBrowser::moveSelection(int offset) {
+    for (int row = projectList->currentRow() + offset;
+         row >= 0 && row < projectList->count(); row += offset) {
+        if (projectList->item(row)->isHidden())
+            continue;
+        projectList->setCurrentRow(row);
+        return;
+    }
+}
+
+bool ProjectBrowser::nativeEvent(const QByteArray &eventType, void *message,
+                                 qintptr *result) {
+    if (caption != nullptr &&
+        editor::chrome::handleNativeEvent(this, caption, eventType, message,
+                                          result))
+        return true;
+    return QMainWindow::nativeEvent(eventType, message, result);
 }
 
 void ProjectBrowser::createProject() {
@@ -566,7 +628,7 @@ void ProjectBrowser::showProjectMenu(const QPoint &position) {
                        "Open project");
     open->setEnabled(available);
     QAction *reveal = menu.addAction(
-        styling::icon(styling::Icon::FolderOpen, "#7E929C"), "Show in Finder");
+        styling::icon(styling::Icon::FolderOpen, "#7E929C"), RevealLabel);
     reveal->setEnabled(
         QFileInfo::exists(QFileInfo(projectFile).absolutePath()));
     menu.addSeparator();

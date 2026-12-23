@@ -170,9 +170,7 @@ def main():
     ])
 
     bin_directory = build_directory / "bin"
-    docking_name = "qtadvanceddocking-qt6d.dll" if args.debug else "qtadvanceddocking-qt6.dll"
-    for name in ["AtlasEditor.exe", "atlas.exe", "atlasrun.exe", "runtime.dll", "esbuild.exe",
-                 docking_name]:
+    for name in ["AtlasEditor.exe", "atlas.exe", "atlasrun.exe", "runtime.dll", "esbuild.exe"]:
         copy_required(bin_directory / name, package_directory / name)
 
     copy_runtime_dlls(

@@ -207,6 +207,13 @@ class ContentBrowserFilterModel : public QSortFilterProxyModel {
                                                        sourceParent);
     }
 };
+#ifdef Q_OS_MACOS
+constexpr auto RevealLabel = "Reveal in Finder";
+#elif defined(Q_OS_WIN)
+constexpr auto RevealLabel = "Show in File Explorer";
+#else
+constexpr auto RevealLabel = "Show in File Manager";
+#endif
 } // namespace
 
 ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
@@ -220,14 +227,13 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
     }
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 8, 12, 12);
-    layout->setSpacing(8);
+    layout->setContentsMargins(6, 0, 6, 6);
+    layout->setSpacing(0);
 
-    auto *toolbar = new QWidget(this);
-    toolbar->setObjectName("panelToolbar");
+    toolbar = new QWidget(this);
     auto *toolbarLayout = new QHBoxLayout(toolbar);
-    toolbarLayout->setContentsMargins(6, 4, 6, 4);
-    toolbarLayout->setSpacing(4);
+    toolbarLayout->setContentsMargins(0, 0, 0, 0);
+    toolbarLayout->setSpacing(2);
 
     backButton = new styling::ToolButton(toolbar);
     backButton->setObjectName("browserNavigationButton");
@@ -248,28 +254,23 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
     pathField->setObjectName("contentPathField");
     pathField->setReadOnly(true);
 
-    auto *actions = new QWidget(this);
-    actions->setObjectName("contentActions");
-    auto *actionsLayout = new QHBoxLayout(actions);
-    actionsLayout->setContentsMargins(0, 0, 0, 0);
-    actionsLayout->setSpacing(8);
-    searchField = new QLineEdit(actions);
+    searchField = new QLineEdit(toolbar);
     searchField->setObjectName("contentSearchField");
     searchField->setPlaceholderText("Filter assets…");
     searchField->setClearButtonEnabled(true);
+    searchField->setFixedWidth(180);
 
     createButton = new styling::ToolButton(toolbar);
     createButton->setObjectName("panelAddButton");
     createButton->setIcon(styling::icon(styling::Icon::Plus, "#A1A1A1"));
-    createButton->setText("Create");
-    createButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    createButton->setToolTip("Create asset");
     createButton->setPopupMode(QToolButton::InstantPopup);
 
     revealButton = new styling::ToolButton(toolbar);
     revealButton->setObjectName("browserRevealButton");
     revealButton->setIcon(
         styling::icon(styling::Icon::FolderOpen, "#A1A1A1"));
-    revealButton->setToolTip("Reveal in Finder");
+    revealButton->setToolTip(RevealLabel);
 
     moreButton = new styling::ToolButton(toolbar);
     moreButton->setObjectName("panelMoreButton");
@@ -282,12 +283,13 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
     toolbarLayout->addWidget(forwardButton);
     toolbarLayout->addWidget(upButton);
     toolbarLayout->addWidget(pathField, 1);
+    toolbarLayout->addWidget(searchField);
+    toolbarLayout->addWidget(createButton);
     toolbarLayout->addWidget(revealButton);
     toolbarLayout->addWidget(moreButton);
-    layout->addWidget(toolbar);
-    actionsLayout->addWidget(searchField, 1);
-    actionsLayout->addWidget(createButton);
-    layout->addWidget(actions);
+    for (QToolButton *button : {backButton, forwardButton, upButton,
+                                createButton, revealButton, moreButton})
+        button->setFixedSize(24, 24);
 
     model = new QFileSystemModel(this);
     model->setIconProvider(&atlasFileIconProvider);
@@ -306,13 +308,13 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
     gridView = new QListView(this);
     gridView->setObjectName("contentGrid");
     gridView->setModel(filterModel);
-    gridView->setViewMode(QListView::ListMode);
+    gridView->setViewMode(QListView::IconMode);
     gridView->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    gridView->setFlow(QListView::TopToBottom);
-    gridView->setWrapping(false);
+    gridView->setFlow(QListView::LeftToRight);
+    gridView->setWrapping(true);
     gridView->setResizeMode(QListView::Adjust);
     gridView->setMovement(QListView::Static);
-    gridView->setIconSize(QSize(18, 18));
+    gridView->setIconSize(QSize(28, 28));
     gridView->setWordWrap(false);
     gridView->setTextElideMode(Qt::ElideMiddle);
     gridView->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -321,7 +323,8 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
     gridView->setDefaultDropAction(Qt::CopyAction);
     gridView->setContextMenuPolicy(Qt::CustomContextMenu);
     gridView->setUniformItemSizes(true);
-    gridView->setSpacing(0);
+    gridView->setSpacing(2);
+    gridView->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     layout->addWidget(gridView, 1);
 
     auto *createMenu = new QMenu(createButton);
@@ -356,7 +359,7 @@ ContentBrowserPanel::ContentBrowserPanel(const QString &projectFile,
                         &ContentBrowserPanel::deleteSelection);
     moreMenu->addSeparator();
     moreMenu->addAction(styling::icon(styling::Icon::FolderOpen, "#A1A1A1"),
-                        "Reveal in Finder", this,
+                        RevealLabel, this,
                         &ContentBrowserPanel::revealSelection);
     moreMenu->addAction(styling::icon(styling::Icon::FileCode, "#A1A1A1"),
                         "Copy Path", this,
@@ -541,7 +544,7 @@ void ContentBrowserPanel::showContextMenu(const QPoint &position) {
         menu.addAction("Rename", this, &ContentBrowserPanel::renameSelection);
         menu.addAction("Delete", this, &ContentBrowserPanel::deleteSelection);
         menu.addSeparator();
-        menu.addAction("Reveal in Finder", this,
+        menu.addAction(RevealLabel, this,
                        &ContentBrowserPanel::revealSelection);
         menu.addAction("Copy Path", this,
                        &ContentBrowserPanel::copySelectionPath);

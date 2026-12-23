@@ -1,9 +1,16 @@
 #include "editor/styling/workbench.h"
 #include "editor/styling/icons.h"
+#include "editor/styling/palette.h"
 
+#include <QCursor>
+#include <QDialog>
+#include <QMenu>
+#include "editor/core/windowChrome.h"
+#include <QLineEdit>
 #include <QApplication>
 #include <algorithm>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QLayout>
 #include <QAbstractSpinBox>
 #include <QListView>
@@ -23,6 +30,7 @@ bool prominent(const QAbstractButton *button) {
 
 void paintButton(QAbstractButton *button, bool showText, bool vertical,
                  bool hasMenu, bool isTool) {
+    using namespace styling::palette;
     QPainter painter(button);
     painter.setRenderHint(QPainter::Antialiasing);
     const bool enabled = button->isEnabled();
@@ -32,59 +40,67 @@ void paintButton(QAbstractButton *button, bool showText, bool vertical,
                           button->property("matched").toBool();
     const bool primary = prominent(button);
     const bool pressed = enabled && button->isDown();
-    const QRectF bounds = QRectF(button->rect()).adjusted(1.5, 1.5, -1.5, -1.5);
-    const qreal radius = 6;
-    const bool navigation = button->objectName() == "workspaceModeButton";
     const bool outlined = !isTool && !header;
-    const bool search = button->objectName() == "workspaceCommandLauncher";
+    const bool search = button->property("searchField").toBool();
+    const QVariant tone = button->property("tone");
+    const QRectF bounds =
+        QRectF(button->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const qreal radius = search ? bounds.height() / 2.0 : ControlRadius;
     QColor face(Qt::transparent);
     if (primary)
-        face = !enabled ? QColor("#262626") : pressed ? QColor("#CCCCCC")
-               : hover ? QColor("#FFFFFF") : QColor("#EDEDED");
+        face = !enabled  ? QColor(Hover)
+               : pressed ? QColor("#D6D1C7")
+               : hover   ? QColor("#FFFFFF")
+                         : QColor(Text);
     else if (pressed || selected)
-        face = QColor("#292929");
+        face = QColor(Selected);
     else if (hover)
-        face = QColor("#202020");
+        face = QColor(Hover);
     else if (outlined || search)
-        face = QColor("#141414");
+        face = QColor(Raised);
     painter.setBrush(face);
-    painter.setPen(outlined || search ? QPen(QColor("#333333"), 1) : QPen(Qt::NoPen));
+    painter.setPen(!primary && (outlined || search)
+                       ? QPen(QColor(hover ? BorderStrong : Border), 1)
+                       : QPen(Qt::NoPen));
     painter.drawRoundedRect(bounds, radius, radius);
-    if (navigation && selected) {
-        painter.setPen(QPen(QColor("#EDEDED"), 2));
-        painter.drawLine(QPointF(bounds.left() + 8, bounds.bottom()),
-                         QPointF(bounds.right() - 8, bounds.bottom()));
-    }
-    if (button->hasFocus() && enabled) {
+    if (button->hasFocus() && enabled &&
+        button->property("keyboardFocus").toBool()) {
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(QColor("#52A8FF"), 1.5));
+        painter.setPen(QPen(QColor(Accent), 1));
         painter.drawRoundedRect(bounds, radius, radius);
     }
-    const QColor foreground = !enabled ? QColor("#707070")
-                               : primary ? QColor("#0A0A0A")
-                               : selected || hover || header ? QColor("#EDEDED")
-                               : QColor("#A1A1A1");
-    QRect content = button->rect().adjusted(10, 0, -10, 0);
-    const bool preserveIconColor = button->property("preserveIconColor").toBool() ||
-                                   button->objectName() == "materialColorButton" ||
-                                   button->objectName() == "inspectorColorSwatch";
-    const int iconSize = preserveIconColor ? button->iconSize().width() : 18;
-    const int iconHeight = preserveIconColor ? button->iconSize().height() : 18;
+    QColor foreground = !enabled                    ? QColor("#4B4858")
+                        : primary                   ? QColor(Canvas)
+                        : selected                  ? QColor(AccentStrong)
+                        : hover || header || outlined ? QColor(Text)
+                                                    : QColor(Muted);
+    if (enabled && !primary && tone.isValid())
+        foreground = tone.value<QColor>();
+    QRect content = button->rect().adjusted(9, 0, -9, 0);
+    const bool preserveIconColor =
+        button->property("preserveIconColor").toBool() ||
+        button->objectName() == "materialColorButton" ||
+        button->objectName() == "inspectorColorSwatch";
+    const int iconSize = preserveIconColor ? button->iconSize().width() : 16;
+    const int iconHeight = preserveIconColor ? button->iconSize().height() : 16;
     const bool hasIcon = !button->icon().isNull();
-    if (hasMenu)
-        content.adjust(0, 0, -13, 0);
+    if (hasMenu && showText)
+        content.adjust(0, 0, -12, 0);
     if (hasIcon) {
         QRect iconRect;
         if (!showText)
             iconRect = QRect((button->width() - iconSize) / 2,
-                             (button->height() - iconHeight) / 2, iconSize, iconHeight);
+                             (button->height() - iconHeight) / 2, iconSize,
+                             iconHeight);
         else if (vertical)
-            iconRect = QRect((button->width() - iconSize) / 2, 8, iconSize, iconHeight);
+            iconRect = QRect((button->width() - iconSize) / 2, 6, iconSize,
+                             iconHeight);
         else
-            iconRect = QRect(content.left(), (button->height() - iconHeight) / 2,
-                             iconSize, iconHeight);
+            iconRect =
+                QRect(content.left(), (button->height() - iconHeight) / 2,
+                      iconSize, iconHeight);
         QPixmap glyph = button->icon().pixmap(QSize(iconSize, iconHeight),
-                                               button->devicePixelRatioF());
+                                              button->devicePixelRatioF());
         if (!preserveIconColor) {
             QPainter tint(&glyph);
             tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -96,21 +112,34 @@ void paintButton(QAbstractButton *button, bool showText, bool vertical,
     }
     if (showText) {
         QFont font = button->font();
-        font.setPixelSize(13);
-        font.setWeight(primary || selected || header ? QFont::Medium : QFont::Normal);
+        font.setPixelSize(12);
+        font.setWeight(primary || selected || header ? QFont::DemiBold
+                                                     : QFont::Normal);
         painter.setFont(font);
-        painter.setPen(foreground);
+        painter.setPen(search && enabled ? QColor(Muted) : foreground);
         if (vertical)
-            content.setTop(28);
-        const Qt::Alignment alignment = hasIcon && !vertical
-                                            ? Qt::AlignLeft | Qt::AlignVCenter
-                                            : Qt::AlignCenter;
+            content.setTop(24);
+        const QString hint = button->property("shortcutHint").toString();
+        if (!hint.isEmpty()) {
+            painter.save();
+            painter.setPen(QColor(Faint));
+            painter.drawText(content, Qt::AlignRight | Qt::AlignVCenter, hint);
+            painter.restore();
+            content.adjust(
+                0, 0, -painter.fontMetrics().horizontalAdvance(hint) - 8, 0);
+        }
+        const Qt::Alignment alignment =
+            (hasIcon || header || search) && !vertical
+                ? Qt::AlignLeft | Qt::AlignVCenter
+                : Qt::AlignCenter;
         painter.drawText(content, alignment,
-                         painter.fontMetrics().elidedText(button->text().remove('&'),
-                                                         Qt::ElideRight, content.width()));
+                         painter.fontMetrics().elidedText(
+                             button->text().remove('&'), Qt::ElideRight,
+                             content.width()));
     }
-    if (hasMenu) {
-        painter.setPen(QPen(foreground, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (hasMenu && showText) {
+        painter.setPen(QPen(foreground, 1.2, Qt::SolidLine, Qt::RoundCap,
+                            Qt::RoundJoin));
         const QPointF center(button->width() - 12, button->height() / 2.0);
         QPainterPath path;
         path.moveTo(center + QPointF(-3, -1.5));
@@ -120,18 +149,69 @@ void paintButton(QAbstractButton *button, bool showText, bool vertical,
     }
 }
 
+bool isFloatingDialog(const QDialog *dialog) {
+    return dialog->isWindow() &&
+           dialog->windowFlags().testFlag(Qt::FramelessWindowHint) &&
+           dialog->windowType() == Qt::Dialog;
+}
+
 class WorkbenchInstaller : public QObject {
 public:
     using QObject::QObject;
 protected:
     bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::FocusIn ||
+            event->type() == QEvent::FocusOut) {
+            if (auto *button = qobject_cast<QAbstractButton *>(object)) {
+                const auto reason =
+                    static_cast<QFocusEvent *>(event)->reason();
+                button->setProperty("keyboardFocus",
+                                    event->type() == QEvent::FocusIn &&
+                                        (reason == Qt::TabFocusReason ||
+                                         reason == Qt::BacktabFocusReason));
+                button->update();
+            }
+        }
+        if (event->type() == QEvent::Paint && object->isWidgetType()) {
+            auto *dialog = qobject_cast<QDialog *>(object);
+            if (dialog != nullptr && isFloatingDialog(dialog)) {
+                QPainter painter(dialog);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(QColor(styling::palette::BorderStrong));
+                painter.setBrush(QColor(styling::palette::Raised));
+                painter.drawRoundedRect(
+                    QRectF(dialog->rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10,
+                    10);
+            }
+        }
+        if (event->type() == QEvent::Show && object->isWidgetType()) {
+            auto *dialog = qobject_cast<QDialog *>(object);
+            if (dialog != nullptr && dialog->isWindow() &&
+                !isFloatingDialog(dialog))
+                editor::chrome::styleCaption(dialog);
+        }
+        if (event->type() == QEvent::Show && object->isWidgetType()) {
+            auto *widget = static_cast<QWidget *>(object);
+            if (widget->isWindow() && editor::chrome::glass() &&
+                (qobject_cast<QMenu *>(widget) ||
+                 qobject_cast<QDialog *>(widget)))
+                widget->setWindowOpacity(0.93);
+        }
         if (event->type() == QEvent::Polish) {
+            if (auto *dialog = qobject_cast<QDialog *>(object);
+                dialog != nullptr && isFloatingDialog(dialog))
+                dialog->setAttribute(Qt::WA_TranslucentBackground);
             if (auto *button = qobject_cast<QAbstractButton *>(object)) {
                 if (button->accessibleName().isEmpty() && button->text().isEmpty())
                     button->setAccessibleName(button->toolTip());
             }
-            if (auto *spin = qobject_cast<QAbstractSpinBox *>(object))
+            if (auto *spin = qobject_cast<QAbstractSpinBox *>(object)) {
                 spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+                auto *field = spin->findChild<QLineEdit *>();
+                if (field != nullptr && spin->parentWidget() != nullptr &&
+                    spin->parentWidget()->objectName() != "inspectorAxisField")
+                    field->setTextMargins(5, 0, 0, 0);
+            }
             auto *view = qobject_cast<QAbstractItemView *>(object);
             if (view != nullptr && !view->property("workbenchStyled").toBool() &&
                 !view->inherits("QTableView")) {
@@ -150,9 +230,11 @@ protected:
 
 QSize styling::Button::sizeHint() const {
     QFont textFont = font();
-    textFont.setPixelSize(13);
+    textFont.setPixelSize(12);
+    textFont.setWeight(QFont::DemiBold);
     return QSize(QFontMetrics(textFont).horizontalAdvance(text().remove('&')) +
-                     (icon().isNull() ? 28 : 53) + (menu() ? 14 : 0), 34);
+                     (icon().isNull() ? 24 : 45) + (menu() ? 12 : 0),
+                 palette::ControlHeight);
 }
 
 void styling::Button::paintEvent(QPaintEvent *) {
@@ -163,18 +245,21 @@ styling::ToolButton::ToolButton(QWidget *parent) : QToolButton(parent) {
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setAutoRaise(true);
-    setIconSize(QSize(18, 18));
+    setIconSize(QSize(16, 16));
 }
 
 QSize styling::ToolButton::sizeHint() const {
     if (toolButtonStyle() == Qt::ToolButtonIconOnly)
-        return QSize(34, 34);
+        return QSize(palette::ControlHeight, palette::ControlHeight);
     QFont textFont = font();
-    textFont.setPixelSize(13);
-    const int textWidth = QFontMetrics(textFont).horizontalAdvance(text().remove('&'));
+    textFont.setPixelSize(12);
+    textFont.setWeight(QFont::DemiBold);
+    const int textWidth =
+        QFontMetrics(textFont).horizontalAdvance(text().remove('&'));
     if (toolButtonStyle() == Qt::ToolButtonTextUnderIcon)
-        return QSize(std::max(44, textWidth + 20), 52);
-    return QSize(textWidth + (icon().isNull() ? 24 : 49) + (menu() ? 14 : 0), 34);
+        return QSize(std::max(40, textWidth + 18), 44);
+    return QSize(textWidth + (icon().isNull() ? 20 : 43) + (menu() ? 12 : 0),
+                 palette::ControlHeight);
 }
 
 void styling::ToolButton::paintEvent(QPaintEvent *) {
@@ -196,58 +281,55 @@ void styling::ItemDelegate::paint(QPainter *painter,
     const bool enabled = item.state & QStyle::State_Enabled;
     const auto *list = qobject_cast<const QListView *>(item.widget);
     const bool grid = list != nullptr && list->viewMode() == QListView::IconMode;
-    const QRect bounds = item.rect.adjusted(3, 2, -3, -2);
-    painter->setPen(selected ? QPen(QColor("#333333"), 1) : QPen(Qt::NoPen));
-    painter->setBrush(selected ? QColor("#262626")
-                              : hovered ? QColor("#171717") : QColor(Qt::transparent));
-    painter->drawRoundedRect(bounds, 4, 4);
-    if (enabled && (item.state & QStyle::State_HasFocus)) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(QColor("#52A8FF"), 1));
-        painter->drawRoundedRect(bounds.adjusted(1, 1, -1, -1), 4, 4);
-    }
-    QRect textRect = bounds.adjusted(10, 0, -10, 0);
+    const QRect bounds = item.rect.adjusted(2, 1, -2, -1);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(selected  ? QColor(palette::Selected)
+                      : hovered ? QColor(palette::Hover)
+                                : QColor(Qt::transparent));
+    if (dynamic_cast<const TreeView *>(item.widget) == nullptr)
+        painter->drawRoundedRect(bounds, 5, 5);
+    QRect textRect = bounds.adjusted(7, 0, -7, 0);
     if (!item.icon.isNull()) {
-        const int size = grid ? 38 : 18;
-        QRect iconRect = grid ? QRect(bounds.center().x() - size / 2, bounds.top() + 14, size, size)
+        const int size = grid ? 30 : 16;
+        QRect iconRect = grid ? QRect(bounds.center().x() - size / 2, bounds.top() + 10, size, size)
                               : QRect(textRect.left(), bounds.center().y() - size / 2, size, size);
         item.icon.paint(painter, iconRect, Qt::AlignCenter,
                         enabled ? QIcon::Normal : QIcon::Disabled);
         if (grid)
-            textRect.setTop(iconRect.bottom() + 9);
+            textRect.setTop(iconRect.bottom() + 7);
         else
-            textRect.adjust(size + 9, 0, 0, 0);
+            textRect.adjust(size + 7, 0, 0, 0);
     }
     if (item.features & QStyleOptionViewItem::HasCheckIndicator) {
         const QRect check(textRect.left(), bounds.center().y() - 7, 14, 14);
-        painter->setPen(QPen(QColor("#333333"), 1));
-        painter->setBrush(item.checkState == Qt::Checked ? QColor("#EDEDED") : QColor("#262626"));
+        painter->setPen(QPen(QColor(palette::BorderStrong), 1));
+        painter->setBrush(item.checkState == Qt::Checked ? QColor(palette::Accent) : QColor(palette::Raised));
         painter->drawRoundedRect(check, 3, 3);
         if (item.checkState == Qt::Checked)
-            styling::icon(styling::Icon::Check, "#141414").paint(painter, check);
+            styling::icon(styling::Icon::Check, QColor(palette::Canvas)).paint(painter, check);
         textRect.adjust(22, 0, 0, 0);
     }
     QFont font = item.font;
-    font.setPixelSize(13);
+    font.setPixelSize(12);
     painter->setFont(font);
-    painter->setPen(!enabled ? QColor("#707070")
-                            : QColor("#EDEDED"));
+    painter->setPen(!enabled ? QColor(palette::Faint)
+                             : QColor(palette::Text));
     const QString secondary = index.data(styling::SecondaryTextRole).toString();
     if (!secondary.isEmpty() && !grid) {
         QRect secondaryRect = textRect;
-        secondaryRect.setTop(bounds.top() + 27);
+        secondaryRect.setTop(bounds.top() + 20);
         secondaryRect.setBottom(bounds.bottom() - 3);
         QFont secondaryFont = font;
         secondaryFont.setPixelSize(11);
         painter->setFont(secondaryFont);
-        painter->setPen(QColor("#A1A1A1"));
+        painter->setPen(QColor(palette::Muted));
         painter->drawText(secondaryRect, Qt::AlignLeft | Qt::AlignVCenter,
                          painter->fontMetrics().elidedText(secondary, Qt::ElideMiddle,
                                                           secondaryRect.width()));
         textRect.setTop(bounds.top() + 3);
-        textRect.setBottom(bounds.top() + 25);
+        textRect.setBottom(bounds.top() + 21);
         painter->setFont(font);
-        painter->setPen(QColor("#EDEDED"));
+        painter->setPen(QColor(palette::Text));
     }
     QString text = item.text;
     const int shortcutAt = text.indexOf('\t');
@@ -255,10 +337,10 @@ void styling::ItemDelegate::paint(QPainter *painter,
         const QString shortcut = text.mid(shortcutAt + 1);
         text = text.left(shortcutAt);
         const int shortcutWidth = painter->fontMetrics().horizontalAdvance(shortcut);
-        painter->setPen(QColor("#A1A1A1"));
+        painter->setPen(QColor(palette::Muted));
         painter->drawText(textRect, Qt::AlignRight | Qt::AlignVCenter, shortcut);
         textRect.adjust(0, 0, -shortcutWidth - 24, 0);
-        painter->setPen(QColor("#EDEDED"));
+        painter->setPen(QColor(palette::Text));
     }
     painter->drawText(textRect, grid ? Qt::AlignHCenter | Qt::AlignTop : Qt::AlignLeft | Qt::AlignVCenter,
                      painter->fontMetrics().elidedText(text, Qt::ElideMiddle, textRect.width()));
@@ -272,10 +354,28 @@ QSize styling::ItemDelegate::sizeHint(const QStyleOptionViewItem &option,
         return explicitSize.toSize();
     const auto *list = qobject_cast<const QListView *>(option.widget);
     if (list != nullptr && list->viewMode() == QListView::IconMode)
-        return QSize(120, 102);
+        return QSize(98, 72);
     QSize size = QStyledItemDelegate::sizeHint(option, index);
-    size.setHeight(index.data(styling::SecondaryTextRole).toString().isEmpty() ? 34 : 52);
+    size.setHeight(index.data(styling::SecondaryTextRole).toString().isEmpty() ? palette::RowHeight : 40);
     return size;
+}
+
+void styling::TreeView::drawRow(QPainter *painter,
+                                const QStyleOptionViewItem &option,
+                                const QModelIndex &index) const {
+    const bool selected = selectionModel()->isSelected(index);
+    const bool hovered =
+        viewport()->underMouse() &&
+        option.rect.contains(viewport()->mapFromGlobal(QCursor::pos()));
+    if (selected || hovered) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(selected ? palette::Selected : palette::Hover));
+        painter->drawRoundedRect(option.rect.adjusted(0, 1, 0, -1), 5, 5);
+        painter->restore();
+    }
+    QTreeView::drawRow(painter, option, index);
 }
 
 void styling::TreeView::drawBranches(QPainter *painter, const QRect &rect,
@@ -284,7 +384,7 @@ void styling::TreeView::drawBranches(QPainter *painter, const QRect &rect,
         return;
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
-    painter->setPen(QPen(QColor("#A1A1A1"), 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setPen(QPen(QColor(palette::Muted), 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     const QPointF center(rect.right() - indentation() / 2.0, rect.center().y());
     QPainterPath path;
     path.moveTo(center + (isExpanded(index) ? QPointF(-3, -1.5) : QPointF(-1.5, -3)));

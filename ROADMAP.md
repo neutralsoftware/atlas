@@ -96,7 +96,6 @@ budgets in view throughout implementation.
 
 ## Other Betas
 
-- Beta 4: Terrain editor and system. LOD managing, streamed geometry and GPU culling, water, rivers and lakes
 - Beta 5: Material editor, shader graph, procedural materials, decals and projector materials
 - Beta 6: AI system + visual scripting for decision trees and more, save system
 - Beta 7: Better particle system, volumetric particle effects, lightmap baking
