@@ -183,6 +183,11 @@ void Terrain::bindTerrainMaterials(const std::shared_ptr<opal::Pipeline> &pipeli
     bindTexture("terrainTemperature", temperatureTexture, 6);
     pipeline->setUniform2f("terrain.climateMaps", moistureTexture.texture ? 1.0f : 0.0f,
                                   temperatureTexture.texture ? 1.0f : 0.0f);
+    auto *waterWindow = Window::mainWindow;
+    auto *waterScene = waterWindow ? waterWindow->getCurrentScene() : nullptr;
+    const bool hasWater = waterScene && waterScene->getEnvironment().waterLevel.has_value();
+    const float waterLevel = hasWater ? *waterScene->getEnvironment().waterLevel : 0.0f;
+    pipeline->setUniform2f("terrain.waterParams", waterLevel, hasWater ? 1.0f : 0.0f);
 
     if (deferred)
         return;
