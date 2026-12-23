@@ -175,7 +175,11 @@ float4 applyColorCorrection(float4  color, ColorCorrection  cc)
 {
     float3 linearColor = color.xyz;
     linearColor *= powr(2.0, cc.exposure);
-    linearColor = ((linearColor - float3(0.5)) * cc.contrast) + float3(0.5);
+    linearColor = max(linearColor, float3(0.0));
+    if (cc.contrast != 1.0)
+    {
+        linearColor = 0.18 * pow(linearColor / 0.18, float3(cc.contrast));
+    }
     linearColor.x += (cc.temperature * 0.0500000007);
     linearColor.y += (cc.tint * 0.0500000007);
     float luminance = dot(linearColor, float3(0.212599993, 0.715200007, 0.0722000003));
@@ -413,6 +417,8 @@ float4 composeLighting(float2  uv, float4  baseColor)
 float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4  color)
 {
     float4 fallbackColor = composeLighting(texCoord, color);
+    float4 fallbackFragment = float4(texCoord * float2(textureSize(Texture)), 0.0, 1.0);
+    fallbackColor = applyColorEffects(fallbackColor, fallbackFragment);
     if ((size <= 0.0) || (separation <= 0.0))
     {
         return fallbackColor;
@@ -534,8 +540,8 @@ float4 applyMotionBlur(float2  texCoord, float  size, float  separation, float4 
         float4 sampled = sampleColor(sampleCoord);
         float4 fragment = float4(sampleCoord * dimensions, 0.0, 1.0);
         sampled = composeSSR(sampled, sampleCoord);
-        sampled = applyColorEffects(sampled, fragment);
         sampled = composeLighting(sampleCoord, sampled);
+        sampled = applyColorEffects(sampled, fragment);
         float gaussian = exp((-4.0) * t * t);
         float weight = gaussian * depthWeight;
         result += (sampled * weight);

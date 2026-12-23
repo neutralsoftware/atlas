@@ -303,6 +303,18 @@ float3 evaluateAtmosphericSkyReflection(float3 worldPosition, float3 direction,
     }
     float3 reflection = normalize(direction * (1.0f - 0.55f * spread) +
                                   normal * (0.55f * spread));
+    if (roughness >= 0.30f) {
+        float elev = max(reflection.y, 0.0f);
+        float horizon = exp(-4.5f * elev);
+        float sunCos = max(dot(reflection, sky.sunDirectionIntensity.xyz), 0.0f);
+        float sunElev = max(sky.sunDirectionIntensity.y, 0.0f);
+        float3 skyZenith = (1.0f - exp(-10.0f * sky.rayleighScattering.xyz)) *
+                           sky.sunColorSize.xyz * sky.sunDirectionIntensity.w * (0.42f * smoothstep(-0.08f, 0.55f, sky.sunDirectionIntensity.y));
+        float3 skyGrad = skyZenith * (1.0f - 0.35f * horizon) + atmosphericDayFill(elev, sky) + atmosphericNightRadiance(elev, sky);
+        float3 sunGlow = sky.sunColorSize.xyz * sky.sunDirectionIntensity.w * pow(sunCos, 8.0f) * (0.14f * smoothstep(0.0f, 0.25f, sunElev));
+        float3 fastSky = reflection.y >= 0.0f ? (skyGrad + sunGlow) : average * sky.groundAlbedo.xyz * 0.55f;
+        return fastSky * (1.0f - averageWeight) + average * averageWeight;
+    }
     float3 radiance = evaluateAtmosphericSkyLighting(worldPosition, reflection, sky);
     return radiance * (1.0f - averageWeight) + average * averageWeight;
 }

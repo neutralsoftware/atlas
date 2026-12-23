@@ -30,7 +30,42 @@ struct TerrainParameters
     row_major float4x4 normalTransform;
     float3 localCamera;
     float4 localViewDirection;
+    float2 waterParams;
 };
+
+float terrainHash(int2 p)
+{
+    uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float(h ^ (h >> 16)) / 4294967295.0;
+}
+
+float terrainNoise(float2 p)
+{
+    int2 cell = int2(floor(p));
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = terrainHash(cell);
+    float b = terrainHash(cell + int2(1, 0));
+    float c = terrainHash(cell + int2(0, 1));
+    float d = terrainHash(cell + int2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) * 2.0 - 1.0;
+}
+
+float terrainFbm(float2 p)
+{
+    float value = 0.0;
+    float amplitude = 0.5;
+    float norm = 0.0;
+    float2 q = p;
+    for (int i = 0; i < 3; ++i) {
+        value += amplitude * terrainNoise(q);
+        norm += amplitude;
+        q = float2(1.81 * q.x - 1.13 * q.y, 1.13 * q.x + 1.81 * q.y) + 19.7;
+        amplitude *= 0.5;
+    }
+    return value / norm;
+}
 
 float terrainRange(float value, float minimum, float maximum, float feather)
 {
@@ -147,8 +182,21 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
             float2 macroUV = float2(uv.z, -uv.x) * 0.137;
             float3 broad = albedoMap.SampleGrad(macroUV, float2(dx.z, -dx.x) * 0.137,
                                                 float2(dy.z, -dy.x) * 0.137).rgb;
-            float blend = 0.12 + 0.30 * smoothstep(0.008, 0.052, max(length(dx), length(dy)));
+            float blend = 0.14 + 0.36 * smoothstep(0.008, 0.052, max(length(dx), length(dy)));
             albedo = lerp(albedo, broad, layer.variation * triplanar.y * blend);
+        }
+    }
+    float macroMod = 0.0;
+    if (layer.variation > 0.0) {
+        float fineMottle = terrainNoise(position.xz * 0.42);
+        float mediumPatch = terrainNoise(position.xz * 0.085 + 7.3) * 0.65 + terrainNoise(position.xz * 0.19 - 4.2) * 0.35;
+        float broadShift = terrainNoise(position.xz * 0.011 - 13.1);
+        macroMod = (0.26 * fineMottle + 0.38 * mediumPatch + 0.36 * broadShift) * layer.variation;
+        float3 lush = lerp(float3(0.84, 0.90, 0.78), float3(1.12, 1.07, 0.87), saturate(macroMod * 0.58 + 0.5));
+        albedo *= lerp(float3(1.0), lush, layer.variation * 0.68);
+        if (triplanar.y > 0.5 && layer.tint.g >= layer.tint.r && layer.tint.g > layer.tint.b * 1.05) {
+            float grazing = pow(1.0 - saturate(abs(dot(normal, viewDirection))), 2.5);
+            albedo *= 1.0 + grazing * 0.20 * layer.variation;
         }
     }
     float3 orm = float3(1.0);
@@ -167,6 +215,8 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
         orm.y = sampleTerrainScalarTriplanar(roughnessMap, uv, dx, dy, triplanar);
     if (layer.detailMaps.z > 0.0)
         orm.z = sampleTerrainScalarTriplanar(metallicMap, uv, dx, dy, triplanar);
+    if (layer.variation > 0.0)
+        orm.y = clamp(orm.y + macroMod * 0.14, 0.18, 0.98);
     surface.albedo += weight * albedo * layer.tint.rgb;
     surface.pbr += weight * layer.pbr * float4(orm.zyx, 1.0);
     surface.emission += weight * layer.emissionNormal.rgb;
@@ -175,8 +225,25 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
         if (triplanar.x > 0.0)
             x = normalMap.SampleGrad(uv.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
         float2 y = float2(0.0);
-        if (triplanar.y > 0.0)
+        if (triplanar.y > 0.0) {
             y = normalMap.SampleGrad(uv.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
+            if (layer.variation > 0.0) {
+                float2 macroNUV = float2(uv.z * 0.8 - uv.x * 0.6, uv.x * 0.8 + uv.z * 0.6) * 0.21;
+                float2 macroNDx = float2(dx.z * 0.8 - dx.x * 0.6, dx.x * 0.8 + dx.z * 0.6) * 0.21;
+                float2 macroNDy = float2(dy.z * 0.8 - dy.x * 0.6, dy.x * 0.8 + dy.z * 0.6) * 0.21;
+                float2 macroN = normalMap.SampleGrad(macroNUV, macroNDx, macroNDy).xy * 2.0 - 1.0;
+                float2 rotatedMacro = float2(macroN.y * 0.8 + macroN.x * 0.6, -macroN.x * 0.8 + macroN.y * 0.6);
+                float macroWeight = 0.28 + 0.42 * smoothstep(0.012, 0.08, max(length(dx), length(dy)));
+                y = lerp(y, y * 0.55 + rotatedMacro * 0.85, layer.variation * macroWeight);
+                float r0 = terrainNoise(position.xz * 0.24 + 3.1);
+                float2 reliefGrad = float2(r0 - terrainNoise(position.xz * 0.24 + float2(3.35, 3.1)),
+                                           r0 - terrainNoise(position.xz * 0.24 + float2(3.1, 3.35)));
+                float f0 = terrainNoise(position.xz * 0.72 - 1.7);
+                float2 fineGrad = float2(f0 - terrainNoise(position.xz * 0.72 + float2(-1.45, -1.7)),
+                                         f0 - terrainNoise(position.xz * 0.72 + float2(-1.7, -1.45)));
+                y += reliefGrad * (0.50 * layer.variation) + fineGrad * (0.34 * layer.variation);
+            }
+        }
         float2 z = float2(0.0);
         if (triplanar.z > 0.0)
             z = normalMap.SampleGrad(uv.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;

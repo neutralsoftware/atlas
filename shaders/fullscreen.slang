@@ -194,9 +194,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         color = applyFXAA(Texture, input.TexCoord);
     }
-    float4 param_5 = composeSSR(color, input.TexCoord);
-    float4 _2637 = applyColorEffects(param_5, gl_FragCoord);
-    color = _2637;
+    color = composeSSR(color, input.TexCoord);
     if (parameters.hasDepthTexture == 1)
     {
         float depthValue = readSceneDepth(input.TexCoord);
@@ -233,6 +231,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         float2 param_14 = input.TexCoord;
         float4 param_15 = color;
         hdrColor = composeLighting(param_14, param_15);
+        hdrColor = applyColorEffects(hdrColor, gl_FragCoord);
     }
     if (parameters.hasDepthTexture == 1 && parameters.hasVolumetricLightTexture == 0 &&
         environment.fogIntensity > 0.0)
