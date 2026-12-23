@@ -77,6 +77,29 @@ Height and slope limits control the automatic blend. Paint can place layers
 elsewhere. Switch the tool to **Select** to use the usual scene selection and
 transform controls.
 
+For an inline biome material, use **Choose Normal Map**, **Choose Packed PBR
+Map**, and **Choose Displacement Map** to assign individual images. Adjust
+**Displacement Strength** on the biome. When a biome references a material
+asset, edit the maps in that asset.
+
+**Scene Water** controls the deferred renderer's water surface for every
+terrain in the scene. Enable **Water Enabled** and set **Water Level** to
+the world-space elevation of the surface. The Environment inspector edits
+the same two settings. Lower the ground below that level to expose water.
+
+Use **Add Vegetation Model** to scatter a model on the selected terrain.
+Each layer has its own seed, density, scale and elevation ranges, slope limit,
+wind, shadow settings, instance limit, and render distance. **Set LOD
+Distances** exposes two increasing distances below the render distance.
+**Use Automatic LOD** restores distance-based defaults.
+
+**Choose Density Map** stretches a grayscale image across the terrain.
+Black excludes instances and white keeps the full density. Clear the image
+path to remove the mask. **Add Density Zone** restricts placement to
+rectangles in terrain-local X and Z coordinates. The last matching zone
+sets the density multiplier, which the image mask then scales. Remove all
+zones to scatter across the full terrain again.
+
 Deferred rendering uses the blended surface for lighting, SSAO, and shadows.
 Photon path tracing and DDGI use the dominant biome on each triangle. Set
 **Ray Tracing LOD** to `0` for full heightmap resolution in Photon.
