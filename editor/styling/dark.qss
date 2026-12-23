@@ -18,6 +18,10 @@ QMessageBox,
     background: #0B0A10;
 }
 
+#atlasSplash {
+    background: transparent;
+}
+
 QLabel:disabled {
     color: #6A667A;
 }
@@ -126,7 +130,7 @@ QAbstractSpinBox:disabled {
 QAbstractSpinBox QLineEdit {
     background: transparent;
     border: none;
-    padding: 0;
+    padding: 0 0 0 7px;
     min-height: 0;
 }
 
@@ -299,7 +303,7 @@ QTableView {
     border: none;
     outline: none;
     alternate-background-color: #1A1922;
-    show-decoration-selected: 1;
+    show-decoration-selected: 0;
 }
 
 QTreeView::item,
@@ -328,8 +332,8 @@ QGroupBox {
     background: transparent;
     border: none;
     border-top: 1px solid #272531;
-    margin-top: 22px;
-    padding: 10px 0 4px 0;
+    margin-top: 20px;
+    padding: 6px 0 2px 0;
     font-weight: 500;
 }
 
@@ -455,7 +459,7 @@ QSplitter::handle:hover {
 
 #sceneTabs::tab {
     padding: 4px 10px;
-    margin: 0 2px 0 0;
+    margin: 2px 2px 0 0;
     min-width: 40px;
 }
 
@@ -505,14 +509,18 @@ QSplitter::handle:hover {
 #inspectorHeader {
     background: transparent;
     border: none;
-    border-bottom: 1px solid #272531;
 }
 
 #inspectorNameField {
     background: transparent;
     font-size: 14px;
     font-weight: 600;
-    padding: 0 4px;
+    padding: 0 5px;
+}
+
+#inspectorTypeLabel {
+    padding: 0 6px;
+    font-size: 11px;
 }
 
 #inspectorNameField:hover {
@@ -561,6 +569,10 @@ QSplitter::handle:hover {
 
 #inspectorAxisField:hover {
     background: #22212C;
+}
+
+#inspectorAxisField QLineEdit {
+    padding: 0;
 }
 
 #inspectorAxisField QDoubleSpinBox {
@@ -676,9 +688,7 @@ QSplitter::handle:hover {
 
 #commandPaletteDialog,
 #omnibar {
-    background: #1A1922;
-    border: 1px solid #3A3649;
-    border-radius: 10px;
+    background: transparent;
 }
 
 #commandPaletteSearch,
@@ -759,7 +769,7 @@ QFrame[templateCard="true"][selected="true"] {
 }
 
 #splashTitle {
-    font-size: 26px;
+    font-size: 18px;
     font-weight: 600;
 }
 
@@ -768,8 +778,8 @@ QFrame[templateCard="true"][selected="true"] {
     color: #9D99AE;
 }
 
-#splashProgress {
-    background: #22212C;
-    min-height: 0;
-    border-radius: 1px;
+#materialLibrary {
+    background: transparent;
+    border: none;
+    border-right: 1px solid #272531;
 }

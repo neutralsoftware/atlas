@@ -18,6 +18,8 @@ class QVBoxLayout;
 class MaterialPreviewWidget;
 class ViewportPanel;
 
+class QListWidget;
+class QShowEvent;
 class MaterialEditorPanel : public QWidget {
     Q_OBJECT
 
@@ -35,9 +37,15 @@ class MaterialEditorPanel : public QWidget {
 
   signals:
     void materialSaved(const QString &path);
+    void createRequested();
+
+  protected:
+    void showEvent(QShowEvent *event) override;
 
   private:
     void showEmptyState();
+    void refreshLibrary();
+    void selectInLibrary(const QString &path);
     void showMaterial();
     void rebuildBody();
     void setColor(const QString &key, QPushButton *button);
@@ -50,7 +58,9 @@ class MaterialEditorPanel : public QWidget {
     void assignToSelectedObject();
     QJsonObject normalizedMaterial(const QJsonObject &source) const;
 
+    QListWidget *library = nullptr;
     QWidget *body = nullptr;
+    bool indexing = false;
     QVBoxLayout *bodyLayout = nullptr;
     MaterialPreviewWidget *preview = nullptr;
     QSplitter *materialSplitter = nullptr;
