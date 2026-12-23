@@ -209,7 +209,7 @@ inline float blossom(glm::vec2 p) {
 inline float reeds(glm::vec2 p) {
     const float w = stream(p);
     const float band = smooth(.5f, 1.05f, w) * (1.f - smooth(2.f, 4.5f, w + 1.6f * fbm(p / 5.f, 2)));
-    return band * streamReach(p) * clearPoint(p, brook.origin + left(brook.forward) * 2.15f, .95f);
+    return band * streamReach(p) * clearPoint(p, brook.origin + left(brook.forward) * 2.15f, .80f);
 }
 
 }

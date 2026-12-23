@@ -36,10 +36,10 @@ float cloudNoise(float3 p)
 
 float cloudCoverage(float2 position, GlobalCloudParameters clouds)
 {
-    float3 uv = float3((position - clouds.windOffset.xz) / (clouds.layer.y * 4.5), 0.0);
-    float weather = cloudNoise(uv) * 0.58 + cloudNoise(uv * 2.27 + 17.0) * 0.28 + cloudNoise(uv * 4.83 - 9.1) * 0.14;
+    float3 uv = float3((position - clouds.windOffset.xz) / (clouds.layer.y * 3.1), 0.0);
+    float weather = cloudNoise(uv) * 0.56 + cloudNoise(uv * 2.31 + 17.0) * 0.30 + cloudNoise(uv * 4.9 - 9.1) * 0.14;
     float threshold = ATLAS_CLOUD_MIX(1.0, 0.05, clouds.weather.x);
-    return smoothstep(threshold - 0.08, threshold + 0.19, weather);
+    return smoothstep(threshold - 0.04, threshold + 0.14, weather);
 }
 
 float3 cloudFilteredSkyLight(float3 radiance, float3 position, float3 direction,
@@ -76,16 +76,16 @@ float globalCloudDensity(float3 position, GlobalCloudParameters clouds, float fo
         float b0 = cloudNoise(p * 2.3);
         float b1 = cloudNoise(p * 4.9 + 7.3);
         float b2 = cloudNoise(p * 9.7 - 3.4);
-        billows = ATLAS_CLOUD_MIX(0.5, b0 * 0.54 + b1 * 0.30 + b2 * 0.16, baseWeight);
+        billows = ATLAS_CLOUD_MIX(0.5, b0 * 0.45 + b1 * 0.35 + b2 * 0.20, baseWeight);
     }
     float detailWeight = 1.0 - smoothstep(0.03, 0.14, footprint);
-    float erosion = 0.09;
+    float erosion = 0.06;
     if (detailWeight > 0.0)
     {
-        float wisp = (0.5 - cloudNoise(p * 15.3 + 11.0)) * 0.18;
+        float wisp = (0.5 - cloudNoise(p * 14.0 + 11.0)) * 0.24;
         erosion += wisp * detailWeight * ATLAS_CLOUD_MIX(0.55, 1.35, h);
     }
-    return clamp((cover * 0.92 + billows * 0.58 - 0.48 - erosion) * 2.3, 0.0, 1.0) *
+    return clamp((cover * 0.96 + billows * 0.62 - 0.50 - erosion) * 2.6, 0.0, 1.0) *
            profile * clouds.layer.z;
 }
 
@@ -164,10 +164,10 @@ float4 marchClouds(float3 origin, float3 direction, float2 interval,
             float opticalDepth = nearDensity * 3.2;
             float visibility = ATLAS_CLOUD_MIX(exp(-opticalDepth), exp(-opticalDepth * 0.25) * 0.72, 0.45) *
                                (0.45 + 0.55 * (1.0 - exp(-opticalDepth * 2.2)));
-            sun = lightColor * (phase * visibility * 1.42);
+            sun = lightColor * (phase * visibility * 1.65);
         }
         float h = clamp((position.y - globalClouds.layer.x) / thickness, 0.0, 1.0);
-        float3 ambient = ambientColor * ATLAS_CLOUD_MIX(0.54, 1.08, h);
+        float3 ambient = ambientColor * ATLAS_CLOUD_MIX(0.46, 1.10, h);
         float segmentT = exp(-density * segmentLength * (4.5 / thickness));
         scattered += transmittance * (1.0 - segmentT) * (ambient + sun);
         transmittance *= segmentT;

@@ -25,7 +25,7 @@ def samples(meshes, texture, repeats):
 
 def bake(name, trunk, crown):
     wood = samples(trunk, "broadleaf_0.png", 80)
-    leaves = samples(crown, "broadleaf_3.png", 8)
+    leaves = samples(crown, "broadleaf_3.png", 16)
     wood[:, 3:] *= [0.78, 0.72, 0.64]
     cloud = np.concatenate((wood, leaves))
     points, colors = cloud[:, :3], cloud[:, 3:]
@@ -77,7 +77,7 @@ def bake(name, trunk, crown):
             normal = axis * (a - 0.5) + [0.0, 0.55 + b * 0.35, 0.0] + facing * 0.2
             normals.append(normal / np.linalg.norm(normal))
             coords.append(((i + a) / tiles, 1.0 - b))
-            vcolors.append((0.76, 0.94, 1.0, 1.0) if b else (0.24, 0.88, 1.0, 1.0))
+            vcolors.append((0.74, 0.94, 1.0, 1.0) if b else (0.28, 0.88, 1.0, 1.0))
         triangles.extend(np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i)
     x_min, x_max = float(points[:, 0].min() - 0.1), float(points[:, 0].max() + 0.1)
     z_min, z_max = float(points[:, 2].min() - 0.1), float(points[:, 2].max() + 0.1)
@@ -95,27 +95,31 @@ def bake(name, trunk, crown):
     tn /= np.maximum(np.linalg.norm(tn, axis=1, keepdims=True), 1e-6)
     ntile = norm_image[:, 4 * size:5 * size]
     ntile[v[visible], u[visible]] = np.clip((tn * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
-    cap_y = 0.60 * height
+    cap_y = 0.68 * height
     base_idx = len(vertices)
     for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
         px = x_max if a else x_min
         pz = z_max if b else z_min
-        dip = 0.08 * height * ((a - 0.5) ** 2 + (b - 0.5) ** 2) * 2.0
-        vertices.append(np.array([px, cap_y - dip, pz]))
-        normal = np.array([(a - 0.5) * 0.45, 0.9, (b - 0.5) * 0.45])
+        vertices.append(np.array([px, cap_y - 0.14 * height, pz]))
+        normal = np.array([(a - 0.5) * 0.55, 0.8, (b - 0.5) * 0.55])
         normals.append(normal / np.linalg.norm(normal))
         coords.append(((4 + a) / tiles, b))
-        vcolors.append((0.84, 0.94, 1.0, 1.0))
-    triangles.extend(np.array([[0, 2, 1], [0, 3, 2]]) + base_idx)
+        vcolors.append((0.52, 0.90, 1.0, 1.0))
+    vertices.append(np.array([cx, 0.92 * height, cz]))
+    normals.append(np.array([0.0, 1.0, 0.0]))
+    coords.append((4.5 / tiles, 0.5))
+    vcolors.append((0.84, 0.95, 1.0, 1.0))
+    triangles.extend(np.array([[0, 4, 1], [1, 4, 3], [3, 4, 2], [2, 4, 0]]) + base_idx)
     filename = name + ".png"
     nor_filename = name + "_nor.png"
     subprocess.run(["magick", "-size", f"{size * tiles}x{size}", "-depth", "8", "rgba:-",
+                    "-channel", "A", "-morphology", "Close", "Disk:1", "+channel",
                     "-background", "#2a3a1d", "-alpha", "background", "PNG32:" + str(broadleaf.root / filename)],
                    input=image.tobytes(), check=True)
     subprocess.run(["magick", "-size", f"{size * tiles}x{size}", "-depth", "8", "rgb:-",
                     "PNG24:" + str(broadleaf.root / nor_filename)],
                    input=norm_image.tobytes(), check=True)
-    material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=0.36,
+    material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=0.38,
                     pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
                                              baseColorFactor=[0.068, 0.102, 0.058, 1], roughnessFactor=0.72),
                     normalTexture=dict(index=1, scale=1.0))
