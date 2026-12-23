@@ -175,7 +175,11 @@ float4 applyColorCorrection(float4  color, ColorCorrection  cc)
 {
     float3 linearColor = color.xyz;
     linearColor *= powr(2.0, cc.exposure);
-    linearColor = ((linearColor - float3(0.5)) * cc.contrast) + float3(0.5);
+    linearColor = max(linearColor, float3(0.0));
+    if (cc.contrast != 1.0)
+    {
+        linearColor = 0.18 * pow(linearColor / 0.18, float3(cc.contrast));
+    }
     linearColor.x += (cc.temperature * 0.0500000007);
     linearColor.y += (cc.tint * 0.0500000007);
     float luminance = dot(linearColor, float3(0.212599993, 0.715200007, 0.0722000003));

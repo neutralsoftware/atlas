@@ -402,12 +402,13 @@ float2 riverSlope(float2 p, float t, float distance, float depth)
     float3 chop = streamNoise(q * float2(2.75, 3.85) + drift * 1.45 -
                                float2(-1.05, 1.48) * t + swell.x * 0.22);
     float2 crossSlope = float2(0.8 * chop.y + 0.6 * chop.z, -0.6 * chop.y + 0.8 * chop.z);
-    float2 detail = streamNoise(p * 8.4 + float2(0.55, -2.95) * t + chop.x * 0.32).yz;
-    float2 capillary = streamNoise(q * 14.5 + float2(-1.4, 2.3) * t).yz;
-    float2 slope = current.yz * 0.022 + swell.yz * float2(0.068, 0.088)
-                 + crossSlope * 0.044 * (1.0 - smoothstep(6.0, 28.0, distance))
-                 + detail * 0.016 * (1.0 - smoothstep(3.0, 14.0, distance))
-                 + capillary * 0.009 * (1.0 - smoothstep(2.0, 8.0, distance));
+    float detailFade = 1.0 - smoothstep(2.5, 11.0, distance);
+    float2 detail = detailFade > 0.0
+        ? streamNoise(p * 9.5 + float2(0.55, -2.95) * t + chop.x * 0.25).yz * detailFade
+        : float2(0.0);
+    float2 slope = current.yz * 0.018 + swell.yz * float2(0.040, 0.056)
+                 + crossSlope * 0.028 * (1.0 - smoothstep(6.0, 26.0, distance))
+                 + detail * 0.018;
     float roughness = (0.94 + 0.52 * eddy.x) * smoothstep(0.0, 0.16, depth);
     return slope * roughness * (1.0 - 0.68 * smoothstep(16.0, 74.0, distance));
 }
@@ -418,7 +419,7 @@ float4 riverReflection(float3 origin, float3 direction)
     float4 slope = mul(mul(float4(direction, 0.0), uniforms.view), uniforms.projection);
     float previous = 0.0;
     float t = .09;
-    for (int i = 0; i < 22; ++i)
+    for (int i = 0; i < 16; ++i)
     {
         float4 clip = start + t * slope;
         if (clip.w <= 0.0)
@@ -430,7 +431,7 @@ float4 riverReflection(float3 origin, float3 direction)
         if (hit.w < 1.0 && hit.y > origin.y &&
             mul(float4(hit.xyz, 1.0), uniforms.view).z > -clip.w)
         {
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 3; ++k)
             {
                 float mid = (previous + t) * 0.5;
                 float4 test = start + mid * slope;
@@ -459,7 +460,7 @@ float4 riverReflection(float3 origin, float3 direction)
             return float4(color, fade * confidence);
         }
         previous = t;
-        t = t * 1.32 + .065;
+        t = t * 1.42 + .075;
     }
     return 0.0;
 }
@@ -510,9 +511,9 @@ float4 clearWater(float2 uv, float3 bed)
     float shore = all(isfinite(hit)) && hit.w < 1.0 ? smoothstep(.0, .2, level - hit.y) : 0.0;
     float2 edge = min(sampleUV, 1.0 - sampleUV);
     sampleUV = lerp(uv, sampleUV, shore * smoothstep(.0, .035, min(edge.x, edge.y)));
-    float3 bottom = sceneColor.SampleLevel(sampleUV, 0).rgb * 0.68;
+    float3 bottom = sceneColor.SampleLevel(sampleUV, 0).rgb * 0.78;
     float sun = streamSun(surface);
-    float3 through = bottom * exp(-float3(1.1, 0.68, 0.52) * thickness);
+    float3 through = bottom * exp(-float3(0.95, 0.74, 0.56) * thickness);
     float3 caustic = streamNoise((bed.xz + slope * 0.22) * 2.9 - float2(0.22, 0.68) * sSRParameters.waterTime);
     float causticBand = exp(-0.85 * dot(caustic.yz, caustic.yz));
     through *= 0.72 + sun * 1.15 * causticBand * causticBand;
@@ -531,15 +532,15 @@ float4 clearWater(float2 uv, float3 bed)
         sky = lerp(sky, cloud, opacity);
     }
     float skyWeight = smoothstep(0.04, 0.42, reflected.y);
-    float skyGain = atmosphericSky.enabled != 0 ? lerp(0.32, 8.2, skyWeight) : 1.0;
-    float3 skyTint = lerp(float3(0.45, 0.68, 1.0), float3(0.75, 0.90, 1.12), skyWeight);
-    float3 light = lerp(sky * skyGain * skyTint, reflection.rgb * 1.18, reflection.a * 0.97);
+    float skyGain = atmosphericSky.enabled != 0 ? lerp(0.28, 1.45, skyWeight) : 1.0;
+    float3 skyTint = lerp(float3(0.76, 0.84, 0.94), float3(0.96, 0.98, 1.0), skyWeight);
+    float3 light = lerp(sky * skyGain * skyTint, reflection.rgb * 1.05, reflection.a * 0.94);
     light *= 0.76 + sun * 0.24;
     if (atmosphericSky.enabled != 0)
     {
         float specular = saturate(dot(reflected, atmosphericSky.sunDirectionIntensity.xyz));
         light += atmosphericSky.sunColorSize.xyz * atmosphericSky.sunDirectionIntensity.w *
-                 (pow(specular, 950.0) * 65.0 + pow(specular, 42.0) * 4.2 + pow(specular, 12.0) * 0.92) * sun;
+                 (pow(specular, 900.0) * 45.0 + pow(specular, 64.0) * 2.2) * sun;
     }
     float cosine = saturate(dot(view, n));
     float transmittedCosine = sqrt(1.0 - (1.0 - cosine * cosine) / (1.333 * 1.333));
@@ -566,14 +567,22 @@ FragmentOutput fragmentMain(FragmentInput input)
         output.FragColor = clearWater(uv, position.xyz);
         return output;
     }
-    normal *= rsqrt(normalSq);
     float4 material = gMaterial.SampleLevel(uv, 0);
     float metallic = saturate(material.x);
     float roughness = saturate(material.y);
     float reflectivity = saturate(material.w);
-    float4 optical = gOptical.SampleLevel(uv, 0);
+    if (sSRParameters.transmissionEnabled == 0 && (sSRParameters.reflectionsEnabled == 0 || roughness >= sSRParameters.maxRoughness || (metallic <= 0.0 && reflectivity <= 0.0)))
+    {
+        if (sSRParameters.debugMode != 0)
+            output.FragColor = float4(1.0, 0.0, 0.0, 1.0);
+        return output;
+    }
+    float4 optical = sSRParameters.transmissionEnabled != 0 ? gOptical.SampleLevel(uv, 0) : float4(0.0, 1.5, 0.0, 1.0);
     float ior = sSRParameters.transmissionEnabled != 0 && optical.y > 1.001 ? optical.y : 1.5;
     float transmission = sSRParameters.transmissionEnabled != 0 ? saturate(optical.x) : 0.0;
+    if (sSRParameters.debugMode == 0 && transmission <= 0.0001 && (sSRParameters.reflectionsEnabled == 0 || roughness >= sSRParameters.maxRoughness || (metallic <= 0.0 && reflectivity <= 0.0)))
+        return output;
+    normal *= rsqrt(normalSq);
     float3 viewDirection = reflectionViewDirection(position.xyz);
     float dielectricF0 = powr((ior - 1.0) / (ior + 1.0), 2.0);
     float confidence = 0.0;

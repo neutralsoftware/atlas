@@ -96,19 +96,19 @@ float4 sampleTextureAt(
     Sampler2D texture1, Sampler2D texture2, Sampler2D texture3,
     Sampler2D texture4, Sampler2D texture5) {
     if (textureIndex == 0) {
-        return texture1.Sample(uv);
+        return texture1.SampleLevel(uv, 0);
     } else {
         if (textureIndex == 1) {
-            return texture2.Sample(uv);
+            return texture2.SampleLevel(uv, 0);
         } else {
             if (textureIndex == 2) {
-                return texture3.Sample(uv);
+                return texture3.SampleLevel(uv, 0);
             } else {
                 if (textureIndex == 3) {
-                    return texture4.Sample(uv);
+                    return texture4.SampleLevel(uv, 0);
                 } else {
                     if (textureIndex == 4) {
-                        return texture5.Sample(uv);
+                        return texture5.SampleLevel(uv, 0);
                     }
                 }
             }
@@ -163,8 +163,7 @@ float calculateShadow(
     if (any(uv < 0.0) || any(uv > 1.0) || projected.z < 0.0 || projected.z > 1.0)
         return 0.0;
     uv = uv * shadowParam.atlasRect.zw + shadowParam.atlasRect.xy;
-    float3 lightDirection = normalize(
-        -mul(float4(0.0, 0.0, -1.0, 0.0), inverseMatrix(shadowParam.lightView)).xyz);
+    float3 lightDirection = normalize(float3(shadowParam.lightView[0][2], shadowParam.lightView[1][2], shadowParam.lightView[2][2]));
     float bias = max(shadowParam.bias0 * (1.0 - saturate(dot(normal, lightDirection))),
                      shadowParam.bias0 * 0.25);
     float depth = projected.z - max(bias, 0.00001);
@@ -212,6 +211,19 @@ float calculateShadow(
     if (softSun)
         filterRadius = clamp(uniforms.sunShadowSoftness, 0.5, 4.0) / dims;
     float shadow = 0.0;
+    if (softSun) {
+        float2 minUv = shadowParam.atlasRect.xy + 0.5 / dims;
+        float2 maxUv = shadowParam.atlasRect.xy + shadowParam.atlasRect.zw - 0.5 / dims;
+        for (int i = 0; i < 8; ++i) {
+            float angle = float(i) * 2.39996323 + rotation;
+            float2 offset = sqrt((float(i) + 0.5) / 8.0) * float2(cos(angle), sin(angle)) * filterRadius;
+            float2 tap = clamp(uv + offset, minUv, maxUv);
+            float stored = sampleTextureAt(index, tap, texture1, texture2,
+                                            texture3, texture4, texture5).x;
+            shadow += float(depth + dot(depthGradient, tap - uv) > stored);
+        }
+        return shadow / 8.0;
+    }
     for (int i = 0; i < samples; ++i) {
         float angle = float(i) * 2.39996323 + rotation;
         float2 disk = sqrt((float(i) + 0.5) / float(samples)) * float2(cos(angle), sin(angle));
