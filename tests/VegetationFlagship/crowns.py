@@ -46,7 +46,7 @@ def bake(name, trunk, crown):
     image = np.zeros((size, size * tiles, 4), np.uint8)
     norm_image = np.zeros((size, size * tiles, 3), np.uint8)
     norm_image[:, :] = (128, 128, 255)
-    vertices, normals, coords, triangles = [], [], [], []
+    vertices, normals, coords, triangles, vcolors = [], [], [], [], []
     for i in range(4):
         angle = i * np.pi / 4.0
         axis = np.array([np.cos(angle), 0.0, np.sin(angle)])
@@ -60,7 +60,7 @@ def bake(name, trunk, crown):
         np.maximum.at(front, (v, u), depth)
         visible = depth == front[v, u]
         depth_norm = (depth[visible] - depth.min()) / max(float(depth.max() - depth.min()), 1e-3)
-        shade = np.clip(0.14 + 0.56 * np.clip(radial[visible], 0.0, 1.2) + 0.36 * (y[visible] / height) + 0.12 * depth_norm, 0.14, 1.05)
+        shade = np.clip(0.12 + 0.52 * np.clip(radial[visible], 0.0, 1.2) + 0.34 * (y[visible] / height) + 0.12 * depth_norm, 0.12, 0.95)
         tile = image[:, i * size:(i + 1) * size]
         tile[v[visible], u[visible], :3] = np.clip(colors[visible] * shade[:, None], 0, 255)
         tile[v[visible], u[visible], 3] = 255
@@ -77,6 +77,7 @@ def bake(name, trunk, crown):
             normal = axis * (a - 0.5) + [0.0, 0.55 + b * 0.35, 0.0] + facing * 0.2
             normals.append(normal / np.linalg.norm(normal))
             coords.append(((i + a) / tiles, 1.0 - b))
+            vcolors.append((0.76, 0.94, 1.0, 1.0) if b else (0.24, 0.88, 1.0, 1.0))
         triangles.extend(np.array([[0, 1, 2], [0, 2, 3]]) + 4 * i)
     x_min, x_max = float(points[:, 0].min() - 0.1), float(points[:, 0].max() + 0.1)
     z_min, z_max = float(points[:, 2].min() - 0.1), float(points[:, 2].max() + 0.1)
@@ -85,7 +86,7 @@ def bake(name, trunk, crown):
     top = np.full((size, size), -np.inf)
     np.maximum.at(top, (v, u), points[:, 1])
     visible = points[:, 1] == top[v, u]
-    shade = np.clip(0.32 + 0.45 * np.clip(radial[visible], 0.0, 1.2) + 0.38 * (points[visible, 1] / height), 0.28, 1.12)
+    shade = np.clip(0.28 + 0.42 * np.clip(radial[visible], 0.0, 1.2) + 0.34 * (points[visible, 1] / height), 0.24, 0.95)
     tile = image[:, 4 * size:5 * size]
     tile[v[visible], u[visible], :3] = np.clip(colors[visible] * shade[:, None], 0, 255)
     tile[v[visible], u[visible], 3] = 255
@@ -104,6 +105,7 @@ def bake(name, trunk, crown):
         normal = np.array([(a - 0.5) * 0.45, 0.9, (b - 0.5) * 0.45])
         normals.append(normal / np.linalg.norm(normal))
         coords.append(((4 + a) / tiles, b))
+        vcolors.append((0.84, 0.94, 1.0, 1.0))
     triangles.extend(np.array([[0, 2, 1], [0, 3, 2]]) + base_idx)
     filename = name + ".png"
     nor_filename = name + "_nor.png"
@@ -115,9 +117,9 @@ def bake(name, trunk, crown):
                    input=norm_image.tobytes(), check=True)
     material = dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=0.36,
                     pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                             baseColorFactor=[0.105, 0.148, 0.088, 1], roughnessFactor=0.56),
-                    normalTexture=dict(index=1, scale=1.2))
-    broadleaf.save(name, [tuple(map(np.array, (vertices, normals, coords, triangles)))], [material], [filename, nor_filename])
+                                             baseColorFactor=[0.068, 0.102, 0.058, 1], roughnessFactor=0.72),
+                    normalTexture=dict(index=1, scale=1.0))
+    broadleaf.save(name, [tuple(map(np.array, (vertices, normals, coords, triangles, vcolors)))], [material], [filename, nor_filename])
 
 
 def main():

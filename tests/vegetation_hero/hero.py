@@ -115,11 +115,11 @@ def birches():
                     "-sigmoidal-contrast", "3,50%", "-level", "0%,98%",
                     str(root / "birch_bark.png")], check=True)
     tidy(root / "birch_leaves.png")
-    materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), metallicFactor=0,
-                                                           roughnessFactor=.88),
+    materials = [dict(name="bark", pbrMetallicRoughness=dict(baseColorTexture=dict(index=0), baseColorFactor=[.86, .83, .78, 1],
+                                                           metallicFactor=0, roughnessFactor=.88),
                       normalTexture=dict(index=1, scale=1.05)),
                  dict(name="leaves", doubleSided=True, alphaMode="MASK", alphaCutoff=.45,
-                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.19, .28, .13, 1],
+                      pbrMetallicRoughness=dict(baseColorTexture=dict(index=2), baseColorFactor=[.16, .24, .11, 1],
                                                 metallicFactor=0, roughnessFactor=.46),
                       normalTexture=dict(index=3, scale=.55))]
     images = ["birch_bark.png", "birch_bark_nor_gl.png", "birch_leaves.png", "birch_leaves_nor_gl.png"]
@@ -228,17 +228,50 @@ def dense_broadleaf():
     images = ["broadleaf_0.png", "broadleaf_3.png", "jolcham_oak_bark_01_nor_gl.jpg", "broadleaf_4.png"]
     if not (root / "broadleaf_3.png").exists():
         broadleaf.main()
-    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.105, .155, .085, 1]
+    materials[1]["pbrMetallicRoughness"]["baseColorFactor"] = [.086, .130, .066, 1]
     materials[1]["pbrMetallicRoughness"]["roughnessFactor"] = .46
     materials[0]["pbrMetallicRoughness"]["baseColorFactor"] = [.6, .5, .4, 1]
-    for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .28, 14000),
-                                           ("broadleaf_dense_b", range(14, 17), range(17, 23), .30, 14000),
-                                           ("broadleaf_mid_a", range(0, 5), range(5, 14), .12, 4200),
-                                           ("broadleaf_mid_b", range(14, 17), range(17, 23), .13, 3800),
-                                           ("broadleaf_far_a", range(0, 5), range(5, 14), .055, 1200),
-                                           ("broadleaf_far_b", range(14, 17), range(17, 23), .06, 1100)):
-        broadleaf.save(name, [thin(broadleaf.bark(trunk, wood), wood), broadleaf.leaves(crown, keep, min(.74 / np.sqrt(keep) * 1.12, 2.8))],
+    for name, trunk, crown, keep, wood in (("broadleaf_dense_a", range(0, 5), range(5, 14), .20, 7500),
+                                           ("broadleaf_dense_b", range(14, 17), range(17, 23), .22, 7500),
+                                           ("broadleaf_mid_a", range(0, 5), range(5, 14), .085, 2600),
+                                           ("broadleaf_mid_b", range(14, 17), range(17, 23), .095, 2600),
+                                           ("broadleaf_far_a", range(0, 5), range(5, 14), .040, 900),
+                                           ("broadleaf_far_b", range(14, 17), range(17, 23), .045, 900)):
+        broadleaf.save(name, [thin(broadleaf.bark(trunk, wood), wood), broadleaf.leaves(crown, keep, min(.74 / np.sqrt(keep) * 1.18, 2.8))],
                        materials, images)
+
+
+def hero_wood_props():
+    for src, dst, target in (("root_cluster_01", "hero_root_cluster", 12000),
+                             ("dead_tree_trunk_02_single", "hero_dead_trunk", 8000),
+                             ("tree_stump_01_single", "hero_tree_stump", 5000)):
+        path = root / f"{src}.gltf"
+        if not path.exists():
+            continue
+        doc = json.loads(path.read_text())
+        blob = memoryview((root / doc["buffers"][0]["uri"]).read_bytes())
+
+        def read_acc(index):
+            acc = doc["accessors"][index]
+            view = doc["bufferViews"][acc["bufferView"]]
+            kind = kinds[acc["componentType"]]
+            width = widths[acc["type"]]
+            start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+            stride = view.get("byteStride", np.dtype(kind).itemsize * width)
+            raw = np.frombuffer(blob, np.uint8, acc["count"] * stride, start)
+            rows = raw.reshape(acc["count"], stride)[:, :np.dtype(kind).itemsize * width]
+            return np.ascontiguousarray(rows).view(kind).reshape(acc["count"], width).astype(
+                np.float64 if kind == np.float32 else np.int64)
+
+        prim = doc["meshes"][0]["primitives"][0]
+        attrs = prim["attributes"]
+        p = read_acc(attrs["POSITION"])
+        n = read_acc(attrs["NORMAL"])
+        uv = read_acc(attrs["TEXCOORD_0"])
+        f = read_acc(prim["indices"]).reshape(-1, 3)
+        part = thin((p, n, uv, f), target)
+        images = [img["uri"] for img in doc["images"]]
+        broadleaf.save(dst, [part], doc["materials"], images)
 
 
 def headframe():
@@ -311,4 +344,5 @@ if __name__ == "__main__":
     birches()
     park_trunks()
     dense_broadleaf()
+    hero_wood_props()
     headframe()

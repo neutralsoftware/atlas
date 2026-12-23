@@ -262,16 +262,16 @@ def rushes():
     rng = Random(737)
     parts = []
     materials = []
-    for color in ((.032, .068, .012), (.068, .125, .022)):
+    for color in ((.015, .032, .007), (.036, .062, .013)):
         materials.append(dict(doubleSided=True, pbrMetallicRoughness=dict(
-            baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=.46)))
+            baseColorFactor=[*color, 1], metallicFactor=0, roughnessFactor=.42)))
         positions, normals, coords, indices = [], [], [], []
         for blade in range(10):
             angle = rng.random()*tau
             root_radius = rng.uniform(.01, .14)
             extent = rng.uniform(.15, .72)
             height = rng.uniform(.90, 1.72) - extent*.38
-            width = rng.uniform(.008, .018)
+            width = rng.uniform(.006, .013)
             twist = rng.uniform(-1.35, 1.35)
             for i in range(7):
                 t = i/6
