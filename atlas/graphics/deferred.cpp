@@ -675,6 +675,7 @@ void Window::deferredRendering(
                                 cameraForward.y, cameraForward.z);
     lightPipeline->setUniformMat4f("uniforms.worldFromClip",
                                    glm::inverse(clipFromWorld));
+    lightPipeline->setUniformMat4f("uniforms.clipFromWorld", clipFromWorld);
     lightPipeline->setUniform1i("uniforms.useAutomaticAtmosphericAmbient",
                                 useAtmosphericSky &&
                                     scene->isAutomaticAmbientEnabled());

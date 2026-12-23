@@ -148,7 +148,7 @@ float calculateShadow(
     ShadowParameters shadowParam, float3 fragPos,
     float3 normal, Sampler2D texture1, Sampler2D texture2,
     Sampler2D texture3, Sampler2D texture4, Sampler2D texture5,
-    UBO uniforms, float2 emitterSize) {
+    UBO uniforms, float2 emitterSize, float2 pixelCoord) {
     int index = shadowParam.textureIndex;
     float2 dims = getTextureDimensions(index, texture1, texture2, texture3, texture4, texture5);
     if (any(dims <= 0.0)) return 0.0;
@@ -177,7 +177,7 @@ float calculateShadow(
         ? float2(uvDy.y * depthDx - uvDx.y * depthDy,
                  uvDx.x * depthDy - uvDy.x * depthDx) / determinant
         : float2(0.0);
-    float rotation = 0.0;
+    float rotation = 6.2831853 * frac(52.9829189 * frac(dot(floor(pixelCoord), float2(0.06711056, 0.00583715))));
     float2 filterRadius = 1.5 / dims;
     if (shadowParam.lightType == 2 && any(emitterSize > 0.0) &&
         abs(shadowParam.lightProjection[3][3]) < 0.0001) {
@@ -208,7 +208,7 @@ float calculateShadow(
         }
     }
     bool softSun = shadowParam.lightType == 0 && uniforms.sunShadowSoftness > 0.0;
-    int samples = softSun ? 12 : 64;
+    int samples = softSun ? 16 : 64;
     if (softSun)
         filterRadius = clamp(uniforms.sunShadowSoftness, 0.5, 4.0) / dims;
     float shadow = 0.0;
