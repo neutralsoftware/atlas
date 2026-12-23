@@ -557,7 +557,7 @@ bool HierarchyPanel::eventFilter(QObject *watched, QEvent *event) {
             if (valid && event->type() == QEvent::Drop && viewport != nullptr) {
                 if (viewport->setRuntimeObjectParent(childId, parentId)) {
                     draggedObjectId = -1;
-                    drop->setDropAction(Qt::MoveAction);
+                    drop->setDropAction(Qt::IgnoreAction);
                     drop->accept();
                     return true;
                 }
