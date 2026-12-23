@@ -127,6 +127,10 @@ TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 
                     terrain.layer2.tint.a, terrain.layer3.tint.a);
     float coverage = dot(paint, float4(1.0));
     float4 weights = automatic * saturate(1.0 - coverage) + paint / max(1.0, coverage);
+    float breakup = terrainFbm(input.worldPosition.xz * 0.065);
+    float4 edgeShift = weights * (1.0 - weights) * breakup * 0.42;
+    weights = max(weights + float4(-edgeShift.y - edgeShift.z - edgeShift.w, edgeShift.y, edgeShift.z, edgeShift.w), 0.0);
+    weights /= max(dot(weights, float4(1.0)), 1e-5);
     float3 triplanar = pow(abs(normal), float3(4.0));
     triplanar = max(triplanar - 0.003, 0.0);
     triplanar /= dot(triplanar, float3(1.0));
@@ -149,6 +153,12 @@ TerrainSurface terrainSurface(TerrainVaryings input, out float ring, out float3 
     addTerrainLayer(surface, terrain.layer3, terrainLayer3, terrainPbr3, terrainNormal3,
                     terrainMetallic3, terrainRoughness3, terrainAO3, terrainDisplacement3,
                     weights.w, triplanar, normal, viewDirection, input.localPosition, positionDx, positionDy);
+    if (terrain.waterParams.y > 0.5) {
+        float waterOffset = input.worldPosition.y - terrain.waterParams.x;
+        float dryness = smoothstep(-0.5, 0.42, waterOffset);
+        surface.albedo *= lerp(0.42, 1.0, dryness);
+        surface.pbr.y = lerp(0.16, surface.pbr.y, dryness);
+    }
     normal += surface.perturbation - normal * dot(normal, surface.perturbation);
     worldNormal = normalize(mul(float4(normal, 0.0), terrain.normalTransform).xyz);
 
