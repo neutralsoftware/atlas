@@ -49,7 +49,7 @@ void paintButton(QAbstractButton *button, bool showText, bool vertical,
     QColor face(Qt::transparent);
     if (primary)
         face = !enabled  ? QColor(Hover)
-               : pressed ? QColor("#CFCBE0")
+               : pressed ? QColor("#D6D1C7")
                : hover   ? QColor("#FFFFFF")
                          : QColor(Text);
     else if (pressed || selected)
