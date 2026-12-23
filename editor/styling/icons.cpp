@@ -50,6 +50,12 @@ QString iconName(styling::Icon icon) {
         return QStringLiteral("code");
     case styling::Icon::Component:
         return QStringLiteral("component");
+    case styling::Icon::Magnet:
+        return QStringLiteral("magnet");
+    case styling::Icon::Menu:
+        return QStringLiteral("menu");
+    case styling::Icon::PanelBottom:
+        return QStringLiteral("panel-bottom");
     case styling::Icon::PanelRight:
         return QStringLiteral("panel-right");
     case styling::Icon::Crosshair:

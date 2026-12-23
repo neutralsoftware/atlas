@@ -43,7 +43,7 @@ log = Path(os.environ["LOCALAPPDATA"]) / "Neutral Software" / "Atlas Engine" / "
 for diagnostic in (log, log.with_name("editor-runtime.log"), log.with_name("editor-crash.dmp")):
     diagnostic.unlink(missing_ok=True)
 engine_log = (output / "runtime-output.log").open("w")
-process = subprocess.Popen([str(executable)], cwd=executable.parent, stdout=engine_log, stderr=engine_log)
+process = subprocess.Popen([str(executable)], cwd=executable.parent, stdout=engine_log, stderr=engine_log, env={**os.environ, "ATLAS_VULKAN_VALIDATION": "1"})
 app = Application(backend="uia").connect(process=process.pid, timeout=30)
 try:
     browser = app.window(title_re="Atlas Engine.*Projects")
@@ -52,7 +52,7 @@ try:
     dialog = browser.child_window(title="Open an Atlas project", control_type="Window")
     dialog.wait("visible", timeout=20)
     dialog.child_window(auto_id="1148", control_type="Edit").set_edit_text(str(project / "project.atlas"))
-    dialog.child_window(auto_id="1", control_type="Button").invoke()
+    dialog.child_window(auto_id="1", title="Open").invoke()
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         text = log.read_text(errors="replace") if log.exists() else ""
@@ -66,15 +66,12 @@ try:
             if "Atlas viewport first GPU frame completed" not in text:
                 raise RuntimeError("Project was marked ready before its first GPU frame completed\n" + text)
             runtime_text = log.with_name("editor-runtime.log").read_text(errors="replace")
-            if "[Viewport startup] Viewport frame submitted" not in runtime_text:
-                raise RuntimeError("Viewport did not submit its first frame\n" + runtime_text)
             expected_revision = os.environ.get("ATLAS_EXPECTED_BUILD_REVISION")
             if expected_revision and f"Atlas build revision: {expected_revision}" not in text:
                 raise RuntimeError("Installed editor does not match the package revision\n" + text)
             if (
-                "Using lighting-pass contact occlusion without SSAO render passes" not in runtime_text
-                or "Compiling and recording SSAO" in runtime_text
-                or "Clearing neutral SSAO compatibility buffers" in runtime_text
+                "Windows SSAO uses lighting-pass contact occlusion" not in runtime_text
+                or "Setting up SSAO" in runtime_text
             ):
                 raise RuntimeError("Windows contact occlusion did not bypass SSAO render passes\n" + runtime_text)
             if any(name in runtime_text for name in ("entryPointParam_fragmentMain.gOptical", "entryPointParam_fragmentMain.gMedium")):

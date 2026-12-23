@@ -12,42 +12,36 @@
 
 #include "editor/application/styling.h"
 #include "editor/core/themes.h"
+#include "editor/styling/palette.h"
 
 void styling::applyColorPalette(QApplication& app) {
+    using namespace styling::palette;
     QPalette p;
-
-    const QColor bg = QColor("#0A0A0A");
-    const QColor panel = QColor("#262626");
-    const QColor panel2 = QColor("#0A0A0A");
-    const QColor text = QColor("#EDEDED");
-    const QColor mutedText = QColor("#A1A1A1");
-    const QColor accent = QColor("#262626");
-
-    p.setColor(QPalette::Window, bg);
-    p.setColor(QPalette::WindowText, text);
-    p.setColor(QPalette::Base, panel2);
-    p.setColor(QPalette::AlternateBase, panel);
-    p.setColor(QPalette::ToolTipBase, panel2);
-    p.setColor(QPalette::ToolTipText, text);
-    p.setColor(QPalette::Text, text);
-    p.setColor(QPalette::Button, QColor("#262626"));
-    p.setColor(QPalette::ButtonText, text);
-    p.setColor(QPalette::BrightText, QColor("#EDEDED"));
-    p.setColor(QPalette::Light, QColor("#262626"));
-    p.setColor(QPalette::Midlight, QColor("#262626"));
-    p.setColor(QPalette::Mid, QColor("#262626"));
-    p.setColor(QPalette::Dark, QColor("#141414"));
-    p.setColor(QPalette::Shadow, QColor("#141414"));
-    p.setColor(QPalette::Highlight, accent);
-    p.setColor(QPalette::HighlightedText, QColor("#EDEDED"));
-    p.setColor(QPalette::PlaceholderText, mutedText);
-
-    p.setColor(QPalette::Disabled, QPalette::WindowText, QColor("#707070"));
-    p.setColor(QPalette::Disabled, QPalette::Text, QColor("#707070"));
-    p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor("#707070"));
-    p.setColor(QPalette::Disabled, QPalette::Button, QColor("#262626"));
-    p.setColor(QPalette::Disabled, QPalette::Base, QColor("#141414"));
-    p.setColor(QPalette::Disabled, QPalette::Highlight, QColor("#262626"));
+    p.setColor(QPalette::Window, QColor(Canvas));
+    p.setColor(QPalette::WindowText, QColor(Text));
+    p.setColor(QPalette::Base, QColor(Surface));
+    p.setColor(QPalette::AlternateBase, QColor(Raised));
+    p.setColor(QPalette::ToolTipBase, QColor(Raised));
+    p.setColor(QPalette::ToolTipText, QColor(Text));
+    p.setColor(QPalette::Text, QColor(Text));
+    p.setColor(QPalette::Button, QColor(Raised));
+    p.setColor(QPalette::ButtonText, QColor(Text));
+    p.setColor(QPalette::BrightText, QColor(Text));
+    p.setColor(QPalette::Light, QColor(Hover));
+    p.setColor(QPalette::Midlight, QColor(Hover));
+    p.setColor(QPalette::Mid, QColor(Border));
+    p.setColor(QPalette::Dark, QColor(Surface));
+    p.setColor(QPalette::Shadow, QColor(Canvas));
+    p.setColor(QPalette::Highlight, QColor(Selected));
+    p.setColor(QPalette::HighlightedText, QColor(Text));
+    p.setColor(QPalette::PlaceholderText, QColor(Faint));
+    p.setColor(QPalette::Link, QColor(Accent));
+    for (const auto role : {QPalette::WindowText, QPalette::Text,
+                            QPalette::ButtonText})
+        p.setColor(QPalette::Disabled, role, QColor(Faint));
+    p.setColor(QPalette::Disabled, QPalette::Button, QColor(Surface));
+    p.setColor(QPalette::Disabled, QPalette::Base, QColor(Surface));
+    p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(Raised));
 
     app.setPalette(p);
 }

@@ -7,6 +7,7 @@
 #include <editor/views/viewport.h>
 #include <atlas/runtime/context.h>
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -26,12 +27,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPaintEngine>
 #include <QPixmap>
 #include <QPushButton>
 #include <QPair>
+#include <QPointer>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSettings>
@@ -40,6 +43,7 @@
 #include <QStyle>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -354,7 +358,7 @@ MaterialEditorPanel::MaterialEditorPanel(ViewportPanel *viewport,
     header->setObjectName("materialEditorHeader");
     auto *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(12, 6, 12, 6);
-    titleLabel = new QLabel("Material Editor", header);
+    titleLabel = new QLabel("Materials", header);
     titleLabel->setObjectName("materialEditorTitle");
     statusLabel = new QLabel(header);
     statusLabel->setObjectName("materialEditorStatus");
@@ -370,6 +374,32 @@ MaterialEditorPanel::MaterialEditorPanel(ViewportPanel *viewport,
     headerLayout->addWidget(saveButton);
     layout->addWidget(header);
 
+    auto *columns = new QHBoxLayout();
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(0);
+    layout->addLayout(columns, 1);
+    auto *sidebar = new QFrame(this);
+    sidebar->setObjectName("materialLibrary");
+    sidebar->setFixedWidth(228);
+    auto *sidebarLayout = new QVBoxLayout(sidebar);
+    sidebarLayout->setContentsMargins(6, 6, 6, 6);
+    sidebarLayout->setSpacing(4);
+    auto *create = new styling::ToolButton(sidebar);
+    create->setText("New material");
+    create->setIcon(styling::icon(styling::Icon::Plus));
+    create->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(create, &QToolButton::clicked, this,
+            &MaterialEditorPanel::createRequested);
+    library = new QListWidget(sidebar);
+    library->setUniformItemSizes(true);
+    connect(library, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem *item) {
+                openMaterial(item->data(Qt::UserRole).toString());
+            });
+    sidebarLayout->addWidget(create);
+    sidebarLayout->addWidget(library, 1);
+    columns->addWidget(sidebar);
+
     auto *scroll = new QScrollArea(this);
     scroll->setObjectName("materialEditorScroll");
     scroll->setWidgetResizable(true);
@@ -380,7 +410,7 @@ MaterialEditorPanel::MaterialEditorPanel(ViewportPanel *viewport,
     bodyLayout->setContentsMargins(10, 10, 10, 12);
     bodyLayout->setSpacing(12);
     scroll->setWidget(body);
-    layout->addWidget(scroll, 1);
+    columns->addWidget(scroll, 1);
 
     saveTimer = new QTimer(this);
     saveTimer->setSingleShot(true);
@@ -398,6 +428,75 @@ MaterialEditorPanel::~MaterialEditorPanel() {
     if (saveTimer->isActive()) {
         saveMaterial();
     }
+}
+
+void MaterialEditorPanel::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    refreshLibrary();
+}
+
+void MaterialEditorPanel::refreshLibrary() {
+    if (indexing || viewport == nullptr)
+        return;
+    indexing = true;
+    const QPointer<MaterialEditorPanel> self(this);
+    const QString root =
+        QFileInfo(viewport->runtimeProjectFile()).absolutePath();
+    QThreadPool::globalInstance()->start([self, root] {
+        static const QStringList ignored{".git", "node_modules", "build",
+                                         "dist", "target", ".atlas",
+                                         ".atlas-script-build"};
+        QStringList found;
+        QStringList pending{root};
+        while (!pending.isEmpty() && found.size() < 5000) {
+            const QFileInfoList entries =
+                QDir(pending.takeLast())
+                    .entryInfoList({"*.amat", "*.material"},
+                                   QDir::Files | QDir::AllDirs |
+                                       QDir::NoDotAndDotDot |
+                                       QDir::NoSymLinks);
+            for (const QFileInfo &entry : entries) {
+                if (!entry.isDir())
+                    found.append(entry.absoluteFilePath());
+                else if (!ignored.contains(entry.fileName()))
+                    pending.append(entry.absoluteFilePath());
+            }
+        }
+        std::sort(found.begin(), found.end(),
+                  [](const QString &left, const QString &right) {
+                      return QFileInfo(left).completeBaseName().compare(
+                                 QFileInfo(right).completeBaseName(),
+                                 Qt::CaseInsensitive) < 0;
+                  });
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, found = std::move(found)] {
+                if (self == nullptr)
+                    return;
+                self->indexing = false;
+                self->library->clear();
+                for (const QString &path : found) {
+                    auto *item = new QListWidgetItem(
+                        styling::icon(styling::Icon::Material),
+                        QFileInfo(path).completeBaseName(), self->library);
+                    item->setData(Qt::UserRole, path);
+                    item->setToolTip(path);
+                }
+                self->selectInLibrary(self->materialPath);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MaterialEditorPanel::selectInLibrary(const QString &path) {
+    const QString target = QFileInfo(path).absoluteFilePath();
+    for (int row = 0; row < library->count(); ++row) {
+        if (library->item(row)->data(Qt::UserRole).toString() == target) {
+            library->setCurrentRow(row);
+            return;
+        }
+    }
+    library->setCurrentRow(-1);
 }
 
 void MaterialEditorPanel::flushPendingSave() {
@@ -506,6 +605,7 @@ void MaterialEditorPanel::openMaterial(const QString &path) {
                                       ? root.value("material").toObject()
                                       : root);
     showMaterial();
+    selectInLibrary(materialPath);
 }
 
 void MaterialEditorPanel::rebuildBody() {
@@ -522,10 +622,10 @@ void MaterialEditorPanel::rebuildBody() {
 
 void MaterialEditorPanel::showEmptyState() {
     rebuildBody();
-    titleLabel->setText("Material Editor");
+    titleLabel->setText("Materials");
     statusLabel->clear();
     auto *empty = new QLabel(
-        "Double-click a material in the Content Browser to edit it.", body);
+        "Pick a material from the list, or create one.", body);
     empty->setObjectName("materialEditorEmpty");
     empty->setAlignment(Qt::AlignCenter);
     empty->setWordWrap(true);

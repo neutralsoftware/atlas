@@ -29,6 +29,7 @@
 #include "graphite/input.h"
 #include "graphite/layout.h"
 #include "graphite/text.h"
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -39,6 +40,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -5441,6 +5443,7 @@ makeContextWithWindowOptions(std::string projectFile, void *metalView,
     }
     Logger::getInstance().setConsoleFilter(false, true, true);
 
+    const char *validation = std::getenv("ATLAS_VULKAN_VALIDATION");
     context->window = std::make_unique<Window>(WindowConfiguration{
         .title = "Atlas Runtime",
         .width = embedded ? 1 : resWidth,
@@ -5457,6 +5460,8 @@ makeContextWithWindowOptions(std::string projectFile, void *metalView,
         .sdlInputWindow = sdlInputWindow,
         .editorControls = editorControls,
         .showHostWindow = showHostWindow && !embedded,
+        .validationLayers = validation != nullptr &&
+                            std::string_view(validation) != "0",
     });
 
     context->projectFile =
@@ -8046,15 +8051,22 @@ Context::~Context() {
     } catch (...) {
     }
     clearRenderTargets(window.get(), renderTargets);
+    releaseScripting();
+    scriptHost.context = nullptr;
+}
+
+void Context::releaseScripting() {
     if (context != nullptr) {
         runtime::scripting::clearSceneBindings(context, scriptHost);
-        editorRuntimeComponents.clear();
-        retiredObjects.clear();
-        objects.clear();
-        directionalLights.clear();
-        pointLights.clear();
-        spotlights.clear();
-        areaLights.clear();
+    }
+    editorRuntimeComponents.clear();
+    retiredObjects.clear();
+    objects.clear();
+    directionalLights.clear();
+    pointLights.clear();
+    spotlights.clear();
+    areaLights.clear();
+    if (context != nullptr) {
         if (runtime != nullptr) {
             JS_RunGC(runtime);
         }
@@ -8067,7 +8079,33 @@ Context::~Context() {
         JS_FreeRuntime(runtime);
         runtime = nullptr;
     }
-    scriptHost.context = nullptr;
+}
+
+bool Context::restartScene() {
+    if (window == nullptr || scene == nullptr || currentSceneFile.empty()) {
+        return false;
+    }
+    const json sceneData = loadJsonFile(currentSceneFile);
+    if (!sceneData.is_object()) {
+        return false;
+    }
+    WindowActivationScope activeWindow(*window);
+    std::optional<Camera> view;
+    if (editorViewCamera != nullptr) {
+        view = *editorViewCamera;
+    }
+    window->resetSceneState();
+    clearRenderTargets(window.get(), renderTargets);
+    releaseScripting();
+    const std::uint64_t generation = scriptHost.generation;
+    scriptHost = ScriptHost{};
+    scriptHost.generation = generation + 1;
+    initializeScripting();
+    loadScene(*window, sceneData);
+    if (view.has_value() && editorViewCamera != nullptr) {
+        *editorViewCamera = *view;
+    }
+    return true;
 }
 
 void Context::loadProject() {

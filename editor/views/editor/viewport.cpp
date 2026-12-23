@@ -10,6 +10,7 @@
 #include "aurora/terrain.h"
 #include <editor/views/viewport.h>
 #include <editor/core/modelAsset.h>
+#include <editor/core/windowChrome.h>
 #include <QDragMoveEvent>
 #include <editor/application/toolchainInstaller.h>
 
@@ -51,6 +52,8 @@
 #include <QPaintEngine>
 #include <QProgressBar>
 #include <QPointer>
+#include <QProcess>
+#include <QScreen>
 #include <QResizeEvent>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
@@ -144,8 +147,8 @@ constexpr int RuntimeEditorCameraKeyLeft = 2;
 constexpr int RuntimeEditorCameraKeyRight = 3;
 constexpr int RuntimeEditorCameraKeyUp = 4;
 constexpr int RuntimeEditorCameraKeyDown = 5;
-constexpr int RuntimeFrameIntervalMs = 0;
-constexpr int RuntimeSnapshotIntervalMs = 50;
+constexpr int RuntimeResizeDelayMs = 90;
+constexpr int RuntimeSnapshotIntervalMs = 250;
 constexpr int RuntimeFrameRateIntervalMs = 250;
 
 int runtimeMouseButton(Qt::MouseButton button) {
@@ -705,14 +708,16 @@ class RuntimePropertyCommand : public QUndoCommand {
 
     void undo() override {
         if (viewport != nullptr) {
-            viewport->applyRuntimeObjectProperty(objectId, component,
+            viewport->applyRuntimeObjectProperty(
+                viewport->liveObjectId(objectId), component,
                                                  componentIndex, path, before);
         }
     }
 
     void redo() override {
         if (viewport != nullptr &&
-            !viewport->applyRuntimeObjectProperty(objectId, component,
+            !viewport->applyRuntimeObjectProperty(
+                viewport->liveObjectId(objectId), component,
                                                   componentIndex, path, after)) {
             setObsolete(true);
         }
@@ -758,12 +763,14 @@ class RuntimeRenameCommand : public QUndoCommand {
 
     void undo() override {
         if (viewport != nullptr)
-            viewport->renameRuntimeObjectDirect(objectId, before);
+            viewport->renameRuntimeObjectDirect(
+                viewport->liveObjectId(objectId), before);
     }
 
     void redo() override {
         if (viewport != nullptr)
-            viewport->renameRuntimeObjectDirect(objectId, after);
+            viewport->renameRuntimeObjectDirect(
+                viewport->liveObjectId(objectId), after);
     }
 
   private:
@@ -772,6 +779,24 @@ class RuntimeRenameCommand : public QUndoCommand {
     QString before;
     QString after;
 };
+
+bool matchSceneObjects(const QJsonArray &before, const QJsonArray &after,
+                       QHash<int, int> &matches) {
+    if (before.size() != after.size())
+        return false;
+    for (qsizetype index = 0; index < before.size(); ++index) {
+        const QJsonObject previous = before.at(index).toObject();
+        const QJsonObject current = after.at(index).toObject();
+        if (previous.value("name") != current.value("name") ||
+            previous.value("type") != current.value("type") ||
+            !matchSceneObjects(previous.value("children").toArray(),
+                               current.value("children").toArray(), matches))
+            return false;
+        matches.insert(previous.value("id").toInt(-1),
+                       current.value("id").toInt(-1));
+    }
+    return true;
+}
 } // namespace
 
 struct ViewportPanel::TerrainStroke {
@@ -802,16 +827,24 @@ ViewportPanel::ViewportPanel(const QString &projectFile, QWidget *parent)
     connect(terrainBrushTimer, &QTimer::timeout, this, [this] {
         updateTerrainBrush(terrainPointer, true);
     });
+    persistTimer = new QTimer(this);
+    persistTimer->setSingleShot(true);
+    persistTimer->setInterval(400);
+    connect(persistTimer, &QTimer::timeout, this, [this] {
+        persistTimer->start();
+        flushSceneEdits();
+    });
     frameTimer->setTimerType(Qt::PreciseTimer);
     frameTimer->setSingleShot(true);
     resizeTimer->setSingleShot(true);
-    resizeTimer->setInterval(0);
+    resizeTimer->setInterval(RuntimeResizeDelayMs);
     connect(frameTimer, &QTimer::timeout, this, [this] {
         if (runtimeStarting || runtimeFrameInProgress || runtimeImportInProgress ||
             shuttingDown)
             return;
+        frameClock.start();
         if (stepRuntime() && isVisible())
-            frameTimer->start(RuntimeFrameIntervalMs);
+            scheduleFrame();
     });
     connect(resizeTimer, &QTimer::timeout, this, [this] {
         if (runtimeStarting || runtimeFrameInProgress || runtimeImportInProgress) {
@@ -921,6 +954,14 @@ bool ViewportPanel::routeRuntimeInputEvent(QEvent *event) {
 
 ViewportPanel::~ViewportPanel() { shutdownRuntime(); }
 
+bool ViewportPanel::nativeEvent(const QByteArray &eventType, void *message,
+                                qintptr *result) {
+    if (editor::chrome::passThroughResizeBorder(this, eventType, message,
+                                                result))
+        return true;
+    return QWidget::nativeEvent(eventType, message, result);
+}
+
 QSize ViewportPanel::sizeHint() const { return QSize(640, 360); }
 
 QSize ViewportPanel::minimumSizeHint() const { return QSize(1, 1); }
@@ -943,7 +984,7 @@ void ViewportPanel::showEvent(QShowEvent *event) {
     if (runtimeContext != nullptr) {
         runtimeContext->setEditorPathTracingPreview(pbrPreview);
         runtimeContext->setEditorShadingMode(shadingMode);
-        frameTimer->start(RuntimeFrameIntervalMs);
+        scheduleFrame();
         return;
     }
     if (runtimeStartupEnabled)
@@ -1015,8 +1056,22 @@ void ViewportPanel::resizeEvent(QResizeEvent *event) {
         scheduleRuntimeStart();
         return;
     }
-    if (!resizeTimer->isActive())
-        resizeTimer->start();
+    resizeTimer->start();
+}
+
+void ViewportPanel::scheduleFrame() {
+    if (shuttingDown)
+        return;
+    const QScreen *display = screen();
+    const double rate =
+        display != nullptr ? std::max(30.0, display->refreshRate()) : 60.0;
+    const bool active =
+        QGuiApplication::applicationState() == Qt::ApplicationActive;
+    const int period =
+        active ? std::max(2, static_cast<int>(1000.0 / rate) - 1) : 33;
+    const int elapsed =
+        frameClock.isValid() ? static_cast<int>(frameClock.elapsed()) : period;
+    frameTimer->start(std::clamp(period - elapsed, 1, period));
 }
 
 void ViewportPanel::scheduleRuntimeStart() {
@@ -1042,6 +1097,12 @@ void ViewportPanel::shutdownRuntime() {
     runtimeStartQueued = false;
     if (resizeTimer != nullptr)
         resizeTimer->stop();
+    if (scriptProcess != nullptr) {
+        scriptProcess->disconnect(this);
+        scriptProcess->kill();
+        scriptProcess->waitForFinished(2000);
+        scriptProcess = nullptr;
+    }
     stopRuntime();
 }
 
@@ -1081,8 +1142,7 @@ void ViewportPanel::mousePressEvent(QMouseEvent *event) {
         leftPointerMoved = false;
         const int selected = selectedRuntimeObjectId();
         transformUndoBefore = findSnapshotObject(
-            QJsonDocument::fromJson(lastSceneSnapshot.toUtf8())
-                .object()
+            sceneObject
                 .value("objects")
                 .toArray(),
             selected);
@@ -1188,11 +1248,9 @@ void ViewportPanel::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton && leftPointerMoved &&
         runtimeContext != nullptr && selectedRuntimeObjectId() >= 0) {
         const int selected = selectedRuntimeObjectId();
-        runtimeContext->saveCurrentScene();
-        refreshSceneSnapshot();
+        markSceneEdited();
         pushTransformUndo(selected, transformUndoBefore);
         transformUndoBefore = {};
-        setSceneDirty(true);
         emit runtimeObjectActivated(selected);
     }
     leftPointerMoved = false;
@@ -1344,7 +1402,7 @@ void ViewportPanel::startRuntime() {
     QScopedValueRollback<bool> startupGuard(runtimeStarting, true);
     const auto startupTimerGuard = qScopeGuard([this] {
         if (!shuttingDown && runtimeContext != nullptr && isVisible())
-            frameTimer->start(RuntimeFrameIntervalMs);
+            scheduleFrame();
     });
 #if defined(METAL) || defined(VULKAN)
     const std::string runtimeProjectFile = projectFile.toUtf8().toStdString();
@@ -1454,9 +1512,11 @@ void ViewportPanel::startRuntime() {
             QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         };
         runtimeContext->loadProject();
-        const bool startingPlayback = std::exchange(playAfterRuntimeStart, false);
+        if (!sceneToRestore.isEmpty() && QFileInfo::exists(sceneToRestore))
+            runtimeContext->config.mainScene =
+                std::exchange(sceneToRestore, {}).toStdString();
         runtimeContext->setEditorControlsEnabled(true);
-        runtimeContext->setEditorSimulationEnabled(startingPlayback);
+        runtimeContext->setEditorSimulationEnabled(false);
         runtimeContext->setEditorControlMode(0);
         runtimeContext->setEditorShadingMode(shadingMode);
         runtimeContext->setEditorPathTracingPreview(pbrPreview);
@@ -1465,9 +1525,7 @@ void ViewportPanel::startRuntime() {
         emit cameraFocusChanged(false);
         playbackState = 0;
         emit playbackStateChanged(playbackState);
-        emit runtimeLoadingStatusChanged(startingPlayback
-                                             ? "Starting viewport playback..."
-                                             : "Preparing viewport...");
+        emit runtimeLoadingStatusChanged("Preparing viewport...");
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
         if (shuttingDown)
             return;
@@ -1475,10 +1533,8 @@ void ViewportPanel::startRuntime() {
             throw std::runtime_error("The viewport was unavailable for its first frame");
         refreshSceneSnapshot();
         if (!selectionToRestore.isEmpty()) {
-            const QJsonDocument document =
-                QJsonDocument::fromJson(lastSceneSnapshot.toUtf8());
-            const QJsonObject restored = findSnapshotObjectByName(
-                document.object().value("objects").toArray(),
+                        const QJsonObject restored = findSnapshotObjectByName(
+                sceneObject.value("objects").toArray(),
                 selectionToRestore);
             const int restoredId = restored.value("id").toInt(-1);
             selectionToRestore.clear();
@@ -1491,11 +1547,6 @@ void ViewportPanel::startRuntime() {
         emit sceneOpened(currentRuntimeScene());
         emit runtimeLoadingFinished();
         emit runtimeStartupFinished(true, {});
-        if (startingPlayback) {
-            playbackState = 1;
-            emit playbackStateChanged(playbackState);
-            captureRuntimeInput();
-        }
     } catch (const std::exception &error) {
         const QString message = QString::fromUtf8(error.what());
         qWarning().noquote()
@@ -1503,14 +1554,12 @@ void ViewportPanel::startRuntime() {
                    .arg(message);
         emit runtimeErrorOccurred(message);
         stopRuntime();
-        playAfterRuntimeStart = false;
         emit runtimeLoadingFinished();
         emit runtimeStartupFinished(false, message);
     } catch (...) {
         qWarning() << "Failed to start Atlas viewport runtime";
         emit runtimeErrorOccurred("Runtime initialization failed");
         stopRuntime();
-        playAfterRuntimeStart = false;
         emit runtimeLoadingFinished();
         emit runtimeStartupFinished(false, "Runtime initialization failed");
     }
@@ -1534,8 +1583,13 @@ void ViewportPanel::stopRuntime() {
     if (runtimeContext == nullptr) {
         return;
     }
+    flushSceneEdits();
     auto context = std::move(runtimeContext);
     lastSceneSnapshot.clear();
+    sceneObject = {};
+    objectAliases.clear();
+    editedAliases.clear();
+    playIds.clear();
     if (undoStack != nullptr)
         undoStack->clear();
     emit runtimeAvailabilityChanged(false);
@@ -1577,6 +1631,9 @@ bool ViewportPanel::stepRuntime(bool allowDuringStartup) {
         if (runtimeReloadPending && !shuttingDown) {
             runtimeReloadPending = false;
             QTimer::singleShot(0, this, &ViewportPanel::reloadRuntime);
+        } else if (sceneRestartPending && !shuttingDown) {
+            sceneRestartPending = false;
+            QTimer::singleShot(0, this, &ViewportPanel::restartScene);
         }
         if (runtimeResizePending && !shuttingDown) {
             runtimeResizePending = false;
@@ -1844,8 +1901,7 @@ bool ViewportPanel::renameRuntimeObject(int id, const QString &name) {
     if (playbackState != 0)
         return false;
     const QJsonObject object =
-        findSnapshotObject(QJsonDocument::fromJson(lastSceneSnapshot.toUtf8())
-                               .object()
+        findSnapshotObject(sceneObject
                                .value("objects")
                                .toArray(),
                            id);
@@ -1862,9 +1918,7 @@ bool ViewportPanel::renameRuntimeObjectDirect(int id, const QString &name) {
         !runtimeContext->renameObject(id, name.toUtf8().toStdString())) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -1909,9 +1963,7 @@ bool ViewportPanel::setRuntimeSceneProperty(const QString &section, int index,
     } catch (const json::exception &) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -1926,15 +1978,13 @@ bool ViewportPanel::setRuntimePropertySync(const QJsonObject &target,
             QJsonDocument(target).toJson(QJsonDocument::Compact).constData());
         const json parsedSource = json::parse(
             QJsonDocument(source).toJson(QJsonDocument::Compact).constData());
-        if (!runtimeContext->setPropertySync(parsedTarget, parsedSource) ||
-            !runtimeContext->saveCurrentScene()) {
+        if (!runtimeContext->setPropertySync(parsedTarget, parsedSource)) {
             return false;
         }
     } catch (const json::exception &) {
         return false;
     }
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -1944,15 +1994,13 @@ bool ViewportPanel::clearRuntimePropertySync(const QJsonObject &target) {
     try {
         const json parsedTarget = json::parse(
             QJsonDocument(target).toJson(QJsonDocument::Compact).constData());
-        if (!runtimeContext->clearPropertySync(parsedTarget) ||
-            !runtimeContext->saveCurrentScene()) {
+        if (!runtimeContext->clearPropertySync(parsedTarget)) {
             return false;
         }
     } catch (const json::exception &) {
         return false;
     }
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -1971,7 +2019,7 @@ bool ViewportPanel::generateRuntimeSoftbodyMesh(int id, int componentIndex) {
     }
     emit runtimeLoadingFinished();
     if (isVisible())
-        frameTimer->start(RuntimeFrameIntervalMs);
+        scheduleFrame();
     return generated;
 }
 
@@ -1997,9 +2045,7 @@ bool ViewportPanel::applyRuntimeObjectProperty(int id, const QString &component,
     } catch (const json::exception &) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -2021,9 +2067,7 @@ int ViewportPanel::addRuntimeObjectComponent(int id, const QString &type,
         const json parsed = json::parse(payload.constData());
         const int index = runtimeContext->addObjectComponent(id, parsed);
         if (index >= 0) {
-            runtimeContext->saveCurrentScene();
-            refreshSceneSnapshot();
-            setSceneDirty(true);
+            markSceneEdited();
         }
         return index;
     } catch (const json::exception &) {
@@ -2038,14 +2082,9 @@ bool ViewportPanel::removeRuntimeObjectComponent(int id, int componentIndex) {
         return false;
     }
     refreshSceneSnapshot();
-    setSceneDirty(true);
-    const QJsonDocument document =
-        QJsonDocument::fromJson(lastSceneSnapshot.toUtf8());
-    selectionToRestore =
-        findSnapshotObject(document.object().value("objects").toArray(), id)
-            .value("name")
-            .toString();
-    QTimer::singleShot(0, this, &ViewportPanel::reloadRuntime);
+    if (undoStack != nullptr)
+        undoStack->clear();
+    QTimer::singleShot(0, this, &ViewportPanel::restartScene);
     return true;
 }
 
@@ -2061,9 +2100,7 @@ bool ViewportPanel::setRuntimeObjectParent(int childId, int parentId) {
         !runtimeContext->setObjectParent(childId, parentId)) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -2075,11 +2112,7 @@ bool ViewportPanel::deleteRuntimeObject(int id) {
     if (undoStack != nullptr) {
         undoStack->clear();
     }
-    if (!runtimeContext->saveCurrentScene()) {
-        qWarning() << "Atlas editor could not persist the deleted object";
-    }
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     emit runtimeObjectActivated(-1);
     return true;
 }
@@ -2092,9 +2125,7 @@ int ViewportPanel::createRuntimeObject(const QString &type,
     const int id = runtimeContext->createObject(type.toUtf8().toStdString(),
                                                 name.toUtf8().toStdString());
     if (id >= 0) {
-        runtimeContext->saveCurrentScene();
-        refreshSceneSnapshot();
-        setSceneDirty(true);
+        markSceneEdited();
     }
     return id;
 }
@@ -2164,6 +2195,7 @@ bool ViewportPanel::resetSelectedTransform(int mode) {
 bool ViewportPanel::saveRuntimeScene() {
     if (playbackState != 0)
         return false;
+    persistTimer->stop();
     const bool saved =
         runtimeContext != nullptr && runtimeContext->saveCurrentScene();
     if (saved)
@@ -2171,9 +2203,28 @@ bool ViewportPanel::saveRuntimeScene() {
     return saved;
 }
 
+void ViewportPanel::markSceneEdited() {
+    refreshSceneSnapshot();
+    setSceneDirty(true);
+    persistTimer->start();
+}
+
+void ViewportPanel::flushSceneEdits() {
+    if (!persistTimer->isActive())
+        return;
+    persistTimer->stop();
+    if (runtimeContext == nullptr || playbackState != 0)
+        return;
+    if (runtimeContext->saveCurrentScene())
+        setSceneDirty(false);
+    else
+        emit runtimeErrorOccurred(tr("The scene could not be saved."));
+}
+
 bool ViewportPanel::openRuntimeScene(const QString &path) {
     finishTerrainStroke();
     clearTerrainPreview();
+    flushSceneEdits();
     if (runtimeContext == nullptr || playbackState != 0 || path.isEmpty() ||
         !runtimeContext->openSceneFile(path.toStdString())) {
         return false;
@@ -2224,9 +2275,7 @@ bool ViewportPanel::breakDownRuntimeModel(int id) {
         !runtimeContext->breakDownModel(id)) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -2236,9 +2285,7 @@ bool ViewportPanel::applyRuntimeMaterialDirect(int id, const QString &path) {
         !runtimeContext->setObjectMaterial(id, path.toStdString())) {
         return false;
     }
-    runtimeContext->saveCurrentScene();
-    refreshSceneSnapshot();
-    setSceneDirty(true);
+    markSceneEdited();
     return true;
 }
 
@@ -2284,7 +2331,7 @@ bool ViewportPanel::importRuntimeModel(const QString &path) {
         return false;
     }
     if (runtimeFrameInProgress) {
-        QTimer::singleShot(RuntimeFrameIntervalMs, this,
+        QTimer::singleShot(1, this,
                            [this, path] { importRuntimeModel(path); });
         return true;
     }
@@ -2335,7 +2382,7 @@ void ViewportPanel::finishRuntimeImport() {
         resizeTimer->start();
     }
     if (runtimeContext != nullptr && isVisible())
-        frameTimer->start(RuntimeFrameIntervalMs);
+        scheduleFrame();
 }
 
 void ViewportPanel::undo() {
@@ -2369,10 +2416,8 @@ QJsonValue
 ViewportPanel::runtimeObjectProperty(int id, const QString &component,
                                      int componentIndex,
                                      const QString &propertyPath) const {
-    const QJsonDocument document =
-        QJsonDocument::fromJson(lastSceneSnapshot.toUtf8());
-    const QJsonObject object =
-        findSnapshotObject(document.object().value("objects").toArray(), id);
+        const QJsonObject object =
+        findSnapshotObject(sceneObject.value("objects").toArray(), id);
     if (object.isEmpty())
         return QJsonValue(QJsonValue::Undefined);
     const QString normalized = component.toLower();
@@ -2407,23 +2452,127 @@ void ViewportPanel::playRuntime() {
         captureRuntimeInput();
         return;
     }
+    if (scriptProcess != nullptr)
+        return;
     finishKeyboardTransform(false);
     if (!saveRuntimeScene()) {
-        qWarning() << "Atlas editor could not checkpoint the scene for play";
+        emit runtimeErrorOccurred(
+            tr("The scene could not be saved before playing."));
         return;
     }
+    compileScripts([this] { rebuildScene(true); });
+}
+
+void ViewportPanel::compileScripts(std::function<void()> ready) {
+    if (scriptProcess != nullptr || shuttingDown)
+        return;
+    if (!scriptsStale) {
+        ready();
+        return;
+    }
+    emit activityChanged(tr("Compiling scripts…"));
     QString error;
-    if (!ToolchainInstaller::run({"script", "compile"},
-                                 QFileInfo(projectFile).absolutePath(),
-                                 &error)) {
-        QMessageBox::warning(
-            this, "Script Compilation Failed",
-            error.isEmpty() ? "Atlas could not compile the project scripts."
-                            : error);
+    scriptProcess = ToolchainInstaller::start(
+        {"script", "compile"}, QFileInfo(projectFile).absolutePath(), this,
+        [this, ready = std::move(ready)](bool succeeded,
+                                         const QString &message) {
+            scriptProcess = nullptr;
+            emit activityChanged(QString());
+            if (shuttingDown)
+                return;
+            if (!succeeded) {
+                emit runtimeErrorOccurred(
+                    message.isEmpty()
+                        ? tr("Atlas could not compile the project scripts.")
+                        : message);
+                emit scriptsFailed();
+                return;
+            }
+            scriptsStale = false;
+            ready();
+            emit scriptsReloaded();
+        },
+        &error);
+    if (scriptProcess == nullptr) {
+        emit activityChanged(QString());
+        emit runtimeErrorOccurred(error);
+        emit scriptsFailed();
+    }
+}
+
+void ViewportPanel::reloadScripts() {
+    scriptsStale = true;
+    compileScripts([this] { restartScene(); });
+}
+
+void ViewportPanel::restartScene() {
+    if (runtimeContext == nullptr || runtimeStarting || shuttingDown)
+        return;
+    if (runtimeFrameInProgress || runtimeImportInProgress) {
+        sceneRestartPending = true;
         return;
     }
-    playAfterRuntimeStart = true;
-    reloadRuntime();
+    flushSceneEdits();
+    rebuildScene(false);
+}
+
+bool ViewportPanel::rebuildScene(bool play) {
+    if (runtimeContext == nullptr || runtimeStarting || shuttingDown ||
+        runtimeFrameInProgress || runtimeImportInProgress)
+        return false;
+    finishTerrainStroke();
+    clearTerrainPreview();
+    finishKeyboardTransform(false);
+    releaseRuntimeInput();
+    frameTimer->stop();
+    if (playbackState == 0)
+        flushSceneEdits();
+    const bool wasPlaying = playbackState != 0;
+    const QJsonObject previous = wasPlaying ? editedScene : sceneObject;
+    int selected = selectedRuntimeObjectId();
+    if (wasPlaying) {
+        selected = playIds.key(selected, selected);
+        objectAliases = editedAliases;
+    }
+    editedScene = play ? sceneObject : QJsonObject();
+    editedAliases = objectAliases;
+    try {
+        if (!runtimeContext->restartScene())
+            throw std::runtime_error("The scene file could not be read");
+        runtimeContext->setEditorControlsEnabled(true);
+        runtimeContext->setEditorSimulationEnabled(play);
+    } catch (const std::exception &error) {
+        emit runtimeErrorOccurred(QString::fromUtf8(error.what()));
+        reloadRuntime();
+        return false;
+    }
+    refreshSceneSnapshot();
+    QHash<int, int> replaced;
+    const bool sameObjects =
+        matchSceneObjects(previous.value("objects").toArray(),
+                          sceneObject.value("objects").toArray(), replaced);
+    playIds = play ? replaced : QHash<int, int>();
+    if (sameObjects) {
+        for (int &target : objectAliases)
+            target = replaced.value(target, target);
+        for (auto item = replaced.cbegin(); item != replaced.cend(); ++item)
+            objectAliases.insert(item.key(), item.value());
+    } else {
+        objectAliases.clear();
+        undoStack->clear();
+    }
+    const int restored = replaced.value(selected, -1);
+    if (restored >= 0 && runtimeContext->selectObject(restored, false))
+        refreshSceneSnapshot();
+    playbackState = play ? 1 : 0;
+    emit cameraFocusChanged(false);
+    emit playbackStateChanged(playbackState);
+    emit runtimeObjectActivated(restored);
+    if (play)
+        captureRuntimeInput();
+    if (isVisible())
+        scheduleFrame();
+    return true;
 }
 
 void ViewportPanel::toggleRuntimePlayback() {
@@ -2463,7 +2612,7 @@ void ViewportPanel::stopRuntimePlayback() {
     if (runtimeContext == nullptr || playbackState == 0) {
         return;
     }
-    reloadRuntime();
+    restartScene();
 }
 
 void ViewportPanel::captureRuntimeInput() {
@@ -2514,16 +2663,15 @@ void ViewportPanel::reloadRuntime() {
     if (selectionToRestore.isEmpty() && runtimeContext != nullptr) {
         const int selected = selectedRuntimeObjectId();
         if (selected >= 0) {
-            const QJsonDocument document =
-                QJsonDocument::fromJson(lastSceneSnapshot.toUtf8());
-            selectionToRestore =
-                findSnapshotObject(document.object().value("objects").toArray(),
+                        selectionToRestore =
+                findSnapshotObject(sceneObject.value("objects").toArray(),
                                    selected)
                     .value("name")
                     .toString();
         }
     }
     finishKeyboardTransform(false);
+    sceneToRestore = currentRuntimeScene();
     stopRuntime();
     QTimer::singleShot(0, this, [this] { scheduleRuntimeStart(); });
 }
@@ -2552,7 +2700,7 @@ void ViewportPanel::setPathTracingPreview(bool enabled) {
     frameTimer->stop();
     const bool frameReady = stepRuntime();
     if (frameReady && isVisible())
-        frameTimer->start(RuntimeFrameIntervalMs);
+        scheduleFrame();
     emit runtimeLoadingFinished();
     if (!enabled && runtimeContext != nullptr) {
         const std::string error = runtimeContext->getPathTracingError();
@@ -2576,7 +2724,7 @@ bool ViewportPanel::applyPathTracingSettings(
         internalScale, featureFlags, cinematicMode);
     const bool frameReady = applied && stepRuntime();
     if (frameReady && isVisible()) {
-        frameTimer->start(RuntimeFrameIntervalMs);
+        scheduleFrame();
     }
     return applied;
 }
@@ -2616,8 +2764,7 @@ void ViewportPanel::beginKeyboardTransform(int mode) {
     if (runtimeContext == nullptr || selectedRuntimeObjectId() < 0)
         return;
     transformUndoBefore =
-        findSnapshotObject(QJsonDocument::fromJson(lastSceneSnapshot.toUtf8())
-                               .object()
+        findSnapshotObject(sceneObject
                                .value("objects")
                                .toArray(),
                            selectedRuntimeObjectId());
@@ -2674,11 +2821,10 @@ void ViewportPanel::finishKeyboardTransform(bool commit) {
     if (runtimeContext != nullptr) {
         const int selected = selectedRuntimeObjectId();
         runtimeContext->finishEditorKeyboardTransform(commit);
-        if (commit) {
-            runtimeContext->saveCurrentScene();
-            setSceneDirty(true);
-        }
-        refreshSceneSnapshot();
+        if (commit)
+            markSceneEdited();
+        else
+            refreshSceneSnapshot();
         if (commit)
             pushTransformUndo(selected, transformUndoBefore);
         if (selected >= 0)
@@ -2689,16 +2835,14 @@ void ViewportPanel::finishKeyboardTransform(bool commit) {
     keyboardTransformMode = 0;
     keyboardTransformAxes = 7;
     transformUndoBefore = {};
-    emit transformHintChanged("Tab Frame · Right-Drag Pan · Middle-Drag Orbit "
-                              "· G Move · R Rotate · S Scale · X Delete");
+    emit transformHintChanged(QString());
 }
 
 void ViewportPanel::pushTransformUndo(int objectId, const QJsonObject &before) {
     if (undoStack == nullptr || objectId < 0 || before.isEmpty())
         return;
     const QJsonObject after =
-        findSnapshotObject(QJsonDocument::fromJson(lastSceneSnapshot.toUtf8())
-                               .object()
+        findSnapshotObject(sceneObject
                                .value("objects")
                                .toArray(),
                            objectId);
@@ -2726,12 +2870,13 @@ void ViewportPanel::refreshSceneSnapshot() {
     if (runtimeContext == nullptr) {
         return;
     }
-    const QString snapshot =
-        QString::fromStdString(runtimeContext->sceneObjectsJson());
+    const QByteArray snapshot =
+        QByteArray::fromStdString(runtimeContext->sceneObjectsJson());
     snapshotTimer.restart();
     if (snapshot == lastSceneSnapshot) {
         return;
     }
     lastSceneSnapshot = snapshot;
-    emit sceneSnapshotChanged(snapshot);
+    sceneObject = QJsonDocument::fromJson(snapshot).object();
+    emit sceneChanged(sceneObject);
 }
