@@ -70,6 +70,7 @@ struct UBO {
     float3 cameraForward;
     float diffuseBounce;
     float sunShadowSoftness;
+    row_major float4x4 clipFromWorld;
 };
 
 struct Environment {
@@ -246,7 +247,7 @@ float3 sampleSkyLighting(float3 position, float3 direction) {
     return sampleEnvironmentRadiance(direction, skybox);
 }
 
-float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, float3 normal, float2 rayShadowUV) {
+float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, float3 normal, float2 rayShadowUV, float2 pixelCoord) {
     if ((parameters.featureFlags & FEATURE_SHADOWS) == 0u) return 1.0;
     if (uniforms.useRayTracedShadows != 0) {
         int slot = lightType == 0 && lightIndex < 2 ? lightIndex :
@@ -281,8 +282,10 @@ float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, f
                                    texture4, texture5, cubeMap1, cubeMap2, cubeMap3, cubeMap4, cubeMap5)
             : calculateShadow(data, position, normal, texture1, texture2, texture3,
                               texture4, texture5, uniforms,
-                              lightType == 2 ? AreaLights[lightIndex].size : float2(0.0));
+                              lightType == 2 ? AreaLights[lightIndex].size : float2(0.0), pixelCoord);
         shadow += value * cascadeWeight;
+        if (cascadeWeight >= 0.999)
+            break;
     }
     return 1.0 - saturate(shadow);
 }
@@ -296,10 +299,11 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
     DirectionalLight sun = DirectionalLights[0];
     float3 toSun = normalize(-sun.direction);
     float3 incoming = 0.0;
-    float radius = clamp(float(extent.y) * 1.15 / max(viewDistance, 1.0), 8.0, 86.0);
-    for (int i = 0; i < 12; ++i) {
-        float angle = float(i) * 2.39996323;
-        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 12.0) / float2(extent);
+    float radius = clamp(float(extent.y) * 0.72 / max(viewDistance, 1.0), 6.0, 48.0);
+    float angleOffset = 6.2831853 * frac(52.9829189 * frac(dot(floor(uv * float2(extent)), float2(0.06711056, 0.00583715))));
+    for (int i = 0; i < 4; ++i) {
+        float angle = float(i) * 2.39996323 + angleOffset;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 4.0) / float2(extent);
         if (any(tap < 0.0) || any(tap > 1.0))
             continue;
         int3 pixel = gbufferPixel(tap, extent);
@@ -330,7 +334,7 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
         float3 sky = ambientLight.color.xyz * ambientLight.intensity * saturate(0.5 + 0.5 * n.y);
         incoming += diffuse * (irradiance + sky) * coupling / (1.0 + d2);
     }
-    return incoming * (2.0 * INV_PI / 12.0);
+    return incoming * (2.0 * INV_PI / 4.0);
 }
 
 float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) {
@@ -363,8 +367,43 @@ float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) 
     return saturate(1.0 - occlusion * (2.0 / 16.0));
 }
 
+float screenContactShadow(float2 uv, float3 position, float3 normal, float3 toSun,
+                          uint2 extent, float viewDistance, float2 pixelCoord) {
+    float distanceFade = 1.0 - smoothstep(12.0, 22.0, viewDistance);
+    float facing = smoothstep(0.05, 0.25, dot(normal, toSun));
+    if (distanceFade <= 0.0 || facing <= 0.0)
+        return 1.0;
+    float jitter = frac(52.9829189 * frac(dot(floor(pixelCoord), float2(0.06711056, 0.00583715))));
+    float maxDist = 0.50;
+    float occluder = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float t = ((float(i) + 0.35 + 0.65 * jitter) / 4.0) * maxDist;
+        float3 sampleWorld = position + normal * 0.015 + toSun * t;
+        float4 clip = mul(float4(sampleWorld, 1.0), uniforms.clipFromWorld);
+        if (clip.w <= 0.0)
+            continue;
+        float3 ndc = clip.xyz / clip.w;
+        float2 st = ndc.xy * 0.5 + 0.5;
+#if defined(ATLAS_BACKEND_METAL) || defined(ATLAS_BACKEND_VULKAN)
+        st.y = 1.0 - st.y;
+#endif
+        if (any(st <= 0.0) || any(st >= 1.0) || ndc.z <= 0.0 || ndc.z >= 1.0)
+            continue;
+        float4 hit = gPosition.Load(gbufferPixel(st, extent));
+        if (hit.w >= 1.0)
+            continue;
+        float sampleViewZ = dot(sampleWorld - uniforms.cameraPosition, uniforms.cameraForward);
+        float hitViewZ = dot(hit.xyz - uniforms.cameraPosition, uniforms.cameraForward);
+        float behind = sampleViewZ - hitViewZ;
+        if (behind > 0.025 && behind < 0.22 + 0.36 * t) {
+            occluder = max(occluder, 1.0 - float(i) / 4.0);
+        }
+    }
+    return 1.0 - occluder * distanceFade * facing;
+}
+
 [shader("fragment")]
-FragmentOutput fragmentMain(FragmentInput input) {
+FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Position) {
     FragmentOutput output = {};
     uint2 geometryExtent = textureSize(gPosition);
     int3 pixel = gbufferPixel(input.TexCoord, geometryExtent);
@@ -436,7 +475,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
     float metallic = clamp(matData.x, 0.0, 1.0);
     float roughness = clamp(matData.y, 0.0, 1.0);
     if (leaf)
-        roughness = max(roughness, 0.42);
+        roughness = max(roughness, 0.30);
     float ao = clamp(matData.z, 0.0, 1.0);
     float reflectivity = clamp(matData.w, 0.0, 1.0);
     bool transmissionEnabled =
@@ -507,21 +546,27 @@ FragmentOutput fragmentMain(FragmentInput input) {
                 albedo, metallic, roughness, transmission);
             if (leaf) {
                 float3 L = normalize(-DirectionalLights[i].direction);
+                float backlightFade = lerp(1.0, 0.25, smoothstep(45.0, 140.0, viewDistance));
                 direct = .82 * direct + DirectionalLights[i].diffuse *
-                         DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L);
-                direct *= lerp(1.0, ao * ao, smoothstep(18.0, 55.0, viewDistance));
+                         DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L) * backlightFade;
+                direct *= lerp(lerp(0.38, 1.0, ao), ao * ao, smoothstep(16.0, 62.0, viewDistance));
             }
-            directionalResult += direct *
-                shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord) * cloudVisibility;
+            float visibility = shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy) * cloudVisibility;
+            if (i == 0 && !leaf && visibility > 0.05) {
+                float3 sunDir = normalize(-DirectionalLights[i].direction);
+                float contactVis = screenContactShadow(input.TexCoord, FragPos, N, sunDir, geometryExtent, viewDistance, gl_FragCoord.xy);
+                visibility *= lerp(0.28, 1.0, contactVis);
+            }
+            directionalResult += direct * visibility;
         }
         for (int i = 0; i < parameters.pointLightCount; ++i)
             pointResult += calcPointLight(PointLights[i], FragPos, N, V, F0,
                 albedo, metallic, roughness, transmission) *
-                shadowVisibilityForLight(3, i, FragPos, shadowNormal, input.TexCoord);
+                shadowVisibilityForLight(3, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy);
         for (int i = 0; i < parameters.spotlightCount; ++i)
             spotResult += calcSpotLight(SpotLights[i], FragPos, N, V, F0,
                 albedo, metallic, roughness, transmission) *
-                shadowVisibilityForLight(1, i, FragPos, shadowNormal, input.TexCoord);
+                shadowVisibilityForLight(1, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy);
         for (int i = 0; i < parameters.areaLightCount; ++i) {
             AreaLight light = AreaLights[i];
             float3 right = normalize(light.right);
@@ -544,7 +589,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
                                                  metallic, roughness, transmission);
                 }
             }
-            areaResult += contribution * shadowVisibilityForLight(2, i, FragPos, shadowNormal, input.TexCoord);
+            areaResult += contribution * shadowVisibilityForLight(2, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy);
         }
     }
     float3 param_36 = FragPos;
@@ -569,7 +614,8 @@ FragmentOutput fragmentMain(FragmentInput input) {
     }
     float3 ambientBase =
         ((ambientColor * ambientLight.intensity) * albedo) *
-        occlusion * (1.0 - metallic) * (1.0 - transmission);
+        occlusion * (1.0 - metallic) * (1.0 - transmission) *
+        (0.58 + 0.42 * saturate(N.y * 0.5 + 0.5));
     bool ddgiEnabled = ps.atlasParams.w > 0.0f && indirectEnabled;
     float ddgiCoverage = 0.0f;
     float3 ddgiIrradiance = float3(0.0f);
@@ -609,26 +655,37 @@ FragmentOutput fragmentMain(FragmentInput input) {
     }
     ambient += ddgiDiffuse;
     if (indirectEnabled && uniforms.diffuseBounce > 0.0 && parameters.directionalLightCount > 0 &&
-        viewDistance < 38.0) {
+        viewDistance < 24.0) {
         float3 bounce = diffuseInterreflection(input.TexCoord, FragPos, N, geometryExtent, viewDistance);
         ambient += bounce * albedo * uniforms.diffuseBounce * (1.0 - 0.55 * ddgiCoverage) *
-                   (1.0 - metallic) * (1.0 - transmission) * (1.0 - smoothstep(20.0, 38.0, viewDistance));
+                   (1.0 - metallic) * (1.0 - transmission) * (1.0 - smoothstep(12.0, 24.0, viewDistance));
     }
 
     float3 viewFresnel = fresnelSchlick(max(dot(N, V), 0.0), F0);
 
     float3 iblContribution = float3(0.0);
     if (environmentEnabled) {
-        float3 irradiance = atmosphericSky.enabled != 0
-            ? cloudFilteredSkyLight(evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI,
-                                    FragPos, float3(0.0, 1.0, 0.0), globalClouds)
-            : sampleEnvironmentRadiance(N, skybox);
+        float3 irradiance = float3(0.0);
+        float3 cloudRatio = float3(1.0);
+        if (atmosphericSky.enabled != 0) {
+            float3 rawIrr = evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI;
+            irradiance = cloudFilteredSkyLight(rawIrr, FragPos, float3(0.0, 1.0, 0.0), globalClouds);
+            if (dot(rawIrr, float3(1.0)) > 0.0003)
+                cloudRatio = clamp(irradiance / max(rawIrr, float3(0.0001)), float3(0.0), float3(2.0));
+        } else {
+            irradiance = sampleEnvironmentRadiance(N, skybox);
+        }
         float3 diffuseIBL = irradiance * albedo;
         float3 reflection = reflect(-V, N);
-        float3 specularEnv = atmosphericSky.enabled != 0
-            ? cloudFilteredSkyLight(evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky),
-                                    FragPos, reflection, globalClouds)
-            : sampleEnvironmentRadiance(reflection, skybox);
+        float3 specularEnv;
+        if (atmosphericSky.enabled != 0) {
+            float3 rawSpec = evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky);
+            specularEnv = roughness >= 0.30
+                ? rawSpec * cloudRatio
+                : cloudFilteredSkyLight(rawSpec, FragPos, reflection, globalClouds);
+        } else {
+            specularEnv = sampleEnvironmentRadiance(reflection, skybox);
+        }
         float specularLuminance =
             dot(specularEnv, float3(0.2126, 0.7152, 0.0722));
         float3 ambientSpecular = ambientLight.color.xyz *
@@ -639,7 +696,7 @@ FragmentOutput fragmentMain(FragmentInput input) {
         float3 kS = environmentReflectionFresnel(dot(N, V), F0, roughness, metallic,
                                                    reflectivity, transmission);
         if (leaf)
-            kS *= 0.55;
+            kS *= 0.85 * lerp(0.35, 1.0, ao);
         float3 kD = (float3(1.0) - kS) * (1.0 - metallic) *
                     (1.0 - transmission);
         float roughnessAttenuation = lerp(1.0, 0.150000006,

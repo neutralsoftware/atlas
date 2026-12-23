@@ -80,13 +80,15 @@ VertexOutput vertexMain(VertexInput input)
         float height = max(worldPos.y - finalModel[3].y, 0.0);
         if (uniforms.varyFoliageColor != 0u)
         {
-            float patch = sin(dot(root, float2(.53, .28))) * .5 + sin(dot(root, float2(.17, -.36))) * .5;
+            float macro = sin(dot(root, float2(0.085, 0.052))) * 0.5 + sin(dot(root, float2(-0.041, 0.097))) * 0.5;
+            float clump = sin(dot(root, float2(0.41, 0.23))) * 0.5 + sin(dot(root, float2(0.15, -0.37))) * 0.5;
             float age = frac(sin(dot(root, float2(13.13, 35.17))) * 4813.32);
-            float warmth = saturate(.34 + .4 * patch + .42 * age);
-            float base = lerp(.36, 1.0, smoothstep(0.0, .39, height));
-            output.vegetationTint.w = 1.0;
-            output.vegetationTint.xyz = lerp(float3(.65, .79, .84), float3(1.16, 1.01, .62), warmth)
-                                  * (base * (.86 + age * .22));
+            float warmth = saturate(0.38 + 0.28 * macro + 0.24 * clump + 0.34 * age);
+            float base = lerp(0.74, 1.0, smoothstep(0.0, 0.28, height));
+            float rootAo = lerp(0.55, 1.0, smoothstep(0.0, 0.30, height));
+            output.vegetationTint.w = 1.0 + rootAo;
+            output.vegetationTint.xyz = lerp(float3(0.66, 0.84, 0.68), float3(1.18, 1.05, 0.58), warmth)
+                                  * (base * (0.86 + age * 0.24));
         }
         float time = uniforms.windField.z;
         float gust = sin(dot(root, float2(0.39, 0.21)) - time * 1.8);
@@ -421,29 +423,55 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         if (input.dissolve <= 1.0 ? noise < input.dissolve : noise >= input.dissolve - 1.0)
             discard;
     }
-    row_major float3x3 TBN = {};
-    TBN[0] = input.TBN_0;
-    TBN[1] = input.TBN_1;
-    TBN[2] = input.TBN_2;
-    float2 texCoord = input.TexCoord * uniforms.textureScale + uniforms.textureOffset;
-    bool hasParallaxMap = false;
+    int idx0 = -1;
+    int idx5 = -1;
+    int idx6 = -1;
+    int idx9 = -1;
+    int idx10 = -1;
+    int idx11 = -1;
+    int idx12 = -1;
+    int idx14 = -1;
+    uint typeMask = 0u;
+    bool hasDuplicate = false;
     for (int i = 0; i < uniforms.textureCount; i++)
     {
-        if (uniforms.textureTypes[i].x == 6)
+        int t = uniforms.textureTypes[i].x;
+        if (t >= 0 && t < 31)
         {
-            hasParallaxMap = true;
-            break;
+            uint bit = 1u << uint(t);
+            if ((typeMask & bit) != 0u)
+                hasDuplicate = true;
+            typeMask |= bit;
         }
+        if (t == 0 && idx0 == -1) idx0 = i;
+        else if (t == 5 && idx5 == -1) idx5 = i;
+        else if (t == 6 && idx6 == -1) idx6 = i;
+        else if (t == 9 && idx9 == -1) idx9 = i;
+        else if (t == 10 && idx10 == -1) idx10 = i;
+        else if (t == 11 && idx11 == -1) idx11 = i;
+        else if (t == 12 && idx12 == -1) idx12 = i;
+        else if (t == 14 && idx14 == -1) idx14 = i;
     }
+    float2 texCoord = input.TexCoord * uniforms.textureScale + uniforms.textureOffset;
+    bool hasParallaxMap = (typeMask & (1u << 6u)) != 0u;
+    row_major float3x3 TBN = {};
     if (hasParallaxMap)
     {
+        TBN[0] = input.TBN_0;
+        TBN[1] = input.TBN_1;
+        TBN[2] = input.TBN_2;
         float3 tangentViewDir = normalize(mul((uniforms.cameraPosition - input.FragPos), transpose(TBN)));
         float2 param = texCoord;
         float3 param_1 = tangentViewDir;
         texCoord = parallaxMapping(param, param_1, uniforms, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
     }
-    int param_2 = 0;
-    float4 sampledColor = enableTextures(param_2, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    float4 sampledColor = float4(-1.0);
+    if ((typeMask & (1u << 0u)) != 0u)
+    {
+        sampledColor = hasDuplicate
+            ? enableTextures(0, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx0, texCoord, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    }
     bool hasColorTexture = any(sampledColor != float4(-1.0));
     float4 baseColor = float4(material.albedo[0], material.albedo[1], material.albedo[2], 1.0);
     if (hasColorTexture)
@@ -458,84 +486,91 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
         if (coverage < uniforms.alphaCutoff)
             discard;
     }
-    else
+    else if ((typeMask & (1u << 12u)) != 0u)
     {
-        float4 opacityTex = enableTextures(12, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+        float4 opacityTex = hasDuplicate
+            ? enableTextures(12, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx12, texCoord, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
         if (any(opacityTex != float4(-1.0)) && opacityTex.r < 0.1)
             discard;
     }
-    int param_4 = 5;
-    float4 normTexture = enableTextures(param_4, uniforms, texture1, texCoord + input.textureUvOffsets.xy * uniforms.textureScale, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
-    bool _527 = normTexture.x != (-1.0);
-    bool _534;
-    if (_527)
-    {
-        _534 = normTexture.y != (-1.0);
-    }
-    else
-    {
-        _534 = _527;
-    }
-    bool _540;
-    if (_534)
-    {
-        _540 = normTexture.z != (-1.0);
-    }
-    else
-    {
-        _540 = _534;
-    }
     float normalStrength = max(uniforms.normalMapStrength, 0.0f);
-    bool useNormalMap = (uniforms.useNormalMap != 0u) && (normalStrength > 0.0f);
-    float3 normal;
-    if (_540 && useNormalMap)
+    bool useNormalMap = (uniforms.useNormalMap != 0u) && (normalStrength > 0.0f) && ((typeMask & (1u << 5u)) != 0u);
+    float3 normal = normalize(input.Normal);
+    if (useNormalMap)
     {
-        float3 tangentNormal = (normTexture.xyz * 2.0) - float3(1.0);
-        if (uniforms.detailNormal.z > 0.0)
+        float2 normUV = texCoord + input.textureUvOffsets.xy * uniforms.textureScale;
+        float4 normTexture = hasDuplicate
+            ? enableTextures(5, uniforms, texture1, normUV, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx5, normUV, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+        if (normTexture.x != (-1.0) && normTexture.y != (-1.0) && normTexture.z != (-1.0))
         {
-            float2 detailUV = input.TexCoord * uniforms.textureScale * uniforms.detailNormal.z;
-            detailUV = float2(-detailUV.y, detailUV.x) + uniforms.detailNormal.xy;
-            float2 detail = enableTextures(5, uniforms, texture1, detailUV, texture2, texture3,
-                texture4, texture5, texture6, texture7, texture8, texture9, texture10).xy * 2.0 - 1.0;
-            tangentNormal.xy += float2(detail.y, -detail.x) * 0.48;
+            if (!hasParallaxMap)
+            {
+                TBN[0] = input.TBN_0;
+                TBN[1] = input.TBN_1;
+                TBN[2] = input.TBN_2;
+            }
+            float3 tangentNormal = (normTexture.xyz * 2.0) - float3(1.0);
+            if (uniforms.detailNormal.z > 0.0)
+            {
+                float2 detailUV = input.TexCoord * uniforms.textureScale * uniforms.detailNormal.z;
+                detailUV = float2(-detailUV.y, detailUV.x) + uniforms.detailNormal.xy;
+                float2 detail = (hasDuplicate
+                    ? enableTextures(5, uniforms, texture1, detailUV, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+                    : sampleTextureAt(idx5, detailUV, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)).xy * 2.0 - 1.0;
+                tangentNormal.xy += float2(detail.y, -detail.x) * 0.48;
+            }
+            tangentNormal.xy *= normalStrength;
+            tangentNormal = normalize(tangentNormal);
+            normal = normalize(mul(tangentNormal, TBN));
         }
-        tangentNormal.xy *= normalStrength;
-        tangentNormal = normalize(tangentNormal);
-        normal = normalize(mul(tangentNormal, TBN));
-    }
-    else
-    {
-        normal = normalize(input.Normal);
     }
     float3 albedoColor = baseColor.xyz;
-    int param_pbr_pack = 14;
-    float4 pbrPackTex = enableTextures(param_pbr_pack, uniforms, texture1, texCoord + input.textureUvOffsets.zw * uniforms.textureScale, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    float4 pbrPackTex = float4(-1.0);
+    if ((typeMask & (1u << 14u)) != 0u)
+    {
+        float2 pbrUV = texCoord + input.textureUvOffsets.zw * uniforms.textureScale;
+        pbrPackTex = hasDuplicate
+            ? enableTextures(14, uniforms, texture1, pbrUV, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx14, pbrUV, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    }
     bool hasPbrPack = any(pbrPackTex != float4(-1.0));
     float metallicValue = material.metallic;
-    int param_5 = 9;
-    float4 metallicTex = enableTextures(param_5, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
     if (hasPbrPack)
     {
         metallicValue *= pbrPackTex.z;
     }
-    else if (any(metallicTex != float4(-1.0)))
+    else if ((typeMask & (1u << 9u)) != 0u)
     {
-        metallicValue *= metallicTex.x;
+        float4 metallicTex = hasDuplicate
+            ? enableTextures(9, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx9, texCoord, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+        if (any(metallicTex != float4(-1.0)))
+            metallicValue *= metallicTex.x;
     }
     float roughnessValue = material.roughness;
-    int param_6 = 10;
-    float4 roughnessTex = enableTextures(param_6, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
     if (hasPbrPack)
     {
         roughnessValue *= pbrPackTex.y;
     }
-    else if (any(roughnessTex != float4(-1.0)))
+    else if ((typeMask & (1u << 10u)) != 0u)
     {
-        roughnessValue *= roughnessTex.x;
+        float4 roughnessTex = hasDuplicate
+            ? enableTextures(10, uniforms, texture1, texCoord, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx10, texCoord, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+        if (any(roughnessTex != float4(-1.0)))
+            roughnessValue *= roughnessTex.x;
     }
     float aoValue = material.ao;
-    int param_7 = 11;
-    float4 aoTex = enableTextures(param_7, uniforms, texture1, texCoord + input.aoUvOffset * uniforms.textureScale, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    float4 aoTex = float4(-1.0);
+    if ((typeMask & (1u << 11u)) != 0u)
+    {
+        float2 aoUV = texCoord + input.aoUvOffset * uniforms.textureScale;
+        aoTex = hasDuplicate
+            ? enableTextures(11, uniforms, texture1, aoUV, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10)
+            : sampleTextureAt(idx11, aoUV, texture1, texture2, texture3, texture4, texture5, texture6, texture7, texture8, texture9, texture10);
+    }
     if (any(aoTex != float4(-1.0)))
     {
         aoValue *= aoTex.x;
@@ -564,12 +599,17 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     {
         n = normalize(input.Normal);
     }
-    bool leaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > .5;
-    if (leaf)
+    bool maskedLeaf = uniforms.alphaCutoff >= 0.0 && input.vegetationTint.w > 0.5;
+    bool leaf = (uniforms.alphaCutoff >= 0.0 || uniforms.useTexture == 0u) && input.vegetationTint.w > 0.5;
+    if (maskedLeaf)
         aoValue *= saturate(input.outColor.r);
+    else if (leaf)
+        aoValue *= clamp(input.vegetationTint.w - 1.0, 0.0, 1.0);
+    if (leaf)
+        roughnessValue = clamp(roughnessValue, 0.28, 0.88);
     output.gNormal = float4(n, leaf ? 0.5 : 1.0);
     float3 tint = input.vegetationTint.xyz;
-    if (leaf)
+    if (maskedLeaf)
         tint *= input.outColor.g * lerp(float3(1.2, 1.06, .58), float3(1.0), saturate(input.outColor.b));
     float3 a = clamp(albedoColor * tint, float3(0.0), float3(1.0));
     if (!all(a == a))

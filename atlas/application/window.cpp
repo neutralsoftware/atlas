@@ -5678,17 +5678,21 @@ void Window::renderLightsToShadowMaps(
         };
 
         if (cascaded) {
-            constexpr std::array<float, 4> splits{0.0f, 0.04f, 0.20f, 1.0f};
+            constexpr std::array<float, 4> splits{0.0f, 0.038f, 0.185f, 1.0f};
             const float depthSpan = camera->farClip - camera->nearClip;
+            const float shadowSpan = std::min(depthSpan, 640.0f);
+            const float splitScale = shadowSpan / std::max(depthSpan, 0.0001f);
             for (size_t i = 0; i < light->shadowCascades.size(); ++i) {
                 const float end = splits[i + 1];
                 const float start = i == 0 ? 0.0f
                     : glm::mix(splits[i - 1], splits[i], 0.88f);
+                const float fracStart = start * splitScale;
+                const float fracEnd = end * splitScale;
                 std::array<glm::vec3, 8> corners;
                 glm::vec3 center(0.0f);
                 for (int j = 0; j < 4; ++j) {
-                    corners[j] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], start);
-                    corners[j + 4] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], end);
+                    corners[j] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], fracStart);
+                    corners[j + 4] = glm::mix(cameraNearCorners[j], cameraFarCorners[j], fracEnd);
                     center += corners[j] + corners[j + 4];
                 }
                 center /= 8.0f;
@@ -5704,11 +5708,12 @@ void Window::renderLightsToShadowMaps(
                 params.lightProjection[1][1] = 1.0f / radius;
                 params.lightProjection[3][0] = -snapped.x / radius;
                 params.lightProjection[3][1] = -snapped.y / radius;
-                params.bias = std::max(0.00002f, wholeScene.bias *
-                    static_cast<float>(std::min(1.0f, radius / 256.0f)));
-                const float fadeOut = i + 1 < light->shadowCascades.size()
-                    ? glm::mix(splits[i], end, 0.88f) : end;
-                const auto range = glm::vec4(start, splits[i], fadeOut, end) * depthSpan +
+                params.bias = std::clamp(0.000018f + 0.00000045f * radius, 0.00002f, 0.00022f);
+                const bool lastCascade = i + 1 >= light->shadowCascades.size();
+                const float fadeOut = !lastCascade
+                    ? glm::mix(splits[i], end, 0.88f)
+                    : (shadowSpan < depthSpan ? glm::mix(splits[i], end, 0.85f) : end);
+                const auto range = glm::vec4(start, splits[i], fadeOut, end) * shadowSpan +
                                    glm::vec4(camera->nearClip);
                 light->shadowCascades[i] = {params, range};
                 renderTile(static_cast<int>(i), params, range.x);
