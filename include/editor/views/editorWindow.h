@@ -10,35 +10,31 @@
 #ifndef ATLAS_EDITORWINDOW_H
 #define ATLAS_EDITORWINDOW_H
 
-#include <QMainWindow>
 #include <QByteArray>
+#include <QMainWindow>
 #include <QString>
+#include <QStringList>
 
-#include "editor/application/dockManager.h"
-
-namespace ads {
-class CDockManager;
-class CDockWidget;
-} // namespace ads
-
-class ViewportPanel;
-class InspectorPanel;
-class HierarchyPanel;
 class ContentBrowserPanel;
-class ViewportTools;
-class MaterialEditorPanel;
+class FloatingPanel;
 class GraphiteEditorPanel;
-class PostProcessingPanel;
-class QMenu;
-class QButtonGroup;
-class QStackedWidget;
-class QShowEvent;
-class QTimer;
-class QFileSystemWatcher;
-class QEvent;
-class SplashScreen;
-class QPlainTextEdit;
+class HierarchyPanel;
 class InputActionsDialog;
+class InspectorPanel;
+class MaterialEditorPanel;
+class Omnibar;
+class PostProcessingPanel;
+class QEvent;
+class QFileSystemWatcher;
+class QMenu;
+class QPlainTextEdit;
+class QShowEvent;
+class QStackedWidget;
+class QTimer;
+class Stage;
+class TitleBar;
+class ViewportPanel;
+class ViewportTools;
 
 class EditorWindow : public QMainWindow {
     Q_OBJECT
@@ -51,35 +47,52 @@ class EditorWindow : public QMainWindow {
     void startupStatusChanged(const QString &status);
     void startupReady(bool success, const QString &message);
 
+  protected:
+    void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    bool nativeEvent(const QByteArray &eventType, void *message,
+                     qintptr *result) override;
+
   private:
-    void setupWindow();
+    enum Workspace { SceneWorkspace, MaterialWorkspace, EffectsWorkspace,
+                     InterfaceWorkspace };
+
+    void setupStage();
     void setupMenus();
-    void setupDocks();
-    void setupWorkspaceBar();
+    void setupTitleBar();
+    void connectViewport();
+    void connectPanels();
     void activateWorkspace(int index);
+    void updatePanelToggles();
+    void setPanelOpen(FloatingPanel *panel, bool open);
+    void showConsole();
+    void reportError(const QString &message);
 
     void saveLayout();
     void restoreLayout();
-    void configureDockSplitters();
+    void resetLayout();
     void scheduleLayoutSave();
     void updateWindowTitle(bool dirty);
     void createScene();
     void openScene();
+    void openSceneFile(const QString &path);
+    void openAsset(const QString &path);
     void saveSceneAs();
+    void saveActiveWork();
+    void reparentSelection();
     void showProjectSettings();
     void showInputActions();
     void showExportDialog();
-    void showCommandPalette();
-    void showGlobalSearch();
+    void showOmnibar();
     void runProjectCommand(bool buildOnly);
     void takeViewportScreenshot();
     void refreshScriptWatcher();
+    QByteArray scriptDigest() const;
     bool contentBrowserHasFocus() const;
     void undoActiveEditor();
     void redoActiveEditor();
 
-    EditorDockManager *dockManager = nullptr;
-    ads::CDockManager *coreManager = nullptr;
     ViewportPanel *viewportPanel = nullptr;
     InspectorPanel *inspectorPanel = nullptr;
     MaterialEditorPanel *materialEditorPanel = nullptr;
@@ -88,28 +101,30 @@ class EditorWindow : public QMainWindow {
     HierarchyPanel *hierarchyPanel = nullptr;
     ContentBrowserPanel *contentBrowser = nullptr;
     ViewportTools *viewportTools = nullptr;
-    QStackedWidget *workspaceStack = nullptr;
-    QWidget *workspaceNavigation = nullptr;
-    QButtonGroup *workspaceModeGroup = nullptr;
-    QMenu *viewMenu = nullptr;
+    Stage *stage = nullptr;
+    TitleBar *titleBar = nullptr;
+    Omnibar *omnibar = nullptr;
+    QStackedWidget *pages = nullptr;
     QMenu *windowMenu = nullptr;
     QTimer *layoutSaveTimer = nullptr;
-    SplashScreen *assetLoadingSplash = nullptr;
+    QTimer *previewTimer = nullptr;
+    QTimer *scriptTimer = nullptr;
     QFileSystemWatcher *scriptWatcher = nullptr;
-    QPlainTextEdit *runtimeErrors = nullptr;
+    QPlainTextEdit *console = nullptr;
     InputActionsDialog *inputActionsDialog = nullptr;
-    QByteArray defaultDockState;
     QString projectFile;
     QString projectName;
+    QStringList watchedScripts;
+    QByteArray loadedScriptDigest;
+    int workspace = SceneWorkspace;
+    int issueCount = 0;
+    bool inspectorHasTarget = false;
+    bool focusBeforePlay = false;
     bool closing = false;
     bool restoringLayout = false;
     bool startupQueued = false;
     bool startupComplete = false;
     bool workspaceChangesPending = false;
-
-    void closeEvent(QCloseEvent *event) override;
-    void showEvent(QShowEvent *event) override;
-    bool eventFilter(QObject *watched, QEvent *event) override;
 };
 
 #endif // ATLAS_EDITORWINDOW_H

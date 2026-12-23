@@ -8,7 +8,6 @@
 #include <QWidget>
 
 class QComboBox;
-class QLabel;
 class QToolButton;
 class QVBoxLayout;
 class ViewportPanel;
@@ -20,11 +19,17 @@ class PostProcessingPanel : public QWidget {
     explicit PostProcessingPanel(ViewportPanel *viewport,
                                  QWidget *parent = nullptr);
 
+    int contentHeight() const;
+
   public slots:
-    void applySceneSnapshot(const QString &snapshot);
+    void applyScene(const QJsonObject &scene);
 
   signals:
     void settingsChanged();
+    void contentHeightChanged();
+
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
   private:
     void rebuildTargetList();
@@ -43,7 +48,6 @@ class PostProcessingPanel : public QWidget {
     ViewportPanel *viewport = nullptr;
     QComboBox *targetSelector = nullptr;
     QToolButton *removeTargetButton = nullptr;
-    QLabel *statusLabel = nullptr;
     QWidget *body = nullptr;
     QVBoxLayout *bodyLayout = nullptr;
     QJsonArray targets;

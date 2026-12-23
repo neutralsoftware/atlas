@@ -24,6 +24,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -45,6 +46,9 @@
 #include <QHBoxLayout>
 
 #include "editor/views/viewport.h"
+
+#include <algorithm>
+#include <functional>
 
 namespace {
 constexpr int ObjectIdRole = Qt::UserRole + 1;
@@ -134,26 +138,29 @@ HierarchyPanel::HierarchyPanel(ViewportPanel *viewport, QWidget *parent)
     : QWidget(parent), viewport(viewport) {
     setObjectName("hierarchyPanel");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 8, 12, 12);
-    layout->setSpacing(10);
+    layout->setContentsMargins(6, 0, 6, 6);
+    layout->setSpacing(4);
 
-    auto *toolbar = new QWidget(this);
-    toolbar->setObjectName("panelHeading");
-    auto *toolbarLayout = new QHBoxLayout(toolbar);
+    actions = new QWidget(this);
+    auto *toolbarLayout = new QHBoxLayout(actions);
     toolbarLayout->setContentsMargins(0, 0, 0, 0);
-    toolbarLayout->setSpacing(4);
+    toolbarLayout->setSpacing(2);
+    auto *searchButton = new styling::ToolButton(actions);
+    searchButton->setIcon(styling::icon(styling::Icon::MagnifyingGlass));
+    searchButton->setToolTip("Find an object");
+    searchButton->setFixedSize(24, 24);
 
-    addButton = new styling::ToolButton(toolbar);
+    addButton = new styling::ToolButton(actions);
     addButton->setObjectName("panelAddButton");
-    addButton->setIcon(styling::icon(styling::Icon::Plus, "#8498A8"));
-    addButton->setText("Add object");
-    addButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    addButton->setIcon(styling::icon(styling::Icon::Plus));
+    addButton->setFixedSize(24, 24);
     addButton->setPopupMode(QToolButton::InstantPopup);
-    addButton->setToolTip("Add Object");
+    addButton->setToolTip("Add object");
 
-    moreButton = new styling::ToolButton(toolbar);
+    moreButton = new styling::ToolButton(actions);
     moreButton->setObjectName("panelMoreButton");
-    moreButton->setIcon(styling::icon(styling::Icon::DotsVertical, "#8490A4"));
+    moreButton->setIcon(styling::icon(styling::Icon::DotsVertical));
+    moreButton->setFixedSize(24, 24);
     moreButton->setPopupMode(QToolButton::InstantPopup);
     moreButton->setToolTip("Hierarchy actions");
 
@@ -163,12 +170,20 @@ HierarchyPanel::HierarchyPanel(ViewportPanel *viewport, QWidget *parent)
     searchField->setClearButtonEnabled(true);
     searchField->setMinimumWidth(80);
     searchField->setObjectName("hierarchySearch");
-    auto *collectionTitle = new QLabel("Collection", toolbar);
-    collectionTitle->setObjectName("panelHeadingTitle");
-    toolbarLayout->addWidget(collectionTitle, 1);
+    searchField->installEventFilter(this);
+    searchField->hide();
+    connect(searchButton, &QToolButton::clicked, this, [this] {
+        if (searchField->isVisible()) {
+            searchField->clear();
+            searchField->hide();
+            emit contentHeightChanged();
+        } else {
+            focusSearch();
+        }
+    });
+    toolbarLayout->addWidget(searchButton);
     toolbarLayout->addWidget(addButton);
     toolbarLayout->addWidget(moreButton);
-    layout->addWidget(toolbar);
     layout->addWidget(searchField);
 
     treeView = new styling::TreeView(this);
@@ -180,8 +195,8 @@ HierarchyPanel::HierarchyPanel(ViewportPanel *viewport, QWidget *parent)
     treeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     treeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
     treeView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    treeView->setIndentation(20);
-    treeView->setIconSize(QSize(18, 18));
+    treeView->setIndentation(14);
+    treeView->setIconSize(QSize(16, 16));
     treeView->setContextMenuPolicy(Qt::CustomContextMenu);
     treeView->setUniformRowHeights(true);
     treeView->setAcceptDrops(true);
@@ -242,27 +257,20 @@ HierarchyPanel::HierarchyPanel(ViewportPanel *viewport, QWidget *parent)
 
     connect(treeView->selectionModel(), &QItemSelectionModel::currentChanged,
             this, [this](const QModelIndex &, const QModelIndex &) {
-                focusSelectedObject();
+                activateSelection(false);
             });
     connect(treeView, &QTreeView::doubleClicked, this,
-            [this](const QModelIndex &) { renameSelectedObject(); });
+            [this](const QModelIndex &) { focusSelectedObject(); });
+    treeView->setExpandsOnDoubleClick(false);
+    connect(treeView, &QTreeView::expanded, this,
+            &HierarchyPanel::contentHeightChanged);
+    connect(treeView, &QTreeView::collapsed, this,
+            &HierarchyPanel::contentHeightChanged);
     connect(treeView, &QTreeView::customContextMenuRequested, this,
             &HierarchyPanel::showContextMenu);
     connect(searchField, &QLineEdit::textChanged, this,
             [this](const QString &query) {
-                const QString normalized = query.trimmed();
-                for (auto item = itemsById.begin(); item != itemsById.end();
-                     ++item) {
-                    QStandardItem *entry = item.value();
-                    const QModelIndex parentIndex =
-                        entry->parent() != nullptr ? entry->parent()->index()
-                                                   : QModelIndex();
-                    treeView->setRowHidden(
-                        entry->row(), parentIndex,
-                        !normalized.isEmpty() &&
-                            !entry->text().contains(normalized,
-                                                    Qt::CaseInsensitive));
-                }
+                applyFilter(query);
             });
 
     auto *deleteAction = new QAction(this);
@@ -308,41 +316,22 @@ HierarchyPanel::HierarchyPanel(ViewportPanel *viewport, QWidget *parent)
         addButton->setEnabled(false);
         moreButton->setEnabled(false);
         treeView->setEnabled(false);
-        connect(viewport, &ViewportPanel::sceneSnapshotChanged, this,
-                &HierarchyPanel::applySceneSnapshot);
+        connect(viewport, &ViewportPanel::sceneChanged, this,
+                &HierarchyPanel::applyScene);
         connect(viewport, &ViewportPanel::runtimeAvailabilityChanged, this,
                 [this](bool available) {
                     addButton->setEnabled(available);
                     moreButton->setEnabled(available);
                     treeView->setEnabled(available);
-                    if (!available) {
+                    if (!available)
                         lastStructureSignature.clear();
-                        return;
-                    }
-                    QTimer::singleShot(0, this, [this] {
-                        const QString snapshot =
-                            this->viewport->currentSceneSnapshot();
-                        if (!snapshot.isEmpty())
-                            applySceneSnapshot(snapshot);
-                    });
                 });
-        QTimer::singleShot(0, this, [this] {
-            const QString snapshot = this->viewport->currentSceneSnapshot();
-            if (!snapshot.isEmpty())
-                applySceneSnapshot(snapshot);
-        });
     }
 }
 
-void HierarchyPanel::applySceneSnapshot(const QString &snapshot) {
-    QJsonParseError error;
-    const QJsonDocument document =
-        QJsonDocument::fromJson(snapshot.toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+void HierarchyPanel::applyScene(const QJsonObject &scene) {
+    if (scene.isEmpty())
         return;
-    }
-
-    const QJsonObject scene = document.object();
     const QString sceneName = scene.value("name").toString("Scene");
     const QJsonArray objects = scene.value("objects").toArray();
     const QJsonArray interfaces = scene.value("ui").toArray();
@@ -381,7 +370,7 @@ void HierarchyPanel::applySceneSnapshot(const QString &snapshot) {
         treeView->setCurrentIndex(QModelIndex());
     }
     applyingSnapshot = false;
-    treeView->viewport()->repaint();
+    treeView->viewport()->update();
 }
 
 void HierarchyPanel::rebuildScene(const QString &sceneName,
@@ -466,11 +455,49 @@ void HierarchyPanel::rebuildScene(const QString &sceneName,
             specialItems.value(selectedSpecialType)->index());
     }
     applyingSnapshot = false;
-    treeView->doItemsLayout();
-    treeView->viewport()->repaint();
+    applyFilter(searchField->text());
+    emit contentHeightChanged();
+}
+
+void HierarchyPanel::applyFilter(const QString &text) {
+    const QString query = text.trimmed();
+    const std::function<bool(QStandardItem *)> filter =
+        [&](QStandardItem *item) {
+            bool visible = query.isEmpty() ||
+                           item->text().contains(query, Qt::CaseInsensitive);
+            for (int row = 0; row < item->rowCount(); ++row)
+                visible = filter(item->child(row)) || visible;
+            const QModelIndex index = item->index();
+            treeView->setRowHidden(index.row(), index.parent(), !visible);
+            return visible;
+        };
+    for (int row = 0; row < model->rowCount(); ++row)
+        filter(model->item(row));
+    if (!query.isEmpty())
+        treeView->expandAll();
+    emit contentHeightChanged();
+}
+
+int HierarchyPanel::contentHeight() const {
+    int rows = 0;
+    for (QModelIndex index = model->index(0, 0);
+         index.isValid() && rows < 200; index = treeView->indexBelow(index))
+        ++rows;
+    const int rowHeight = std::max(26, treeView->sizeHintForRow(0));
+    const int search =
+        searchField->isHidden() ? 0 : searchField->sizeHint().height() + 4;
+    return rows * rowHeight + search + 10;
 }
 
 bool HierarchyPanel::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == searchField && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+        searchField->clear();
+        searchField->hide();
+        treeView->setFocus();
+        emit contentHeightChanged();
+        return true;
+    }
     if (treeView != nullptr && watched == treeView->viewport() &&
         event->type() == QEvent::MouseButtonPress) {
         auto *mouse = static_cast<QMouseEvent *>(event);
@@ -657,7 +684,9 @@ void HierarchyPanel::deleteSelectedObject() {
         viewport->deleteRuntimeObject(id);
 }
 
-void HierarchyPanel::focusSelectedObject() {
+void HierarchyPanel::focusSelectedObject() { activateSelection(true); }
+
+void HierarchyPanel::activateSelection(bool frame) {
     if (applyingSnapshot || viewport == nullptr) {
         return;
     }
@@ -665,10 +694,10 @@ void HierarchyPanel::focusSelectedObject() {
     if (id >= 0) {
         selectedSpecialType.clear();
         const QList<int> ids = selectedObjectIds();
-        if (ids.size() > 1)
+        if (ids.size() <= 1)
+            viewport->selectRuntimeObject(id, frame);
+        else if (frame)
             viewport->focusRuntimeObjects(ids);
-        else
-            viewport->selectRuntimeObject(id, true);
         emit objectActivated(id);
         return;
     }
@@ -733,6 +762,8 @@ void HierarchyPanel::deselectAllObjects() {
 }
 
 void HierarchyPanel::focusSearch() {
+    searchField->show();
+    emit contentHeightChanged();
     searchField->setFocus();
     searchField->selectAll();
 }

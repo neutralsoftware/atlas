@@ -41,6 +41,7 @@ class ContentBrowserPanel : public QWidget {
     void selectAllAssets();
     void createUI();
     QString selectedPath() const;
+    QWidget *headerActions() const { return toolbar; }
 
   signals:
     void selectionChanged(const QString &path);
@@ -64,6 +65,7 @@ class ContentBrowserPanel : public QWidget {
     bool isInsideProject(const QString &path) const;
     void updateNavigationState();
 
+    QWidget *toolbar = nullptr;
     QListView *gridView = nullptr;
     QFileSystemModel *model = nullptr;
     QSortFilterProxyModel *filterModel = nullptr;
