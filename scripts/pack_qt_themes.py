@@ -42,7 +42,7 @@ def main() -> int:
         text = qss_file.read_text(encoding="utf-8")
         constant = constant_name(qss_file)
 
-        lines.append(f"// Source: {qss_file.as_posix()}")
+        lines.append(f"// Source: {qss_file.name}")
         lines.append(f"inline constexpr const char* {constant} =")
         lines.append(cpp_string_literal(text))
         lines.append(";")
