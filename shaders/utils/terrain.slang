@@ -192,7 +192,7 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
         float mediumPatch = terrainFbm(position.xz * 0.045 + 7.3);
         float broadShift = terrainFbm(position.xz * 0.0125 - 13.1);
         macroMod = (0.28 * fineMottle + 0.44 * mediumPatch + 0.28 * broadShift) * layer.variation;
-        float3 lush = lerp(float3(0.76, 0.90, 0.72), float3(1.18, 1.10, 0.80), saturate(macroMod * 0.85 + 0.5));
+        float3 lush = lerp(float3(0.68, 0.86, 0.62), float3(1.26, 1.14, 0.72), saturate(macroMod * 1.05 + 0.5));
         albedo *= lerp(float3(1.0), lush, layer.variation * 0.85);
         if (triplanar.y > 0.5 && layer.tint.g >= layer.tint.r && layer.tint.g > layer.tint.b * 1.05) {
             float grazing = pow(1.0 - saturate(abs(dot(normal, viewDirection))), 2.5);
@@ -237,7 +237,9 @@ void addTerrainLayer(inout TerrainSurface surface, TerrainLayer layer,
                 y = lerp(y, y * 0.55 + rotatedMacro * 0.85, layer.variation * macroWeight);
                 float2 reliefGrad = float2(terrainNoise(position.xz * 0.22 + 3.1) - terrainNoise(position.xz * 0.22 + float2(3.35, 3.1)),
                                            terrainNoise(position.xz * 0.22 + 3.1) - terrainNoise(position.xz * 0.22 + float2(3.1, 3.35)));
-                y += reliefGrad * (0.45 * layer.variation);
+                float2 fineGrad = float2(terrainNoise(position.xz * 0.65 - 1.7) - terrainNoise(position.xz * 0.65 + float2(-1.45, -1.7)),
+                                         terrainNoise(position.xz * 0.65 - 1.7) - terrainNoise(position.xz * 0.65 + float2(-1.7, -1.45)));
+                y += reliefGrad * (0.72 * layer.variation) + fineGrad * (0.42 * layer.variation);
             }
         }
         float2 z = float2(0.0);
