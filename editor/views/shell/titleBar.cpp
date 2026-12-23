@@ -237,6 +237,8 @@ TitleBar::TitleBar(ViewportPanel *viewport, QWidget *window, QWidget *parent)
     reloadButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     reloadButton->setProperty("tone", QColor(styling::palette::Caution));
     playButton->setFixedWidth(40);
+    for (QToolButton *button : {playButton, stepButton, stopButton})
+        button->setFocusPolicy(Qt::NoFocus);
     transportLayout->addWidget(playButton);
     transportLayout->addWidget(stepButton);
     transportLayout->addWidget(stopButton);

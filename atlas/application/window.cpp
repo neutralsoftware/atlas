@@ -4317,8 +4317,8 @@ void Window::updateEditorControlGeometry() {
 
 void Window::renderEditorGrid(
     const std::shared_ptr<opal::CommandBuffer> &commandBuffer) {
-    if (!editorControlsEnabled || commandBuffer == nullptr ||
-        camera == nullptr) {
+    if (!editorControlsEnabled || editorSimulationEnabled ||
+        commandBuffer == nullptr || camera == nullptr) {
         return;
     }
 

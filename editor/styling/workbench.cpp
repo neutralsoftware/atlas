@@ -4,6 +4,7 @@
 
 #include <QCursor>
 #include <QDialog>
+#include <QLineEdit>
 #include <QApplication>
 #include <algorithm>
 #include <QEvent>
@@ -189,8 +190,13 @@ protected:
                 if (button->accessibleName().isEmpty() && button->text().isEmpty())
                     button->setAccessibleName(button->toolTip());
             }
-            if (auto *spin = qobject_cast<QAbstractSpinBox *>(object))
+            if (auto *spin = qobject_cast<QAbstractSpinBox *>(object)) {
                 spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+                auto *field = spin->findChild<QLineEdit *>();
+                if (field != nullptr && spin->parentWidget() != nullptr &&
+                    spin->parentWidget()->objectName() != "inspectorAxisField")
+                    field->setTextMargins(5, 0, 0, 0);
+            }
             auto *view = qobject_cast<QAbstractItemView *>(object);
             if (view != nullptr && !view->property("workbenchStyled").toBool() &&
                 !view->inherits("QTableView")) {
