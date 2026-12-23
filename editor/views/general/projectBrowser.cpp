@@ -323,7 +323,9 @@ class LauncherCanvas : public QWidget {
   protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
-        painter.fillRect(rect(), QColor(styling::palette::Canvas));
+        QColor canvas(styling::palette::Canvas);
+        canvas.setAlpha(editor::chrome::glassAlpha(150));
+        painter.fillRect(rect(), canvas);
         const QSize horizonSize(width(), std::min(260, height() / 3));
         if (horizon.isNull() || horizon.deviceIndependentSize() != horizonSize)
             horizon = styling::halftoneHorizon(horizonSize, devicePixelRatioF());
@@ -342,8 +344,10 @@ class Composer : public QWidget {
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QColor(styling::palette::BorderStrong));
-        painter.setBrush(QColor(styling::palette::Raised));
+        QColor fill(styling::palette::Raised);
+        fill.setAlpha(editor::chrome::glassAlpha(150));
+        painter.setPen(QColor(255, 255, 255, 38));
+        painter.setBrush(fill);
         const qreal radius = height() / 2.0 - 0.5;
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
                                 radius, radius);

@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include "editor/core/windowChrome.h"
 #include <QPainterPath>
 #include <QStackedWidget>
 #include <QTimer>
@@ -47,6 +48,11 @@ void Overlay::paintEvent(QPaintEvent *) {
     painter.setBrush(QColor(Surface));
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1),
                             cornerRadius - 1, cornerRadius - 1);
+}
+
+void Overlay::showEvent(QShowEvent *event) {
+    QFrame::showEvent(event);
+    editor::chrome::seeThrough(this, 204);
 }
 
 void Overlay::resizeEvent(QResizeEvent *event) {

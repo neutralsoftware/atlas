@@ -4,6 +4,7 @@
 
 #include <QCursor>
 #include <QDialog>
+#include <QMenu>
 #include "editor/core/windowChrome.h"
 #include <QLineEdit>
 #include <QApplication>
@@ -188,6 +189,13 @@ protected:
             if (dialog != nullptr && dialog->isWindow() &&
                 !isFloatingDialog(dialog))
                 editor::chrome::styleCaption(dialog);
+        }
+        if (event->type() == QEvent::Show && object->isWidgetType()) {
+            auto *widget = static_cast<QWidget *>(object);
+            if (widget->isWindow() && editor::chrome::glass() &&
+                (qobject_cast<QMenu *>(widget) ||
+                 qobject_cast<QDialog *>(widget)))
+                widget->setWindowOpacity(0.93);
         }
         if (event->type() == QEvent::Polish) {
             if (auto *dialog = qobject_cast<QDialog *>(object);
