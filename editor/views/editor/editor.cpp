@@ -352,6 +352,8 @@ void EditorWindow::setupTitleBar() {
             &ViewportPanel::stepRuntimeOnce);
     connect(titleBar, &TitleBar::reloadRequested, viewportPanel,
             &ViewportPanel::reloadScripts);
+    connect(titleBar, &TitleBar::reloadRequested, viewportPanel,
+            [this] { viewportPanel->setFocus(Qt::OtherFocusReason); });
     connect(titleBar, &TitleBar::panelToggled, this,
             [this](TitleBar::Panel panel, bool open) {
                 FloatingPanel *target =
@@ -875,9 +877,8 @@ void EditorWindow::setupMenus() {
     auto *toolsMenu = menuBar()->addMenu("Tools");
     addCommand(toolsMenu, "Animation State Machine...", QString(),
                [this] { showAnimationGraphEditor(this); });
-    auto *toolsSettings = addCommand(toolsMenu, "Project Settings…", QString(),
-                                     [this] { showProjectSettings(); });
-    toolsSettings->setMenuRole(QAction::NoRole);
+    addCommand(toolsMenu, "Input Actions…", QString(),
+               [this] { showInputActions(); });
     addCommand(toolsMenu, "Install Atlas Toolchain…", QString(),
                [this] { ToolchainInstaller::install(this); });
     auto *palette = addCommand(toolsMenu, "Search or Run…", "Ctrl+K",

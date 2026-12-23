@@ -142,6 +142,20 @@ bool editor::chrome::handleNativeEvent(QWidget *window, QWidget *caption,
 #endif
 }
 
+void editor::chrome::styleCaption(QWidget *window) {
+#ifdef Q_OS_WIN
+    const HWND handle = reinterpret_cast<HWND>(window->winId());
+    const BOOL dark = TRUE;
+    const COLORREF caption = RGB(0x0B, 0x0A, 0x10);
+    const COLORREF border = RGB(0x27, 0x25, 0x31);
+    DwmSetWindowAttribute(handle, 20, &dark, sizeof(dark));
+    DwmSetWindowAttribute(handle, 34, &border, sizeof(border));
+    DwmSetWindowAttribute(handle, 35, &caption, sizeof(caption));
+#else
+    Q_UNUSED(window)
+#endif
+}
+
 bool editor::chrome::passThroughResizeBorder(QWidget *child,
                                              const QByteArray &eventType,
                                              void *message, qintptr *result) {

@@ -10,6 +10,7 @@ namespace editor::chrome {
 
 bool available();
 void install(QWidget *window);
+void styleCaption(QWidget *window);
 bool handleNativeEvent(QWidget *window, QWidget *caption,
                        const QByteArray &eventType, void *message,
                        qintptr *result);
