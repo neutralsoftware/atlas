@@ -2,7 +2,10 @@
 
 #include "editor/styling/palette.h"
 
+#include <QFont>
+#include <QFontDatabase>
 #include <QImage>
+#include <QPainter>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -69,19 +72,54 @@ QPixmap dither(const QSize &size, qreal ratio, Field field) {
 
 }
 
-QPixmap styling::halftoneOrb(const QSize &size, qreal devicePixelRatio) {
-    return dither(size, devicePixelRatio, [](qreal u, qreal v) {
-        const qreal x = u * 2.0 - 1.0;
-        const qreal y = v * 2.0 - 1.0;
-        const qreal distance = x * x + y * y;
-        if (distance > 0.92)
-            return std::pair<qreal, qreal>(0.0, 0.0);
-        const qreal z = std::sqrt(0.92 - distance);
-        const qreal diffuse = std::max(0.0, x * -0.5 + y * -0.62 + z * 0.6);
-        const qreal rim = std::pow(1.0 - z, 3.0) * 0.45;
-        const qreal light = std::pow(diffuse, 1.35) * 0.98 + rim;
-        return std::pair<qreal, qreal>(light, diffuse * diffuse);
-    });
+QPixmap styling::asciiStar(const QSize &size, qreal devicePixelRatio) {
+    static const QString ramp = QStringLiteral(".:-=+*o#%@");
+    constexpr qreal cellWidth = 5.0;
+    constexpr qreal cellHeight = 7.0;
+    const int columns = static_cast<int>(size.width() / cellWidth);
+    const int rows = static_cast<int>(size.height() / cellHeight);
+    const QImage star = QImage(":/editor/assets/atlas-star.png")
+                            .scaled(columns * 4, rows * 4,
+                                    Qt::IgnoreAspectRatio,
+                                    Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_ARGB32);
+    QPixmap result(size * devicePixelRatio);
+    result.setDevicePixelRatio(devicePixelRatio);
+    result.fill(Qt::transparent);
+    if (star.isNull())
+        return result;
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPixelSize(8);
+    font.setWeight(QFont::Bold);
+    painter.setFont(font);
+    for (int row = 0; row < rows; ++row) {
+        for (int column = 0; column < columns; ++column) {
+            int coverage = 0;
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 4; ++x)
+                    coverage += qAlpha(star.pixel(column * 4 + x, row * 4 + y));
+            }
+            const qreal amount = coverage / (16.0 * 255.0);
+            if (amount < 0.06)
+                continue;
+            const qreal u = (column + 0.5) / columns;
+            const qreal v = (row + 0.5) / rows;
+            const qreal light =
+                std::clamp(1.18 - 0.55 * u - 0.5 * v, 0.25, 1.0);
+            const int index = std::clamp(
+                static_cast<int>(std::lround(amount * (0.45 + 0.55 * light) *
+                                             (ramp.size() - 1))),
+                0, static_cast<int>(ramp.size()) - 1);
+            painter.setPen(QColor(
+                blend(styling::palette::Accent, 0xFFF4F1FF, light * amount)));
+            painter.drawText(QRectF(column * cellWidth - 2, row * cellHeight - 2,
+                                    cellWidth + 4, cellHeight + 4),
+                             Qt::AlignCenter, ramp.mid(index, 1));
+        }
+    }
+    return result;
 }
 
 QPixmap styling::halftoneHorizon(const QSize &size, qreal devicePixelRatio) {
