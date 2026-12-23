@@ -284,6 +284,8 @@ float shadowVisibilityForLight(int lightType, int lightIndex, float3 position, f
                               texture4, texture5, uniforms,
                               lightType == 2 ? AreaLights[lightIndex].size : float2(0.0), pixelCoord);
         shadow += value * cascadeWeight;
+        if (cascadeWeight >= 0.999)
+            break;
     }
     return 1.0 - saturate(shadow);
 }
@@ -297,11 +299,11 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
     DirectionalLight sun = DirectionalLights[0];
     float3 toSun = normalize(-sun.direction);
     float3 incoming = 0.0;
-    float radius = clamp(float(extent.y) * 1.15 / max(viewDistance, 1.0), 8.0, 86.0);
+    float radius = clamp(float(extent.y) * 0.72 / max(viewDistance, 1.0), 6.0, 48.0);
     float angleOffset = 6.2831853 * frac(52.9829189 * frac(dot(floor(uv * float2(extent)), float2(0.06711056, 0.00583715))));
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 4; ++i) {
         float angle = float(i) * 2.39996323 + angleOffset;
-        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 8.0) / float2(extent);
+        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 4.0) / float2(extent);
         if (any(tap < 0.0) || any(tap > 1.0))
             continue;
         int3 pixel = gbufferPixel(tap, extent);
@@ -332,7 +334,7 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
         float3 sky = ambientLight.color.xyz * ambientLight.intensity * saturate(0.5 + 0.5 * n.y);
         incoming += diffuse * (irradiance + sky) * coupling / (1.0 + d2);
     }
-    return incoming * (2.0 * INV_PI / 8.0);
+    return incoming * (2.0 * INV_PI / 4.0);
 }
 
 float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) {
@@ -544,12 +546,13 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
                 albedo, metallic, roughness, transmission);
             if (leaf) {
                 float3 L = normalize(-DirectionalLights[i].direction);
+                float backlightFade = lerp(1.0, 0.25, smoothstep(45.0, 140.0, viewDistance));
                 direct = .82 * direct + DirectionalLights[i].diffuse *
-                         DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L);
+                         DirectionalLights[i].intensity * leafBacklight(albedo, N, V, L) * backlightFade;
                 direct *= lerp(lerp(0.38, 1.0, ao), ao * ao, smoothstep(16.0, 62.0, viewDistance));
             }
             float visibility = shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy) * cloudVisibility;
-            if (i == 0 && !leaf) {
+            if (i == 0 && !leaf && visibility > 0.05) {
                 float3 sunDir = normalize(-DirectionalLights[i].direction);
                 float contactVis = screenContactShadow(input.TexCoord, FragPos, N, sunDir, geometryExtent, viewDistance, gl_FragCoord.xy);
                 visibility *= lerp(0.28, 1.0, contactVis);
@@ -652,26 +655,37 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
     }
     ambient += ddgiDiffuse;
     if (indirectEnabled && uniforms.diffuseBounce > 0.0 && parameters.directionalLightCount > 0 &&
-        viewDistance < 38.0) {
+        viewDistance < 24.0) {
         float3 bounce = diffuseInterreflection(input.TexCoord, FragPos, N, geometryExtent, viewDistance);
         ambient += bounce * albedo * uniforms.diffuseBounce * (1.0 - 0.55 * ddgiCoverage) *
-                   (1.0 - metallic) * (1.0 - transmission) * (1.0 - smoothstep(20.0, 38.0, viewDistance));
+                   (1.0 - metallic) * (1.0 - transmission) * (1.0 - smoothstep(12.0, 24.0, viewDistance));
     }
 
     float3 viewFresnel = fresnelSchlick(max(dot(N, V), 0.0), F0);
 
     float3 iblContribution = float3(0.0);
     if (environmentEnabled) {
-        float3 irradiance = atmosphericSky.enabled != 0
-            ? cloudFilteredSkyLight(evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI,
-                                    FragPos, float3(0.0, 1.0, 0.0), globalClouds)
-            : sampleEnvironmentRadiance(N, skybox);
+        float3 irradiance = float3(0.0);
+        float3 cloudRatio = float3(1.0);
+        if (atmosphericSky.enabled != 0) {
+            float3 rawIrr = evaluateAtmosphericSkyIrradiance(FragPos, N, atmosphericSky) * INV_PI;
+            irradiance = cloudFilteredSkyLight(rawIrr, FragPos, float3(0.0, 1.0, 0.0), globalClouds);
+            if (dot(rawIrr, float3(1.0)) > 0.0003)
+                cloudRatio = clamp(irradiance / max(rawIrr, float3(0.0001)), float3(0.0), float3(2.0));
+        } else {
+            irradiance = sampleEnvironmentRadiance(N, skybox);
+        }
         float3 diffuseIBL = irradiance * albedo;
         float3 reflection = reflect(-V, N);
-        float3 specularEnv = atmosphericSky.enabled != 0
-            ? cloudFilteredSkyLight(evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky),
-                                    FragPos, reflection, globalClouds)
-            : sampleEnvironmentRadiance(reflection, skybox);
+        float3 specularEnv;
+        if (atmosphericSky.enabled != 0) {
+            float3 rawSpec = evaluateAtmosphericSkyReflection(FragPos, reflection, N, roughness, atmosphericSky);
+            specularEnv = roughness >= 0.30
+                ? rawSpec * cloudRatio
+                : cloudFilteredSkyLight(rawSpec, FragPos, reflection, globalClouds);
+        } else {
+            specularEnv = sampleEnvironmentRadiance(reflection, skybox);
+        }
         float specularLuminance =
             dot(specularEnv, float3(0.2126, 0.7152, 0.0722));
         float3 ambientSpecular = ambientLight.color.xyz *
