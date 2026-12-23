@@ -36,10 +36,10 @@ float cloudNoise(float3 p)
 
 float cloudCoverage(float2 position, GlobalCloudParameters clouds)
 {
-    float3 uv = float3((position - clouds.windOffset.xz) / (clouds.layer.y * 6.0), 0.0);
+    float3 uv = float3((position - clouds.windOffset.xz) / (clouds.layer.y * 3.4), 0.0);
     float weather = cloudNoise(uv) * 0.72 + cloudNoise(uv * 2.31 + 17.0) * 0.28;
     float threshold = ATLAS_CLOUD_MIX(1.0, 0.05, clouds.weather.x);
-    return smoothstep(threshold - 0.05, threshold + 0.26, weather);
+    return smoothstep(threshold - 0.04, threshold + 0.16, weather);
 }
 
 float3 cloudFilteredSkyLight(float3 radiance, float3 position, float3 direction,
@@ -129,7 +129,7 @@ float4 marchClouds(float3 origin, float3 direction, float2 interval,
 {
     float thickness = globalClouds.layer.y;
     float distance = interval.y - interval.x;
-    const int maxSteps = 80;
+    const int maxSteps = 48;
     float stepLength = max(thickness / 16.0, distance / float(maxSteps));
     float footprint = stepLength / thickness;
     float mu = dot(direction, toSun);
@@ -156,12 +156,11 @@ float4 marchClouds(float3 origin, float3 direction, float2 interval,
         float3 sun = float3(0.0);
         if (toSun.y > 0.0)
         {
-            float nearDensity = globalCloudDensity(position + toSun * (thickness * 0.12), globalClouds, 0.14);
-            float farDensity = globalCloudDensity(position + toSun * (thickness * 0.46), globalClouds, 0.14);
-            float opticalDepth = nearDensity * 1.1 + farDensity * 2.8;
+            float nearDensity = globalCloudDensity(position + toSun * (thickness * 0.18), globalClouds, 0.28);
+            float opticalDepth = nearDensity * 3.2;
             float visibility = ATLAS_CLOUD_MIX(exp(-opticalDepth), exp(-opticalDepth * 0.25) * 0.72, 0.45) *
                                (0.45 + 0.55 * (1.0 - exp(-opticalDepth * 2.2)));
-            sun = lightColor * (phase * visibility);
+            sun = lightColor * (phase * visibility * 1.48);
         }
         float h = clamp((position.y - globalClouds.layer.x) / thickness, 0.0, 1.0);
         float3 ambient = ambientColor * ATLAS_CLOUD_MIX(0.58, 1.12, h);

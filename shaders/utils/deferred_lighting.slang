@@ -208,7 +208,7 @@ float calculateShadow(
         }
     }
     bool softSun = shadowParam.lightType == 0 && uniforms.sunShadowSoftness > 0.0;
-    int samples = softSun ? 16 : 64;
+    int samples = softSun ? 8 : 64;
     if (softSun)
         filterRadius = clamp(uniforms.sunShadowSoftness, 0.5, 4.0) / dims;
     float shadow = 0.0;

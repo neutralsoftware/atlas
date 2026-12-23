@@ -298,9 +298,10 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
     float3 toSun = normalize(-sun.direction);
     float3 incoming = 0.0;
     float radius = clamp(float(extent.y) * 1.15 / max(viewDistance, 1.0), 8.0, 86.0);
-    for (int i = 0; i < 12; ++i) {
-        float angle = float(i) * 2.39996323;
-        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 12.0) / float2(extent);
+    float angleOffset = 6.2831853 * frac(52.9829189 * frac(dot(floor(uv * float2(extent)), float2(0.06711056, 0.00583715))));
+    for (int i = 0; i < 8; ++i) {
+        float angle = float(i) * 2.39996323 + angleOffset;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * ((i + 1.0) * radius / 8.0) / float2(extent);
         if (any(tap < 0.0) || any(tap > 1.0))
             continue;
         int3 pixel = gbufferPixel(tap, extent);
@@ -331,7 +332,7 @@ float3 diffuseInterreflection(float2 uv, float3 position, float3 normal, uint2 e
         float3 sky = ambientLight.color.xyz * ambientLight.intensity * saturate(0.5 + 0.5 * n.y);
         incoming += diffuse * (irradiance + sky) * coupling / (1.0 + d2);
     }
-    return incoming * (2.0 * INV_PI / 12.0);
+    return incoming * (2.0 * INV_PI / 8.0);
 }
 
 float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) {
@@ -366,15 +367,15 @@ float contactOcclusion(float2 uv, float3 position, float3 normal, uint2 extent) 
 
 float screenContactShadow(float2 uv, float3 position, float3 normal, float3 toSun,
                           uint2 extent, float viewDistance, float2 pixelCoord) {
-    float distanceFade = 1.0 - smoothstep(18.0, 32.0, viewDistance);
+    float distanceFade = 1.0 - smoothstep(12.0, 22.0, viewDistance);
     float facing = smoothstep(0.05, 0.25, dot(normal, toSun));
     if (distanceFade <= 0.0 || facing <= 0.0)
         return 1.0;
     float jitter = frac(52.9829189 * frac(dot(floor(pixelCoord), float2(0.06711056, 0.00583715))));
-    float maxDist = 0.55;
+    float maxDist = 0.50;
     float occluder = 0.0;
-    for (int i = 0; i < 6; ++i) {
-        float t = ((float(i) + 0.35 + 0.65 * jitter) / 6.0) * maxDist;
+    for (int i = 0; i < 4; ++i) {
+        float t = ((float(i) + 0.35 + 0.65 * jitter) / 4.0) * maxDist;
         float3 sampleWorld = position + normal * 0.015 + toSun * t;
         float4 clip = mul(float4(sampleWorld, 1.0), uniforms.clipFromWorld);
         if (clip.w <= 0.0)
@@ -393,7 +394,7 @@ float screenContactShadow(float2 uv, float3 position, float3 normal, float3 toSu
         float hitViewZ = dot(hit.xyz - uniforms.cameraPosition, uniforms.cameraForward);
         float behind = sampleViewZ - hitViewZ;
         if (behind > 0.025 && behind < 0.22 + 0.36 * t) {
-            occluder = max(occluder, 1.0 - float(i) / 6.0);
+            occluder = max(occluder, 1.0 - float(i) / 4.0);
         }
     }
     return 1.0 - occluder * distanceFade * facing;
@@ -548,7 +549,7 @@ FragmentOutput fragmentMain(FragmentInput input, float4 gl_FragCoord : SV_Positi
                 direct *= lerp(lerp(0.38, 1.0, ao), ao * ao, smoothstep(16.0, 62.0, viewDistance));
             }
             float visibility = shadowVisibilityForLight(0, i, FragPos, shadowNormal, input.TexCoord, gl_FragCoord.xy) * cloudVisibility;
-            if (i == 0) {
+            if (i == 0 && !leaf) {
                 float3 sunDir = normalize(-DirectionalLights[i].direction);
                 float contactVis = screenContactShadow(input.TexCoord, FragPos, N, sunDir, geometryExtent, viewDistance, gl_FragCoord.xy);
                 visibility *= lerp(0.28, 1.0, contactVis);
