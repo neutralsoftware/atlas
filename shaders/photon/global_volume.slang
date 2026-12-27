@@ -30,7 +30,7 @@ float photonVolumeVisibility(VolumeAccelerationStructure scene, float3 position,
     shadowRay.direction = direction;
     shadowRay.min_distance = 0.002;
     shadowRay.max_distance = 1.0e6;
-    return shadow.intersect(shadowRay, scene, 0xFF).type == intersection_type::none ? 1.0 : 0.0;
+    return shadow.intersect(shadowRay, scene).type == intersection_type::none ? 1.0 : 0.0;
 #else
     RayDesc shadowRay;
     shadowRay.Origin = position;

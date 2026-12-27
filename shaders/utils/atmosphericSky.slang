@@ -1,8 +1,14 @@
 #pragma once
 
+#if defined(__METAL_VERSION__)
+constant float ATM_PI = 3.14159265359f;
+constant float SUN_ANGULAR_RADIUS = 0.00465f;
+constant float MOON_ANGULAR_RADIUS = 0.00452f;
+#else
 static const float ATM_PI = 3.14159265359f;
 static const float SUN_ANGULAR_RADIUS = 0.00465f;
 static const float MOON_ANGULAR_RADIUS = 0.00452f;
+#endif
 
 struct AtmosphericSkyParameters {
     float4 sunDirectionIntensity;
