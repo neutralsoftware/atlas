@@ -243,11 +243,7 @@ void Text::render(float dt, std::shared_ptr<opal::CommandBuffer> commandBuffer,
             .inputRate = opal::VertexBindingInputRate::Vertex};
         textPipeline->setVertexAttributes(textAttributes, textBinding);
         textPipeline->setShaderProgram(shader.shader);
-#ifdef VULKAN
-        textPipeline->setViewport(0, fbHeight, fbWidth, -fbHeight);
-#else
         textPipeline->setViewport(0, 0, fbWidth, fbHeight);
-#endif
         textPipeline->setCullMode(opal::CullMode::None);
         textPipeline->enableDepthTest(false);
         textPipeline->enableDepthWrite(false);
@@ -257,11 +253,7 @@ void Text::render(float dt, std::shared_ptr<opal::CommandBuffer> commandBuffer,
                                    opal::BlendFunc::OneMinusSrcAlpha);
         textPipeline->build();
     } else {
-#ifdef VULKAN
-        textPipeline->setViewport(0, fbHeight, fbWidth, -fbHeight);
-#else
         textPipeline->setViewport(0, 0, fbWidth, fbHeight);
-#endif
         textPipeline->setShaderProgram(shader.shader);
     }
 

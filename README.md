@@ -18,7 +18,7 @@ environments, UI, tooling, and project packaging together in one repository.
 <div align="center">
   <a href="https://atlasengine.org">Website</a> ·
   <a href="https://github.com/neutralsoftware/atlas/releases">Releases</a> ·
-  <a href="https://docs.atlasengine.org/beta3/whats-new">Pictor release notes</a> · <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="https://docs.atlasengine.org/beta4/whats-new">Gaia release notes</a> · <a href="https://opal.atlasengine.org">Opal Docs</a> · <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://github.com/neutralsoftware/atlas/issues">Report an issue</a> ·
   <a href="https://discord.gg/WKrxKtr7kW">Discord</a>
 </div>
@@ -33,20 +33,21 @@ Atlas provides both a visual editor and a standalone runtime. Projects are descr
 scenes are stored as `.ascene` files, and gameplay can be implemented with TypeScript components. The Atlas CLI handles
 the project lifecycle from creation through building and packaging.
 
-The engine currently supports Metal, Vulkan, and OpenGL through the Opal rendering abstraction. macOS is the primary
-development platform; Windows and Linux support are part of the cross-platform design but may require additional
-platform-specific setup.
+The engine currently supports Metal on macOS and Vulkan on Windows and Linux through the Opal rendering abstraction (standalone Opal docs, including the OpenGL backend, C ABI, Rust, and Zig bindings, live at [opal.atlasengine.org](https://opal.atlasengine.org)). macOS is the primary development platform; Windows and Linux support are part of the cross-platform design and ship with native release installers.
 
 ### Highlights
 
-- Native editor with a hierarchy, inspector, viewport, content browser, console, and project tooling
-- Forward, deferred, and path-traced rendering modes
-- Metal, Vulkan, and OpenGL rendering backends
+- Redesigned minimalistic editor with a full-window viewport, floating glass panels, unified Omnibar search, material library, and inline terrain controls
+- Editable chunked terrain with heightmap/procedural unification, 6 continuous LODs, editor sculpting, biome painting, and streaming collision
+- GPU-instanced vegetation with LOD cross-fades, density masks/zones, shared wind, two-sided shading, and leaf translucency
+- Physically based atmospheric scattering, volumetric clouds with cloud shadows, height-dependent fog, and shoreline water
+- Multi-material model slots, alpha cutout, and double-sided material controls
+- Forward, deferred, and Photon path-traced rendering modes with DLSS, DLAA, FSR2, OptiX, and portable denoising
+- Metal and Vulkan rendering backends through Opal 1.0
 - TypeScript scripting through the Atlas runtime and QuickJS
-- Scene serialization, asset management, input actions, and project packaging
+- Scene serialization, asset management, input actions, and native project packaging
 - 3D physics, collision queries, joints, and vehicles through Bezel and Jolt
 - Spatial audio and effects through Finewave and OpenAL Soft
-- Terrain generation, atmospheric environments, weather, and fluids
 - Graphite UI authoring and runtime rendering
 - Global illumination, post-processing, and debugging tools
 
@@ -175,7 +176,6 @@ You can select a backend when configuring:
 ```bash
 just config METAL
 just config VULKAN
-just config OPENGL
 ```
 
 Build products are written to `build/bin` and libraries to `build/lib`.
@@ -195,8 +195,8 @@ just addTest my-feature
 just run my-feature
 ```
 
-`just run` reads the default name from `tests/default.txt`, currently `simple`,
-which opens a rotating cube. `transforms` checks object movement, rotation,
+`just run` reads the default name from `tests/default.txt`, currently `default`,
+which plays an animated character. `simple` opens a rotating cube. `transforms` checks object movement, rotation,
 scaling, and instance transforms without opening a window. A failed check
 returns a nonzero exit code.
 
@@ -252,7 +252,7 @@ Override the manifest backend for an individual command when needed:
 
 ```bash
 atlas build --backend VULKAN
-atlas run --backend OPENGL
+atlas run --backend VULKAN
 atlas pack --backend METAL
 atlas clangd --backend METAL
 ```

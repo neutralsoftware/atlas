@@ -304,11 +304,7 @@ std::shared_ptr<opal::Pipeline> getBoxPipeline(const ShaderProgram &shader,
             {.stride = static_cast<std::uint32_t>(sizeof(BoxVertex)),
              .inputRate = opal::VertexBindingInputRate::Vertex});
         boxPipeline->setShaderProgram(shader.shader);
-#ifdef VULKAN
-        boxPipeline->setViewport(0, fbHeight, fbWidth, -fbHeight);
-#else
         boxPipeline->setViewport(0, 0, fbWidth, fbHeight);
-#endif
         boxPipeline->setCullMode(opal::CullMode::None);
         boxPipeline->enableDepthTest(false);
         boxPipeline->enableDepthWrite(false);
@@ -320,11 +316,7 @@ std::shared_ptr<opal::Pipeline> getBoxPipeline(const ShaderProgram &shader,
         return boxPipeline;
     }
 
-#ifdef VULKAN
-    boxPipeline->setViewport(0, fbHeight, fbWidth, -fbHeight);
-#else
     boxPipeline->setViewport(0, 0, fbWidth, fbHeight);
-#endif
     boxPipeline->setShaderProgram(shader.shader);
     return boxPipeline;
 }

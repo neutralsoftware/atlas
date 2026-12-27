@@ -111,10 +111,13 @@ Photon path tracing and DDGI use the dominant biome on each triangle. Set
 | Play or pause         | Command P       |
 | Stop                  | Command Shift L |
 | Step one frame        | Command Shift K |
-| Global project search | Command F       |
-| Command palette       | Command Shift P |
+| Omnibar               | Command K       |
+| Omnibar (alternative) | Command F       |
+| Omnibar (alternative) | Command Shift P |
 
-The command palette lists available commands and their shortcuts and supports keyboard filtering, arrow navigation, and Enter. Scripts are watched for changes and the editor reloads the runtime automatically when JavaScript or TypeScript files change.
+On Windows and Linux, use Ctrl instead of Command and Alt instead of Option.
+
+The Omnibar searches commands, scene objects, assets, and input actions. It shows command shortcuts and supports keyboard filtering, arrow navigation, and Enter. Scripts are watched for changes and the editor reloads the runtime automatically when JavaScript or TypeScript files change.
 
 ## Packaging Atlas Engine
 

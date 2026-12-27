@@ -1,5 +1,6 @@
 pub mod create;
 pub mod pack;
+pub mod paths;
 pub mod register;
 pub mod run;
 pub mod script;

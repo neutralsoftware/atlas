@@ -220,8 +220,7 @@ fn dlerror_string() -> String {
 fn load_runtime_entry(
     runtime_path: &Path,
 ) -> Result<(*mut c_void, AtlasRuntimeRunProject), String> {
-    let runtime_path = runtime_path
-        .canonicalize()
+    let runtime_path = crate::paths::canonicalize(runtime_path)
         .map_err(|e| format!("Failed to resolve {}: {e}", runtime_path.display()))?;
     let runtime_cstr = CString::new(runtime_path.to_string_lossy().to_string()).map_err(|_| {
         format!(
@@ -258,8 +257,7 @@ fn load_runtime_entry(
 ) -> Result<(*mut c_void, AtlasRuntimeRunProject), String> {
     use std::os::windows::ffi::OsStrExt;
 
-    let runtime_path = runtime_path
-        .canonicalize()
+    let runtime_path = crate::paths::canonicalize(runtime_path)
         .map_err(|e| format!("Failed to resolve {}: {e}", runtime_path.display()))?;
     let wide_path: Vec<u16> = runtime_path.as_os_str().encode_wide().chain(Some(0)).collect();
     let handle = unsafe { LoadLibraryW(wide_path.as_ptr()) };
@@ -324,8 +322,7 @@ fn resolve_project_path(path: Option<String>) -> Result<PathBuf, String> {
         input
     };
 
-    candidate
-        .canonicalize()
+    crate::paths::canonicalize(&candidate)
         .map_err(|e| format!("Failed to resolve {}: {e}", candidate.display()))
 }
 

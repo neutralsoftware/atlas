@@ -25,8 +25,7 @@ fn resolve_file(path: &str, label: &str) -> Result<PathBuf, String> {
     if !expanded.is_file() {
         return Err(format!("{label} was not found at {}", expanded.display()));
     }
-    expanded
-        .canonicalize()
+    crate::paths::canonicalize(&expanded)
         .map_err(|e| format!("Failed to resolve {}: {e}", expanded.display()))
 }
 
