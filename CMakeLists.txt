@@ -46,7 +46,7 @@ if (GIT_FOUND)
 endif ()
 
 add_compile_definitions(
-        ATLAS_VERSION="Beta 4 Gaia"
+        ATLAS_VERSION="Beta 5 Aether"
         ATLAS_BUILD_REVISION="${ATLAS_BUILD_REVISION}"
 )
 if (WIN32)

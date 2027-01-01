@@ -1,5 +1,31 @@
 # Atlas Roadmap
 
+## For Beta 5 - Material editor, shader graph, procedural materials, decals and projector materials
+
+Beta 5 introduces a material editor and shader graph for creating procedural materials, decals, and projector materials. This release focuses on enhancing the visual fidelity of the engine while maintaining performance and usability.
+
+### Hana Shading Language
+- Define and lock syntax and semantics for Hana shading language M1
+- Implement a lexer for the language M2
+- Compile to slang M3
+- Compile to Metal M4
+- Add hot-reload pipeline M5
+- Migrate shaders to Hana M6
+
+### Improvements to the Material Editor
+- Add shader capabilities based on Hana M6
+- Add support for per-vertex information M7
+- Hot-reload support in the editor M8
+
+### Decals and Projector Materials
+- Add decals to the editor M9
+- Add projector materials to the editor M10
+
+### Integrate Haxe to the Editor
+- Check Haxe integration with the editor M11
+- Migrate the runtime to Haxe M12
+- Check speed against Haxe and add reflection support M13
+
 ## For Beta 4 - Where nature meets light
 
 Beta 4 delivers a playable landscape that combines editable terrain, dense vegetation, weather, and water. Upgrade
